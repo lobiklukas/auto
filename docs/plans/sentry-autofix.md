@@ -123,10 +123,11 @@ Every change keeps the current boundaries (domain → core → api, adapters in 
 
 ### A4. Self-hosted platform adapter (`src/platform/bun/`)
 
-- A Bun HTTP server that serves the same `src/api.ts` routes and the built UI. SQLite stores use `bun:sqlite` with the
-  same `migrations/`, and the executor and scheduler run in the same process.
+- A Bun HTTP server that serves the same `src/api.ts` routes and the built UI. The D1 stores' SQL runs on a SQLite file
+  through `node:sqlite` (built into Bun, and into Node for the tests), with the same `migrations/` applied at boot.
+  The executor runs as its own process (the compose `worker` service), as on Cloudflare.
 - Cloudflare stays as it is: the core does not change, only a second platform is added beside it.
-- `Dockerfile` + `deploy/vm/compose.yml` (auto-server, caddy) + a systemd-free setup (`restart: unless-stopped`).
+- `Dockerfile` + `deploy/vm/compose.yml` (server, worker, caddy) + a systemd-free setup (`restart: unless-stopped`).
 
 ### A5. Runtime adapters
 

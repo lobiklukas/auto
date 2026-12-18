@@ -181,8 +181,8 @@ ClaimedRun = {
 }
 ```
 
-The lease is 60 s by default (`AUTO_LEASE_MS`, 3 s..1 h; a value out of range fails the server's start). The server expires leases lazily on every claim (a timer in
-self-hosted mode is a future lane). A worker masks every secret value in log chunks (`***`) before sending them.
+The lease is 60 s by default (`AUTO_LEASE_MS`, 3 s..1 h; a value out of range fails the server's start). The server expires leases lazily on every claim and, in
+self-hosted mode, on a timer every half lease. A worker masks every secret value in log chunks (`***`) before sending them.
 
 The worker sets this env for the workflow process (in addition to the plain env and the secret bindings):
 `AUTO_EVENT`, `AUTO_RUN_ID`, `AUTO_AUTOMATION_ID`, `AUTO_AUTOMATION_NAME`, `AUTO_WORKDIR`, `AUTO_AUTO_DIR`,
@@ -251,11 +251,11 @@ decode (including a field rule or a limit out of range) is `400` with code `Inva
 
 - `Automations`, `Secrets`, `Runs`, `Deliveries`, `RunQueue` (claim/heartbeat/logs/finish/expire).
 - Stores: `AutomationStore`, `SecretStore`, `RunStore` (+ `claim` and `expireLeases` as store operations, because they
-  must be atomic), `RunLogStore`, `DeliveryStore`. Memory adapters for tests; D1 adapters in `src/platform/`.
-- `SecretCipher` (encrypt/decrypt) and `Background` (run an effect after the response: `waitUntil` on Workers, inline in
-  tests). The platform provides them.
-- Future lanes: Bun-SQLite store adapters and a forked-fiber `Background` for a self-hosted (Bun) server, and
-  `SentryApi` (read an issue's latest event) with the sentry trigger.
+  must be atomic), `RunLogStore`, `DeliveryStore`. Memory adapters for tests; one SQL adapter in
+  `src/platform/d1/` over D1 (Workers) or a SQLite file through `node:sqlite` (self-hosted Bun).
+- `SecretCipher` (encrypt/decrypt) and `Background` (run an effect after the response: `waitUntil` on Workers, a fiber
+  in the server's scope on Bun, inline in tests). The platform provides them.
+- Future lane: `SentryApi` (read an issue's latest event) with the sentry trigger.
 
 ## Workflow config (`@auto/sdk`)
 
