@@ -159,7 +159,12 @@ POST /api/executor/runs/:id/finish       { workerId, attempt, status: "succeeded
 
 A lease is the run's claim: `(workerId, attempt)`. Heartbeat, logs and finish act only while the run is `running` under
 that exact lease, else they answer `409 LeaseLost`. So a worker that lost a lease and re-claimed the same run (a new
-attempt) cannot keep the old attempt's process alive, write into its logs or finish it.
+attempt) cannot keep the old attempt's process alive, write into its logs or finish it. The worker also fences itself:
+when no heartbeat sent within the last `leaseMs` was answered (the server unreachable), it stops the process without
+reporting, since the server may already have given the run to another attempt.
+
+A log chunk's `text` is at most 16 384 chars (`400 InvalidRequest` otherwise); a worker splits longer output. A worker
+drops a log batch the server refuses with a `4xx` other than `409`, and retries a finish only on no answer or a `5xx`.
 
 ```ts
 ClaimedRun = {

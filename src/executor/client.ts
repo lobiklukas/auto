@@ -22,8 +22,16 @@ import { ExecutorSettings } from "./settings.ts";
 
 export class ExecutorClientError extends Schema.TaggedError<ExecutorClientError>()(
   "ExecutorClientError",
-  { message: Schema.String },
+  {
+    message: Schema.String,
+    /** The server's HTTP status; null when no answer came (network, timeout) or the request did not encode. */
+    status: Schema.NullOr(Schema.Int),
+  },
 ) {}
+
+/** A failure worth retrying: no answer came, or the server failed (5xx). A 4xx is the request's fault. */
+export const isTransient = (error: ExecutorClientError): boolean =>
+  error.status === null || error.status >= 500;
 
 /** The claimed attempt of a run: run-scoped calls act under its lease. */
 export type RunAttempt = { readonly id: RunId; readonly attempt: number };
@@ -75,15 +83,17 @@ export const ExecutorClientLive: Layer.Layer<
       ),
     );
 
-    const failure = (message: string) => new ExecutorClientError({ message });
+    const failure = (message: string, status: number | null = null) =>
+      new ExecutorClientError({ message, status });
 
     /** An error status with the server's `{ error }` message, or without one when the body is not that JSON. */
     const statusFailure = (path: string, response: HttpClientResponse.HttpClientResponse) =>
       response.json.pipe(
         Effect.flatMap(Schema.decodeUnknownEffect(ErrorBody)),
         Effect.match({
-          onFailure: () => failure(`${path}: HTTP ${response.status}`),
-          onSuccess: (body) => failure(`${path}: HTTP ${response.status}: ${body.error}`),
+          onFailure: () => failure(`${path}: HTTP ${response.status}`, response.status),
+          onSuccess: (body) =>
+            failure(`${path}: HTTP ${response.status}: ${body.error}`, response.status),
         }),
         Effect.flatMap(Effect.fail),
       );
@@ -116,7 +126,9 @@ export const ExecutorClientLive: Layer.Layer<
           return yield* statusFailure(path, response);
         }
         return yield* HttpClientResponse.schemaBodyJson(schema)(response).pipe(
-          Effect.mapError((error) => failure(`${path}: unexpected response: ${error.message}`)),
+          Effect.mapError((error) =>
+            failure(`${path}: unexpected response: ${error.message}`, response.status),
+          ),
         );
       },
       (effect, path) =>

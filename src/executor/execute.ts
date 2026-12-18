@@ -5,6 +5,7 @@
  * stops the process (closing its scope kills the process group).
  */
 import {
+  Clock,
   Deferred,
   Duration,
   Effect,
@@ -12,12 +13,13 @@ import {
   Option,
   Path,
   Redacted,
+  Ref,
   Schedule,
   Stream,
 } from "effect";
 import type { ClaimedRun } from "../domain/Executor.ts";
 import { loadAutoConfig } from "./autoConfig.ts";
-import { ExecutorClient, ExecutorClientError, type Outcome } from "./client.ts";
+import { ExecutorClient, ExecutorClientError, isTransient, type Outcome } from "./client.ts";
 import { workflowEnv } from "./env.ts";
 import { type LogShipper, makeLogShipper, maskSecrets } from "./logShipper.ts";
 import { type ProcessSpec, type RuntimeAdapter, Runtimes } from "./runtime.ts";
@@ -112,28 +114,61 @@ export const executeRun = Effect.fn("executor.executeRun")(function* (
 
   const secrets = claimed.secrets.map((secret) => Redacted.value(secret.value));
   const shipper = yield* makeLogShipper({
-    send: (chunks) => client.appendLogs(run, chunks),
+    // A batch the server refuses (4xx other than a lost lease) would be refused
+    // again, so it is dropped rather than retried ahead of every later line.
+    send: (chunks) =>
+      client.appendLogs(run, chunks).pipe(
+        Effect.catchIf(
+          (error) => error._tag === "ExecutorClientError" && !isTransient(error),
+          (error) =>
+            Effect.logWarning(
+              `dropped ${chunks.length} log chunks of ${run.id} the server refused: ${error.message}`,
+            ),
+        ),
+      ),
     secrets,
     interval: settings.logFlushInterval,
   });
   const stop = yield* Deferred.make<"cancelled" | "lost">();
-  // A beat never outlasts its interval, so a stalled call cannot starve the next ones of the lease.
+  // When the lease surely ends unless a beat gets through: `leaseMs` after the
+  // last beat the server confirmed was sent (it extends the lease on receipt).
+  const leaseDeadline = yield* Ref.make((yield* Clock.currentTimeMillis) + claimed.leaseMs);
+  // A beat never outlasts its interval and beats keep a fixed rate, so one
+  // stalled call still leaves another beat before the lease ends.
   const beatEvery = Duration.millis(Math.max(1, Math.floor(claimed.leaseMs / 3)));
-  const heartbeat = client.heartbeat(run).pipe(
-    Effect.timeoutOrElse({
-      duration: beatEvery,
-      orElse: () =>
-        Effect.fail(new ExecutorClientError({ message: "no response to the heartbeat" })),
-    }),
-    Effect.flatMap((beat) =>
-      beat.cancelRequested ? Deferred.succeed(stop, "cancelled") : Effect.void,
-    ),
+  const heartbeat = Effect.gen(function* () {
+    const sentAt = yield* Clock.currentTimeMillis;
+    const beat = yield* client.heartbeat(run).pipe(
+      Effect.timeoutOrElse({
+        duration: beatEvery,
+        orElse: () =>
+          Effect.fail(
+            new ExecutorClientError({ message: "no response to the heartbeat", status: null }),
+          ),
+      }),
+    );
+    yield* Ref.set(leaseDeadline, sentAt + claimed.leaseMs);
+    if (beat.cancelRequested) yield* Deferred.succeed(stop, "cancelled");
+  }).pipe(
     Effect.catchTag("LeaseLost", () => Deferred.succeed(stop, "lost")),
     Effect.catchTag("ExecutorClientError", (error) =>
       Effect.logWarning(`heartbeat for ${run.id} failed: ${error.message}`),
     ),
   );
-  yield* heartbeat.pipe(Effect.repeat(Schedule.spaced(beatEvery)), Effect.forkScoped);
+  yield* heartbeat.pipe(Effect.repeat(Schedule.fixed(beatEvery)), Effect.forkScoped);
+  // Without a confirmed beat the server gives the run to another attempt once
+  // the lease ends, so this process stops then, even while the server is
+  // unreachable.
+  const leaseWatch = Effect.gen(function* () {
+    const left = (yield* Ref.get(leaseDeadline)) - (yield* Clock.currentTimeMillis);
+    if (left > 0) yield* Effect.sleep(Duration.millis(left));
+    return left <= 0;
+  });
+  yield* leaseWatch.pipe(
+    Effect.repeat({ until: (ended) => ended }),
+    Effect.andThen(Deferred.succeed(stop, "lost")),
+    Effect.forkScoped,
+  );
 
   const stateDir = path.join(settings.stateRoot, run.id);
   if (claimed.resume) {
@@ -159,17 +194,32 @@ export const executeRun = Effect.fn("executor.executeRun")(function* (
       : { ...result, error: result.error === null ? null : maskSecrets(result.error, secrets) };
   if (result === "cancelled") yield* systemLine(shipper, "cancelled on request");
   yield* shipper.flush;
+  // Set when a finish got no answer: it may have landed, so a later 409 is likely its own.
+  const mayHaveLanded = yield* Ref.make(false);
   yield* client.finish(run, outcome).pipe(
+    Effect.tapError((error) =>
+      error._tag === "ExecutorClientError" && error.status === null
+        ? Ref.set(mayHaveLanded, true)
+        : Effect.void,
+    ),
     // A finish lost to a network blip would rerun the whole workflow after the lease expires.
     Effect.retry({
       times: FINISH_RETRIES,
       schedule: Schedule.exponential("200 millis"),
-      while: (error) => error._tag === "ExecutorClientError",
+      while: (error) => error._tag === "ExecutorClientError" && isTransient(error),
     }),
     Effect.catch((error) =>
-      Effect.logWarning(
-        `could not finish ${run.id}: ${error._tag === "LeaseLost" ? "lease lost" : error.message}`,
-      ),
+      Effect.gen(function* () {
+        if (error._tag === "ExecutorClientError") {
+          return yield* Effect.logWarning(`could not finish ${run.id}: ${error.message}`);
+        }
+        if (yield* Ref.get(mayHaveLanded)) {
+          return yield* Effect.logInfo(
+            `${run.id} is no longer leased: an earlier finish without an answer probably landed`,
+          );
+        }
+        yield* Effect.logWarning(`could not finish ${run.id}: lease lost`);
+      }),
     ),
   );
 }, Effect.scoped);

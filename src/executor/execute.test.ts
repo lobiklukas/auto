@@ -7,7 +7,9 @@ import {
   claimedRun,
   executorLayer,
   fakeExecutorClient,
+  finishAttempts,
   finishes,
+  type CallReply,
   type HeartbeatReply,
   shippedText,
   TEST_API_URL,
@@ -27,14 +29,16 @@ const execute = (
     readonly slot?: number;
     readonly root?: string;
     readonly heartbeat?: (beat: number) => HeartbeatReply;
-    readonly failedFinishes?: number;
+    readonly logs?: (call: number) => CallReply;
+    readonly finish?: (call: number) => CallReply;
   } = {},
 ) =>
   Effect.gen(function* () {
     const root = options.root ?? (yield* tempRoot);
     const client = yield* fakeExecutorClient({
-      ...(options.heartbeat === undefined ? {} : { heartbeat: options.heartbeat }),
-      failedFinishes: options.failedFinishes ?? 0,
+      heartbeat: options.heartbeat,
+      logs: options.logs,
+      finish: options.finish,
     });
     yield* executeRun(claimed, options.slot ?? 0).pipe(
       Effect.provide(executorLayer(testSettings(root), client.layer)),
@@ -244,10 +248,59 @@ describe("executeRun", () => {
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
+  it.live("stops without reporting when no heartbeat gets through before the lease ends", () =>
+    Effect.gen(function* () {
+      const repo = yield* workflowRepo({ run: "echo $$ > pid; exec sleep 30" });
+      const [elapsed, calls] = yield* Effect.timed(
+        execute(claimedRun({ repo, leaseMs: 300 }), {
+          heartbeat: (beat) => (beat >= 2 ? "hang" : "ok"),
+        }),
+      );
+      expect(Duration.toMillis(elapsed)).toBeLessThan(10_000);
+      expect(finishAttempts(calls)).toEqual([]);
+      const fs = yield* FileSystem.FileSystem;
+      const pid = Number((yield* fs.readFileString(`${repo}/pid`)).trim());
+      expect(isAlive(pid)).toBe(false);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
   it.live("retries a finish that fails on the network", () =>
     Effect.gen(function* () {
       const repo = yield* workflowRepo({ run: "echo done" });
-      const calls = yield* execute(claimedRun({ repo }), { failedFinishes: 2 });
+      const calls = yield* execute(claimedRun({ repo }), {
+        finish: (call) => (call <= 2 ? "network" : "ok"),
+      });
+      expect(finishAttempts(calls)).toHaveLength(3);
+      expect(finishes(calls).map((call) => call.outcome.status)).toEqual(["succeeded"]);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("does not retry a finish the server rejects or answers with a lost lease", () =>
+    Effect.gen(function* () {
+      const repo = yield* workflowRepo({ run: "echo done" });
+      const rejected = yield* execute(claimedRun({ repo }), { finish: () => "rejected" });
+      expect(finishAttempts(rejected)).toHaveLength(1);
+      // The first finish may have landed without its answer; the retry then finds the run finished.
+      const landed = yield* execute(claimedRun({ repo }), {
+        finish: (call) => (call === 1 ? "network" : "lost"),
+      });
+      expect(finishAttempts(landed)).toHaveLength(2);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("drops a log batch the server rejects, so later output still ships", () =>
+    Effect.gen(function* () {
+      const repo = yield* workflowRepo({ run: "echo first; sleep 1; echo second" });
+      const calls = yield* execute(claimedRun({ repo }), {
+        logs: (call) => (call === 1 ? "rejected" : "ok"),
+      });
+      const [first, ...later] = calls.filter((call) => call._tag === "Logs");
+      expect(first?.reply).toBe("rejected");
+      const dropped = first?.chunks[0];
+      if (dropped === undefined) return expect.unreachable();
+      expect(later.every((call) => call.reply === "ok")).toBe(true);
+      expect(later.flatMap((call) => call.chunks)).not.toContainEqual(dropped);
+      expect(shippedText(calls, "stdout")).toContain("second\n");
       expect(finishes(calls).map((call) => call.outcome.status)).toEqual(["succeeded"]);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );

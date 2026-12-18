@@ -91,13 +91,22 @@ export const claimedRun = (options: {
   };
 };
 
+/** How the fake server answers a logs or finish call: `network` has no status, `rejected` is a 400. */
+export type CallReply = "ok" | "network" | "rejected" | "lost";
+
 export type ClientCall =
   | { readonly _tag: "Claim"; readonly slots: number }
-  | { readonly _tag: "Logs"; readonly runId: RunId; readonly chunks: ReadonlyArray<LogChunkInput> }
+  | {
+      readonly _tag: "Logs";
+      readonly runId: RunId;
+      readonly chunks: ReadonlyArray<LogChunkInput>;
+      readonly reply: CallReply;
+    }
   | {
       readonly _tag: "Finish";
       readonly runId: RunId;
       readonly outcome: Outcome;
+      readonly reply: CallReply;
     };
 
 export type HeartbeatReply = "ok" | "cancel" | "lost" | "hang";
@@ -105,22 +114,39 @@ export type HeartbeatReply = "ok" | "cancel" | "lost" | "hang";
 /**
  * An `ExecutorClient` over memory. `claims` are handed out one batch per
  * claim; `heartbeat` answers the n-th beat of a run (from 1) as given
- * (`hang` never answers); the first `failedFinishes` finish calls fail as a
- * network error would.
+ * (`hang` never answers); `logs` and `finish` answer the n-th such call
+ * (from 1) as given. Every call is recorded with its reply.
  */
 export const fakeExecutorClient = (
   options: {
     readonly claims?: ReadonlyArray<ReadonlyArray<ClaimedRun>>;
-    readonly heartbeat?: (beat: number) => HeartbeatReply;
-    readonly failedFinishes?: number;
+    readonly heartbeat?: ((beat: number) => HeartbeatReply) | undefined;
+    readonly logs?: ((call: number) => CallReply) | undefined;
+    readonly finish?: ((call: number) => CallReply) | undefined;
   } = {},
 ) =>
   Effect.gen(function* () {
     const calls = yield* Ref.make<ReadonlyArray<ClientCall>>([]);
     const claims = yield* Ref.make(options.claims ?? []);
     const beats = yield* Ref.make<ReadonlyMap<RunId, number>>(new Map());
-    const failedFinishes = yield* Ref.make(options.failedFinishes ?? 0);
     const record = (call: ClientCall) => Ref.update(calls, (all) => [...all, call]);
+    const count = (tag: ClientCall["_tag"]) =>
+      Ref.get(calls).pipe(Effect.map((all) => all.filter((call) => call._tag === tag).length + 1));
+    /** Fails as the server's `reply` would, after the call is recorded. */
+    const answer = (runId: RunId, attempt: number, reply: CallReply) => {
+      switch (reply) {
+        case "ok":
+          return Effect.void;
+        case "network":
+          return Effect.fail(
+            new ExecutorClientError({ message: "connection reset", status: null }),
+          );
+        case "rejected":
+          return Effect.fail(new ExecutorClientError({ message: "HTTP 400", status: 400 }));
+        case "lost":
+          return Effect.fail(new LeaseLost({ id: runId, workerId: "worker-test", attempt }));
+      }
+    };
     const layer = Layer.succeed(
       ExecutorClient,
       ExecutorClient.of({
@@ -151,13 +177,18 @@ export const fakeExecutorClient = (
               leaseExpiresAt: "2026-01-01T00:01:00.000Z",
             };
           }),
-        appendLogs: ({ id: runId }, chunks) =>
-          record({ _tag: "Logs", runId, chunks }).pipe(Effect.as({ lastSeq: 0 })),
-        finish: ({ id: runId }, outcome) =>
+        appendLogs: ({ id: runId, attempt }, chunks) =>
           Effect.gen(function* () {
-            const failing = yield* Ref.modify(failedFinishes, (left) => [left > 0, left - 1]);
-            if (failing) return yield* new ExecutorClientError({ message: "connection reset" });
-            yield* record({ _tag: "Finish", runId, outcome });
+            const reply = options.logs?.(yield* count("Logs")) ?? "ok";
+            yield* record({ _tag: "Logs", runId, chunks, reply });
+            yield* answer(runId, attempt, reply);
+            return { lastSeq: 0 };
+          }),
+        finish: ({ id: runId, attempt }, outcome) =>
+          Effect.gen(function* () {
+            const reply = options.finish?.(yield* count("Finish")) ?? "ok";
+            yield* record({ _tag: "Finish", runId, outcome, reply });
+            yield* answer(runId, attempt, reply);
             return claimedRun({ repo: ".", runId }).run;
           }),
       }),
@@ -171,12 +202,17 @@ export const shippedText = (
   stream: LogChunkInput["stream"],
 ): string =>
   calls
-    .flatMap((call) => (call._tag === "Logs" ? call.chunks : []))
+    .flatMap((call) => (call._tag === "Logs" && call.reply === "ok" ? call.chunks : []))
     .filter((chunk) => chunk.stream === stream)
     .map((chunk) => chunk.text)
     .join("");
 
+/** The finish calls the server accepted. */
 export const finishes = (calls: ReadonlyArray<ClientCall>) =>
+  calls.flatMap((call) => (call._tag === "Finish" && call.reply === "ok" ? [call] : []));
+
+/** Every finish call, accepted or not. */
+export const finishAttempts = (calls: ReadonlyArray<ClientCall>) =>
   calls.flatMap((call) => (call._tag === "Finish" ? [call] : []));
 
 /** Settings over temp dirs: state and clones live under `root`. */
