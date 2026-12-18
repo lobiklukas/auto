@@ -64,19 +64,22 @@ queued ──claim──▶ running ──finish──▶ succeeded | failed | c
 
 ## Layout
 
-| Path                       | What                                                                                                  |
-| -------------------------- | ----------------------------------------------------------------------------------------------------- |
-| `src/domain/`              | Effect Schema contracts: `Automation`, `Trigger`, `Secret`, `Delivery`, `Run`, executor protocol, ids |
-| `src/core/`                | Services (`Automations`, `Secrets`, `Runs`, `RunQueue`, `Deliveries`), store contracts, memory stores |
-| `src/http/`, `src/api.ts`  | Portable Effect HTTP routes, one module per resource, and the error → status mapping                  |
-| `src/executor/`            | The executor worker: pull loop, workspace (local dir or git clone), runtime, log shipping             |
-| `src/platform/cloudflare/` | Alchemy stack: D1 stores, API Worker (`waitUntil` background), Website edge, dev executor             |
-| `src/ui/`                  | Effect UI app: automations, runs with live logs, cancel and retry                                     |
-| `packages/sdk/`            | `@auto/sdk` — `defineConfig` and the config schema                                                    |
-| `packages/sandbox*`        | Kept sandbox runtime seam (`SandboxRuntime`, in-process and Kubernetes implementations)               |
-| `migrations/`              | D1 SQL migrations (applied by Alchemy in dev and on deploy)                                           |
-| `test/`                    | Alchemy dev-stack integration test (D1 + Worker + executor + a real workflow)                         |
-| `e2e/`                     | Playwright tests over the built UI and the in-process API                                             |
+| Path                       | What                                                                                                    |
+| -------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `src/domain/`              | Effect Schema contracts: `Automation`, `Trigger`, `Secret`, `Delivery`, `Run`, executor protocol, ids   |
+| `src/core/`                | Services (`Automations`, `Secrets`, `Runs`, `RunQueue`, `Deliveries`), store contracts, memory stores   |
+| `src/http/`, `src/api.ts`  | Portable Effect HTTP routes, one module per resource, and the error → status mapping                    |
+| `src/executor/`            | The executor worker: pull loop, workspace (local dir or git clone), runtime, log shipping               |
+| `src/platform/d1/`         | The stores' SQL over D1's statement API; `node:sqlite` driver and boot migrations for SQLite            |
+| `src/platform/cloudflare/` | Alchemy stack: D1, API Worker (`waitUntil` background), Website edge, dev executor                      |
+| `src/platform/bun/`        | Self-hosted Bun server: API + built UI, SQLite, background fibers, lease-expiry timer                   |
+| `src/ui/`                  | Effect UI app: automations, runs with live logs, cancel and retry                                       |
+| `packages/sdk/`            | `@auto/sdk` — `defineConfig` and the config schema                                                      |
+| `packages/sandbox*`        | Kept sandbox runtime seam (`SandboxRuntime`, in-process and Kubernetes implementations)                 |
+| `migrations/`              | SQL migrations (applied by Alchemy to D1, and by the Bun server to SQLite at boot)                      |
+| `test/`                    | Integration tests: the Alchemy dev stack, and the self-hosted server + worker, each running a workflow  |
+| `deploy/vm/`               | Single-VM deployment: compose (server, worker, Caddy), `.env.example`, runbook; image from `Dockerfile` |
+| `e2e/`                     | Playwright tests over the built UI and the in-process API                                               |
 
 ## Run it
 
@@ -119,10 +122,32 @@ Configuration (all optional in local dev):
 Verify:
 
 ```sh
-mise run check        # typecheck, lint, tests (incl. the dev-stack test), format check
+mise run check        # typecheck, lint, tests (incl. the dev-stack and self-hosted tests), format check
 mise run build        # Vite build of the UI
 mise run test:e2e     # Playwright browser tests (run test:e2e:install once)
 ```
+
+## Self-hosted (Bun + SQLite, no Cloudflare)
+
+The same routes and UI from one Bun process, with the state in a SQLite file:
+
+```sh
+mise run serve        # builds the UI, then serves API + UI on http://localhost:8080 (data/auto.db)
+mise run worker       # in a second terminal: an executor pulling from AUTO_URL (default http://localhost:8080)
+```
+
+The server takes the API Worker's settings above, plus:
+
+| Self-hosted server | Meaning                                                                                     |
+| ------------------ | ------------------------------------------------------------------------------------------- |
+| `HOST`             | Listen address (default `127.0.0.1`; the Docker image sets `0.0.0.0`)                       |
+| `PORT`             | Listen port (default 8080)                                                                  |
+| `AUTO_DB_PATH`     | The SQLite file (default `data/auto.db`); created and migrated at boot                      |
+| `AUTO_PUBLIC_URL`  | The origin users reach, e.g. `https://auto.example.com` behind a TLS proxy (secure cookies) |
+
+Expired leases are also settled on a timer (every half lease), so a lost worker's runs are requeued
+even when no worker is claiming. To run it on a VM with Docker and automatic TLS, see
+[`deploy/vm/README.md`](deploy/vm/README.md).
 
 ## Design notes
 

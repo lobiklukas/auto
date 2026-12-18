@@ -27,6 +27,30 @@ hosts it. The contract every part implements is [`plans/contract.md`](plans/cont
    the worker runs as a `Command.Dev` Bun process pointed at the Website URL. `Cloudflare.Website.EffectUI`
    serves the client and forwards `/api/*` and `/hooks/*` to the API Worker through a service binding.
 
+## Platforms
+
+The portable parts (domain, core, routes, UI, executor) run unchanged on two hosts. Both use the same
+store SQL: `src/platform/d1/` is written against D1's prepared-statement API (`D1Client`), which a
+Workers `D1Database` provides on Cloudflare and `sqliteD1Client` (`node:sqlite`, built into Bun and Node)
+provides on a VM. `migrations/` is the one schema for both.
+
+|               | Cloudflare (`src/platform/cloudflare/`)                     | Self-hosted (`src/platform/bun/`)                                                                                |
+| ------------- | ----------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| Entry         | API Worker + Website edge (Alchemy stack)                   | `main.ts`: one Bun process (`mise run serve`, Docker image)                                                      |
+| Routes and UI | API Worker; static assets with SPA fallback via the edge    | The same split in one `HttpServer`: `/api/*`, `/hooks/*` → `apiRoutes`, the rest → `dist/` (SPA fallback)        |
+| Stores        | D1                                                          | SQLite file (`AUTO_DB_PATH`), WAL, `busy_timeout`; migrations applied at boot and recorded in `auto_migrations`  |
+| Background    | `waitUntil`                                                 | Fibers in the server's scope                                                                                     |
+| Lease expiry  | On every claim                                              | On every claim and every half lease (`src/core/leaseExpiry.ts`)                                                  |
+| Executor      | `Command.Dev` under `alchemy dev`; bring your own on deploy | `src/executor/main.ts` as a separate process or container (`mise run worker`)                                    |
+| TLS, headers  | Cloudflare; `public/_headers`                               | Caddy (`deploy/vm/Caddyfile`, the same headers, tested); `AUTO_PUBLIC_URL` gives the origin requests are seen at |
+
+`src/platform/serverConfig.ts` reads the settings both share (tokens, secret key, lease length). The
+self-hosted server listens on loopback unless `HOST` says otherwise (the image sets `0.0.0.0`), and logs
+every response but a successful claim or health poll. It shuts down on SIGTERM: it stops taking
+requests, gives in-flight ones 20 s (`REQUEST_DRAIN` in `main.ts`) and background work 10 s
+(`BACKGROUND_DRAIN` in `server.ts`), then closes the database. Deployment:
+[`../deploy/vm/README.md`](../deploy/vm/README.md).
+
 ## Services and stores
 
 - `Automations` (`src/core/automations.ts` + `automationRules.ts`): validation, secret references, ids.
@@ -44,8 +68,9 @@ hosts it. The contract every part implements is [`plans/contract.md`](plans/cont
   never queued or claimed.
   Memory adapters in `src/core/memory/` (automations, runs and logs share one `Ref`), D1 adapters in
   `src/platform/d1/`. `storeContract` (`src/core/testing.ts`) runs the same cases
-  against both; the D1 run uses SQLite (`node:sqlite`) with `migrations/` applied.
-- `Background` (`src/core/background.ts`): `waitUntil` on Workers, inline in tests.
+  against both; the D1 run uses the production SQLite driver on a WAL file with `migrations/` applied.
+- `Background` (`src/core/background.ts`): `waitUntil` on Workers, fibers in the server's scope on Bun
+  (`scopedBackground`, drained on shutdown), inline in tests.
 - Executor seams (`src/executor/`): `ExecutorClient` (HTTP protocol), `Workspaces`, `Runtimes`
   (`process` today), `ExecutorSettings`.
 
@@ -56,7 +81,8 @@ hosts it. The contract every part implements is [`plans/contract.md`](plans/cont
   via exit code, durable state in `AUTO_STATE_DIR`.
 - **Pull, not push**: the server never calls a worker, so a Worker-hosted API needs no route to the
   executor and a lost worker costs only its lease.
-- **Leases are settled lazily** on every claim; the attempt budget (`maxAttempts`) bounds restarts.
+- **Leases are settled lazily** on every claim, and on a timer on the self-hosted server; the attempt
+  budget (`maxAttempts`) bounds restarts.
 - **Auth at the edge of the API**: admin token or session cookie for `/api/*`, executor token for
   `/api/executor/*`; hooks are verified by their trigger. With no tokens at all auth is off (local dev);
   the executor routes otherwise fail closed without their token, since a claim carries decrypted secrets.

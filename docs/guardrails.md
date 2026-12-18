@@ -15,6 +15,9 @@
   an automation create/patch that binds it. That is tolerated because a claim resolves secrets again
   and fails the run with `secret no longer exists: …`, and a token-protected hook answers 500.
 - No `as` casts, no `any`, no non-null assertions — enforced by `oxlint.config.ts`.
-- Never commit `.env`, `.alchemy/`, `.auto-state/`, `node_modules/`, `dist/`, `repos/`.
+- Never commit `.env` (including `deploy/vm/.env`), `.alchemy/`, `.auto-state/`, `data/` (the local SQLite
+  database), `node_modules/`, `dist/`, `repos/`.
+- One store SQL for every host: `src/platform/d1/` runs on D1 and on SQLite; a schema change is a new file
+  in `migrations/`, never an edit of an applied one.
 - Verify with `mise run check`, `mise run build`, and `mise run test:e2e` for UI changes. Deploy only with
   explicit approval.

@@ -11,11 +11,19 @@ Read `README.md` and `docs/` first. This is the `auto` automation orchestrator (
 - `src/api.ts` merges the portable HTTP routes in `src/http/` (`effect/http` HttpRouter layers, one module per
   resource; `src/http/respond.ts` maps typed errors to statuses). They require the core services and
   `ApiAuth`; the platform or a test provides them.
-- `src/platform/` holds adapters: Cloudflare D1 stores, the server config, the Alchemy stack, the Worker
-  entry points. Platform imports domain/core, never the reverse.
-- `src/executor/` is the executor worker (a `Command.Dev` resource under `alchemy dev`). It pulls runs over
-  the executor protocol and runs each workflow as a normal program (`executeRun`). It imports domain and
-  routes only, never the API, core services or platform code.
+- `src/platform/` holds adapters; platform imports domain/core, never the reverse.
+  - `d1/`: the store SQL, written once against D1's statement API (`D1Client`), plus the `node:sqlite`
+    driver and boot migrations. Both hosts use it; do not fork the SQL per platform.
+  - `cloudflare/`: the Alchemy stack, the API Worker and the Website edge. Alchemy/Cloudflare imports
+    stay here (and in `alchemy.run.ts` and `test/stack.test.ts`).
+  - `bun/`: the self-hosted server (`main.ts`). Only `main.ts` imports `@effect/platform-bun`; the rest
+    takes an `HttpServer` and platform services so tests run it on Node.
+  - `serverConfig.ts`: the settings both hosts share.
+- `deploy/vm/` is the single-VM deployment (compose, Caddy, runbook) of the root `Dockerfile`.
+- `src/executor/` is the executor worker (a `Command.Dev` resource under `alchemy dev`, `mise run worker`
+  or the compose `worker` service). It pulls runs over the executor protocol and runs each workflow as a
+  normal program (`executeRun`). It imports domain and routes only, never the API, core services or
+  platform code.
 - `src/ui/` is the Effect UI app; it talks to the API over HTTP only. See `src/ui/AGENTS.md` when present
   and `node_modules/effect/ai-docs/src/90_ui/`.
 - `packages/sandbox*` is a kept runtime seam from the old repo; it is not wired into the executor yet.
