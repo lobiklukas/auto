@@ -8,6 +8,7 @@ import { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as Layer from "effect/Layer";
+import * as Scope from "effect/Scope";
 import { apiRoutes } from "../../api.ts";
 import { coreLive } from "../../core/app.ts";
 import { Background } from "../../core/background.ts";
@@ -44,7 +45,14 @@ export default class Api extends Cloudflare.Worker<Api>()(
     const services = coreLive.pipe(
       Layer.provideMerge(Layer.mergeAll(stores, serverConfigLayer(config), waitUntilBackground)),
     );
+    // The D1 binding and `waitUntil` can only be reached from a request, so the services are
+    // built by the first one and shared by every later request of the isolate. Nothing in them
+    // needs a finalizer, so their scope stays open (workerd has no isolate teardown).
+    const buildScope = yield* Scope.make();
+    const built = yield* Effect.cached(Layer.buildWithScope(services, buildScope));
     const handler = yield* HttpRouter.toHttpEffect(apiRoutes);
-    return { fetch: handler.pipe(Effect.provide(services)) };
+    return {
+      fetch: built.pipe(Effect.flatMap((context) => handler.pipe(Effect.provideContext(context)))),
+    };
   }).pipe(Effect.provide(Cloudflare.D1.QueryDatabaseBinding)),
 ) {}
