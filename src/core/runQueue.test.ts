@@ -58,8 +58,12 @@ describe("RunQueue", () => {
       expect(yield* (yield* RunLogStore).lastSeq(runId)).toBe(0);
 
       const queue = yield* RunQueue;
-      expect((yield* Effect.flip(queue.heartbeat(runId, "w1")))._tag).toBe("LeaseLost");
-      const lostLine = queue.appendLogs(runId, "w1", [{ stream: "stdout", text: "late\n" }]);
+      expect(
+        (yield* Effect.flip(queue.heartbeat(runId, { workerId: "w1", attempt: 1 })))._tag,
+      ).toBe("LeaseLost");
+      const lostLine = queue.appendLogs(runId, { workerId: "w1", attempt: 1 }, [
+        { stream: "stdout", text: "late\n" },
+      ]);
       expect((yield* Effect.flip(lostLine))._tag).toBe("LeaseLost");
 
       yield* TestClock.adjust(LEASE_MS + 1);
@@ -81,7 +85,7 @@ describe("RunQueue", () => {
       const queue = yield* RunQueue;
 
       yield* TestClock.adjust(LEASE_MS / 2);
-      const beat = yield* queue.heartbeat(runId, "w1");
+      const beat = yield* queue.heartbeat(runId, { workerId: "w1", attempt: 1 });
       expect(beat.cancelRequested).toBe(false);
       yield* TestClock.adjust(LEASE_MS / 2 + 1);
       expect((yield* queue.expireLeases()).requeued).toEqual([]);
@@ -90,20 +94,29 @@ describe("RunQueue", () => {
       const cancelling = yield* runsService.cancel(runId);
       expect(cancelling.status).toBe("running");
       expect(cancelling.cancelRequested).toBe(true);
-      expect((yield* queue.heartbeat(runId, "w1")).cancelRequested).toBe(true);
+      expect((yield* queue.heartbeat(runId, { workerId: "w1", attempt: 1 })).cancelRequested).toBe(
+        true,
+      );
 
-      const wrong = yield* Effect.flip(queue.heartbeat(runId, "w2"));
+      const wrong = yield* Effect.flip(queue.heartbeat(runId, { workerId: "w2", attempt: 1 }));
       expect(wrong._tag).toBe("LeaseLost");
 
       const finished = yield* queue.finish(runId, {
         workerId: "w1",
+        attempt: 1,
         status: "cancelled",
         exitCode: null,
         error: null,
       });
       expect(finished.status).toBe("cancelled");
       const again = yield* Effect.flip(
-        queue.finish(runId, { workerId: "w1", status: "failed", exitCode: 1, error: "x" }),
+        queue.finish(runId, {
+          workerId: "w1",
+          attempt: 1,
+          status: "failed",
+          exitCode: 1,
+          error: "x",
+        }),
       );
       expect(again._tag).toBe("LeaseLost");
     }).pipe(Effect.provide(testCore({ leaseMs: LEASE_MS }))),
@@ -140,15 +153,19 @@ describe("RunQueue", () => {
       const queue = yield* RunQueue;
       const runsService = yield* Runs;
 
-      const first = yield* queue.appendLogs(runId, "w1", [
+      const first = yield* queue.appendLogs(runId, { workerId: "w1", attempt: 1 }, [
         { stream: "stdout", text: "one\n" },
         { stream: "stderr", text: "two\n" },
       ]);
       expect(first.lastSeq).toBe(2);
       expect(
-        (yield* queue.appendLogs(runId, "w1", [{ stream: "stdout", text: "three\n" }])).lastSeq,
+        (yield* queue.appendLogs(runId, { workerId: "w1", attempt: 1 }, [
+          { stream: "stdout", text: "three\n" },
+        ])).lastSeq,
       ).toBe(3);
-      expect((yield* Effect.flip(queue.appendLogs(runId, "w2", [])))._tag).toBe("LeaseLost");
+      expect(
+        (yield* Effect.flip(queue.appendLogs(runId, { workerId: "w2", attempt: 1 }, [])))._tag,
+      ).toBe("LeaseLost");
 
       const page = yield* runsService.logs(runId, { after: 1, limit: 1 });
       expect(page.chunks.map((chunk) => [chunk.seq, chunk.stream, chunk.text])).toEqual([
@@ -156,7 +173,13 @@ describe("RunQueue", () => {
       ]);
       expect(page).toMatchObject({ lastSeq: 3, done: false });
 
-      yield* queue.finish(runId, { workerId: "w1", status: "succeeded", exitCode: 0, error: null });
+      yield* queue.finish(runId, {
+        workerId: "w1",
+        attempt: 1,
+        status: "succeeded",
+        exitCode: 0,
+        error: null,
+      });
       expect((yield* runsService.logs(runId, { after: 1, limit: 1 })).done).toBe(false);
       expect((yield* runsService.logs(runId, { after: 1 })).done).toBe(true);
       expect((yield* runsService.logs(runId, { after: 3 })).done).toBe(true);

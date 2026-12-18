@@ -150,11 +150,15 @@ cancelled            │                              └▶ cancelled if cancel
 ## Executor protocol (HTTP, `Authorization: Bearer $AUTO_EXECUTOR_TOKEN`)
 
 ```text
-POST /api/executor/claim                 { workerId, slots: number }                     → { runs: ClaimedRun[] }
-POST /api/executor/runs/:id/heartbeat    { workerId }                                    → { cancelRequested, leaseExpiresAt }   409 if the lease is not this worker's
-POST /api/executor/runs/:id/logs         { workerId, chunks: { stream, text }[] }         → { lastSeq }
-POST /api/executor/runs/:id/finish       { workerId, status: "succeeded"|"failed"|"cancelled", exitCode, error } → Run
+POST /api/executor/claim                 { workerId, slots: number }                              → { runs: ClaimedRun[] }
+POST /api/executor/runs/:id/heartbeat    { workerId, attempt }                                    → { cancelRequested, leaseExpiresAt }
+POST /api/executor/runs/:id/logs         { workerId, attempt, chunks: { stream, text }[] }        → { lastSeq }
+POST /api/executor/runs/:id/finish       { workerId, attempt, status: "succeeded"|"failed"|"cancelled", exitCode, error } → Run
 ```
+
+A lease is the run's claim: `(workerId, attempt)`. Heartbeat, logs and finish act only while the run is `running` under
+that exact lease, else they answer `409 LeaseLost`. So a worker that lost a lease and re-claimed the same run (a new
+attempt) cannot keep the old attempt's process alive, write into its logs or finish it.
 
 ```ts
 ClaimedRun = {

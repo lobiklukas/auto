@@ -9,6 +9,7 @@ import type {
   ClaimedRun,
   FinishRequest,
   HeartbeatResponse,
+  Lease,
   LogChunkInput,
   ResolvedSecret,
 } from "../domain/Executor.ts";
@@ -33,10 +34,10 @@ export type RunQueueShape = {
     readonly workerId: string;
     readonly slots: number;
   }) => Effect.Effect<ReadonlyArray<ClaimedRun>, RunStorageError>;
-  readonly heartbeat: (id: RunId, workerId: string) => Effect.Effect<HeartbeatResponse, LeaseError>;
+  readonly heartbeat: (id: RunId, lease: Lease) => Effect.Effect<HeartbeatResponse, LeaseError>;
   readonly appendLogs: (
     id: RunId,
-    workerId: string,
+    lease: Lease,
     chunks: ReadonlyArray<LogChunkInput>,
   ) => Effect.Effect<{ readonly lastSeq: number }, LeaseError>;
   readonly finish: (id: RunId, request: FinishRequest) => Effect.Effect<Run, LeaseError>;
@@ -67,13 +68,13 @@ const make = Effect.gen(function* () {
   const { leaseMs } = yield* RunQueueConfig;
 
   /** Fails with LeaseLost, or RunNotFound when the run does not exist at all. */
-  const leaseFailure = (id: RunId, workerId: string): Effect.Effect<never, LeaseError> =>
+  const leaseFailure = (id: RunId, lease: Lease): Effect.Effect<never, LeaseError> =>
     store
       .get(id)
       .pipe(
         Effect.flatMap((run) =>
           Effect.fail(
-            run === undefined ? new RunNotFound({ id }) : new LeaseLost({ id, workerId }),
+            run === undefined ? new RunNotFound({ id }) : new LeaseLost({ id, ...lease }),
           ),
         ),
       );
@@ -82,25 +83,24 @@ const make = Effect.gen(function* () {
     return yield* store.expireLeases(yield* nowIso);
   });
 
-  /** Fails a claimed run that cannot start, so it does not hold a slot until its lease ends. */
+  /**
+   * Fails a claimed run that cannot start, so it does not hold a slot until its
+   * lease ends; the reason is its last log line, written in the same step.
+   */
   const failClaimed = Effect.fn("RunQueue.failClaimed")(function* (
     workerId: string,
     run: Run,
     error: string,
   ) {
-    const at = yield* nowIso;
-    yield* logs.append({
-      runId: run.id,
-      workerId,
-      chunks: [{ stream: "system", text: `${error}\n`, at }],
-    });
     yield* store.finish({
       id: run.id,
       workerId,
+      attempt: run.attempt,
       status: "failed",
       exitCode: null,
       error,
-      finishedAt: at,
+      finishedAt: yield* nowIso,
+      systemLine: `${error}\n`,
     });
   });
 
@@ -159,38 +159,33 @@ const make = Effect.gen(function* () {
     return started.filter((claimed) => claimed !== undefined);
   });
 
-  const heartbeat = Effect.fn("RunQueue.heartbeat")(function* (id: RunId, workerId: string) {
+  const heartbeat = Effect.fn("RunQueue.heartbeat")(function* (id: RunId, lease: Lease) {
     const leaseExpiresAt = yield* isoAfter(leaseMs);
-    const run = yield* store.heartbeat({ id, workerId, leaseExpiresAt });
-    if (run === undefined) return yield* leaseFailure(id, workerId);
+    const run = yield* store.heartbeat({ id, ...lease, leaseExpiresAt });
+    if (run === undefined) return yield* leaseFailure(id, lease);
     return { cancelRequested: run.cancelRequested, leaseExpiresAt };
   });
 
   const appendLogs = Effect.fn("RunQueue.appendLogs")(function* (
     id: RunId,
-    workerId: string,
+    lease: Lease,
     chunks: ReadonlyArray<LogChunkInput>,
   ) {
     const at = yield* nowIso;
     const lastSeq = yield* logs.append({
-      runId: id,
-      workerId,
+      id,
+      ...lease,
       chunks: chunks.map((chunk) => ({ ...chunk, at })),
     });
-    if (lastSeq === undefined) return yield* leaseFailure(id, workerId);
+    if (lastSeq === undefined) return yield* leaseFailure(id, lease);
     return { lastSeq };
   });
 
   const finish = Effect.fn("RunQueue.finish")(function* (id: RunId, request: FinishRequest) {
-    const finished = yield* store.finish({
-      id,
-      workerId: request.workerId,
-      status: request.status,
-      exitCode: request.exitCode,
-      error: request.error,
-      finishedAt: yield* nowIso,
-    });
-    if (finished === undefined) return yield* leaseFailure(id, request.workerId);
+    const finished = yield* store.finish({ id, ...request, finishedAt: yield* nowIso });
+    if (finished === undefined) {
+      return yield* leaseFailure(id, { workerId: request.workerId, attempt: request.attempt });
+    }
     return finished;
   });
 

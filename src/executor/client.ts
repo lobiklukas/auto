@@ -1,8 +1,9 @@
 /** The executor protocol over HTTP: claim, heartbeat, logs, finish. */
-import { Context, Duration, Effect, Layer, Option, Schema, SchemaIssue } from "effect";
+import { Context, Duration, Effect, flow, Layer, Option, Schema, SchemaIssue } from "effect";
 import type * as HttpBody from "effect/http/HttpBody";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import {
   ClaimRequest,
   ClaimResponse,
@@ -24,18 +25,23 @@ export class ExecutorClientError extends Schema.TaggedError<ExecutorClientError>
   { message: Schema.String },
 ) {}
 
+/** The claimed attempt of a run: run-scoped calls act under its lease. */
+export type RunAttempt = { readonly id: RunId; readonly attempt: number };
+
+export type Outcome = Omit<FinishRequest, "workerId" | "attempt">;
+
 export type ExecutorClientShape = {
   readonly claim: (slots: number) => Effect.Effect<ReadonlyArray<ClaimedRun>, ExecutorClientError>;
   readonly heartbeat: (
-    runId: RunId,
+    run: RunAttempt,
   ) => Effect.Effect<HeartbeatResponse, LeaseLost | ExecutorClientError>;
   readonly appendLogs: (
-    runId: RunId,
+    run: RunAttempt,
     chunks: ReadonlyArray<LogChunkInput>,
   ) => Effect.Effect<LogsResponse, LeaseLost | ExecutorClientError>;
   readonly finish: (
-    runId: RunId,
-    outcome: Omit<FinishRequest, "workerId">,
+    run: RunAttempt,
+    outcome: Outcome,
   ) => Effect.Effect<Run, LeaseLost | ExecutorClientError>;
 };
 
@@ -50,8 +56,6 @@ type SetBody = (
   request: HttpClientRequest.HttpClientRequest,
 ) => Effect.Effect<HttpClientRequest.HttpClientRequest, HttpBody.HttpBodyError>;
 
-type Reply = { readonly status: number; readonly json: unknown };
-
 export const ExecutorClientLive: Layer.Layer<
   ExecutorClient,
   never,
@@ -60,34 +64,60 @@ export const ExecutorClientLive: Layer.Layer<
   ExecutorClient,
   Effect.gen(function* () {
     const settings = yield* ExecutorSettings;
-    const http = yield* HttpClient.HttpClient;
-    const base = settings.apiUrl.replace(/\/$/, "");
     const workerId = settings.workerId;
     const authorize = Option.match(settings.executorToken, {
       onNone: () => (request: HttpClientRequest.HttpClientRequest) => request,
       onSome: (token) => HttpClientRequest.bearerToken(token),
     });
+    const api = (yield* HttpClient.HttpClient).pipe(
+      HttpClient.mapRequest(
+        flow(HttpClientRequest.prependUrl(settings.apiUrl.replace(/\/$/, "")), authorize),
+      ),
+    );
 
     const failure = (message: string) => new ExecutorClientError({ message });
 
-    /** One POST, bounded by the request timeout: a stalled call never holds up the next heartbeat. */
-    const send = Effect.fn("ExecutorClient.send")(
-      function* (path: string, setBody: SetBody) {
-        const request = yield* setBody(authorize(HttpClientRequest.post(`${base}${path}`))).pipe(
+    /** An error status with the server's `{ error }` message, or without one when the body is not that JSON. */
+    const statusFailure = (path: string, response: HttpClientResponse.HttpClientResponse) =>
+      response.json.pipe(
+        Effect.flatMap(Schema.decodeUnknownEffect(ErrorBody)),
+        Effect.match({
+          onFailure: () => failure(`${path}: HTTP ${response.status}`),
+          onSuccess: (body) => failure(`${path}: HTTP ${response.status}: ${body.error}`),
+        }),
+        Effect.flatMap(Effect.fail),
+      );
+
+    /**
+     * One POST whose response is decoded with `schema` when its status is 2xx;
+     * `conflict` answers a 409. The whole call is bounded by the request
+     * timeout, so a stalled one never holds up the next heartbeat.
+     */
+    const post = Effect.fn("ExecutorClient.post")(
+      function* <S extends Schema.ConstraintDecoder<unknown>, C = never>(
+        path: string,
+        setBody: SetBody,
+        schema: S,
+        conflict?: () => C,
+      ) {
+        const request = yield* setBody(HttpClientRequest.post(path)).pipe(
           Effect.mapError((error) =>
             failure(
               `${path}: could not encode the request: ${error.reason._tag === "SchemaError" ? formatIssue(error.reason.issue) : "not JSON"}`,
             ),
           ),
         );
-        const response = yield* http
+        const response = yield* api
           .execute(request)
           .pipe(Effect.mapError((error) => failure(`${path}: ${error.message}`)));
-        const json = yield* response.json.pipe(
-          Effect.mapError((error) => failure(`${path}: unreadable response: ${error.message}`)),
+        if (response.status === 409 && conflict !== undefined)
+          return yield* Effect.fail(conflict());
+        if (response.status < 200 || response.status >= 300) {
+          return yield* statusFailure(path, response);
+        }
+        return yield* HttpClientResponse.schemaBodyJson(schema)(response).pipe(
+          Effect.mapError((error) => failure(`${path}: unexpected response: ${error.message}`)),
         );
-        const reply: Reply = { status: response.status, json };
-        return reply;
       },
       (effect, path) =>
         effect.pipe(
@@ -101,70 +131,53 @@ export const ExecutorClientLive: Layer.Layer<
         ),
     );
 
-    const decodeOk = Effect.fn("ExecutorClient.decodeOk")(function* <
-      S extends Schema.ConstraintDecoder<unknown>,
-    >(path: string, schema: S, reply: Reply) {
-      if (reply.status < 200 || reply.status >= 300) {
-        const detail = Option.match(Schema.decodeUnknownOption(ErrorBody)(reply.json), {
-          onNone: () => "no error message",
-          onSome: (body) => body.error,
-        });
-        return yield* failure(`${path}: HTTP ${reply.status}: ${detail}`);
-      }
-      return yield* Schema.decodeUnknownEffect(schema)(reply.json).pipe(
-        Effect.mapError((issue) => failure(`${path}: unexpected response: ${issue.message}`)),
-      );
-    });
-
-    /** A run-scoped call: 409 means this worker no longer holds the run's lease. */
-    const forRun = Effect.fn("ExecutorClient.forRun")(function* <
-      S extends Schema.ConstraintDecoder<unknown>,
-    >(runId: RunId, path: string, setBody: SetBody, schema: S) {
-      const reply = yield* send(path, setBody);
-      if (reply.status === 409) return yield* new LeaseLost({ id: runId, workerId });
-      return yield* decodeOk(path, schema, reply);
-    });
+    /** A run-scoped call: 409 means the run is no longer held under this attempt's lease. */
+    const lost = (run: RunAttempt) => () =>
+      new LeaseLost({ id: run.id, workerId, attempt: run.attempt });
 
     const claim = Effect.fn("ExecutorClient.claim")(function* (slots: number) {
-      const path = apiPaths.executorClaim();
-      const reply = yield* send(
-        path,
+      const response = yield* post(
+        apiPaths.executorClaim(),
         HttpClientRequest.schemaBodyJson(ClaimRequest)({ workerId, slots }),
+        ClaimResponse,
       );
-      const response = yield* decodeOk(path, ClaimResponse, reply);
       return response.runs;
     });
 
-    const heartbeat = Effect.fn("ExecutorClient.heartbeat")(function* (runId: RunId) {
-      return yield* forRun(
-        runId,
-        apiPaths.executorHeartbeat(runId),
-        HttpClientRequest.schemaBodyJson(HeartbeatRequest)({ workerId }),
+    const heartbeat = Effect.fn("ExecutorClient.heartbeat")(function* (run: RunAttempt) {
+      return yield* post(
+        apiPaths.executorHeartbeat(run.id),
+        HttpClientRequest.schemaBodyJson(HeartbeatRequest)({ workerId, attempt: run.attempt }),
         HeartbeatResponse,
+        lost(run),
       );
     });
 
     const appendLogs = Effect.fn("ExecutorClient.appendLogs")(function* (
-      runId: RunId,
+      run: RunAttempt,
       chunks: ReadonlyArray<LogChunkInput>,
     ) {
-      return yield* forRun(
-        runId,
-        apiPaths.executorLogs(runId),
-        HttpClientRequest.schemaBodyJson(LogsRequest)({ workerId, chunks }),
+      return yield* post(
+        apiPaths.executorLogs(run.id),
+        HttpClientRequest.schemaBodyJson(LogsRequest)({ workerId, attempt: run.attempt, chunks }),
         LogsResponse,
+        lost(run),
       );
     });
 
     const finish = Effect.fn("ExecutorClient.finish")(function* (
-      runId: RunId,
-      outcome: Omit<FinishRequest, "workerId">,
+      run: RunAttempt,
+      outcome: Outcome,
     ) {
-      return yield* forRun(
-        runId,
-        apiPaths.executorFinish(runId),
-        HttpClientRequest.schemaBodyJson(FinishRequest)({ workerId, ...outcome }),
+      return yield* post(
+        apiPaths.executorFinish(run.id),
+        HttpClientRequest.schemaBodyJson(FinishRequest)({
+          workerId,
+          attempt: run.attempt,
+          ...outcome,
+        }),
         Run,
+        lost(run),
       );
     });
 

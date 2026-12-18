@@ -46,19 +46,32 @@ const json = (body: unknown, status = 200) =>
   );
 
 const RUN_ID = RunId.make("run_0000000000000000000000000a");
+const RUN = { id: RUN_ID, attempt: 2 };
+
+const html = (status: number) =>
+  Effect.succeed(
+    new Response("<html><body>Bad Gateway</body></html>", {
+      status,
+      headers: { "content-type": "text/html" },
+    }),
+  );
 
 describe("ExecutorClientLive", () => {
   it.effect("posts schema-encoded bodies with the bearer token", () =>
     Effect.gen(function* () {
       const { layer, sent, settings } = yield* clientOver(() => json({ lastSeq: 3 }));
       const client = yield* ExecutorClient.pipe(Effect.provide(layer));
-      const reply = yield* client.appendLogs(RUN_ID, [{ stream: "stdout", text: "hi\n" }]);
+      const reply = yield* client.appendLogs(RUN, [{ stream: "stdout", text: "hi\n" }]);
       expect(reply).toEqual({ lastSeq: 3 });
       expect(yield* sent).toEqual([
         {
           url: `${settings.apiUrl}/api/executor/runs/${RUN_ID}/logs`,
           auth: "Bearer exec-token",
-          body: { workerId: settings.workerId, chunks: [{ stream: "stdout", text: "hi\n" }] },
+          body: {
+            workerId: settings.workerId,
+            attempt: 2,
+            chunks: [{ stream: "stdout", text: "hi\n" }],
+          },
         },
       ]);
     }),
@@ -68,11 +81,11 @@ describe("ExecutorClientLive", () => {
     Effect.gen(function* () {
       const lost = yield* clientOver(() => json({ error: "not yours", code: "LeaseLost" }, 409));
       const lease = yield* ExecutorClient.pipe(
-        Effect.flatMap((client) => client.heartbeat(RUN_ID)),
+        Effect.flatMap((client) => client.heartbeat(RUN)),
         Effect.flip,
         Effect.provide(lost.layer),
       );
-      expect(lease._tag).toBe("LeaseLost");
+      expect(lease).toMatchObject({ _tag: "LeaseLost", id: RUN_ID, attempt: 2 });
 
       const broken = yield* clientOver(() => json({ error: "boom", code: "RunStorageError" }, 500));
       const error = yield* ExecutorClient.pipe(
@@ -81,6 +94,28 @@ describe("ExecutorClientLive", () => {
         Effect.provide(broken.layer),
       );
       expect(error.message).toBe("/api/executor/claim: HTTP 500: boom");
+    }),
+  );
+
+  it.effect("keeps the status of an error response whose body is not JSON", () =>
+    Effect.gen(function* () {
+      const proxy = yield* clientOver(() => html(502));
+      const error = yield* ExecutorClient.pipe(
+        Effect.flatMap((client) => client.claim(1)),
+        Effect.flip,
+        Effect.provide(proxy.layer),
+      );
+      expect(error.message).toBe("/api/executor/claim: HTTP 502");
+
+      const conflict = yield* clientOver(() => html(409));
+      const lease = yield* ExecutorClient.pipe(
+        Effect.flatMap((client) =>
+          client.finish(RUN, { status: "succeeded", exitCode: 0, error: null }),
+        ),
+        Effect.flip,
+        Effect.provide(conflict.layer),
+      );
+      expect(lease._tag).toBe("LeaseLost");
     }),
   );
 

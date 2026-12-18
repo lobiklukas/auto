@@ -5,10 +5,10 @@
 import { NodeServices } from "@effect/platform-node";
 import { Duration, Effect, FileSystem, Layer, Option, Path, Ref, Schema } from "effect";
 import { Automation } from "../domain/Automation.ts";
-import type { ClaimedRun, FinishRequest, LogChunkInput } from "../domain/Executor.ts";
+import type { ClaimedRun, LogChunkInput } from "../domain/Executor.ts";
 import { AutomationId, RunId } from "../domain/Ids.ts";
 import { LeaseLost, Run } from "../domain/Run.ts";
-import { ExecutorClient, ExecutorClientError } from "./client.ts";
+import { ExecutorClient, ExecutorClientError, type Outcome } from "./client.ts";
 import { RuntimesLive } from "./runtime.ts";
 import { ExecutorSettings, type ExecutorSettingsShape } from "./settings.ts";
 import { WorkspacesLive } from "./workspace.ts";
@@ -94,7 +94,7 @@ export type ClientCall =
   | {
       readonly _tag: "Finish";
       readonly runId: RunId;
-      readonly outcome: Omit<FinishRequest, "workerId">;
+      readonly outcome: Outcome;
     };
 
 export type HeartbeatReply = "ok" | "cancel" | "lost" | "hang";
@@ -132,7 +132,7 @@ export const fakeExecutorClient = (
               ] => [next, rest],
             ),
           ),
-        heartbeat: (runId) =>
+        heartbeat: ({ id: runId, attempt }) =>
           Effect.gen(function* () {
             const beat = yield* Ref.modify(beats, (all): [number, ReadonlyMap<RunId, number>] => {
               const count = (all.get(runId) ?? 0) + 1;
@@ -141,16 +141,16 @@ export const fakeExecutorClient = (
             const reply = options.heartbeat?.(beat) ?? "ok";
             if (reply === "hang") return yield* Effect.never;
             if (reply === "lost") {
-              return yield* new LeaseLost({ id: runId, workerId: "worker-test" });
+              return yield* new LeaseLost({ id: runId, workerId: "worker-test", attempt });
             }
             return {
               cancelRequested: reply === "cancel",
               leaseExpiresAt: "2026-01-01T00:01:00.000Z",
             };
           }),
-        appendLogs: (runId, chunks) =>
+        appendLogs: ({ id: runId }, chunks) =>
           record({ _tag: "Logs", runId, chunks }).pipe(Effect.as({ lastSeq: 0 })),
-        finish: (runId, outcome) =>
+        finish: ({ id: runId }, outcome) =>
           Effect.gen(function* () {
             const failing = yield* Ref.modify(failedFinishes, (left) => [left > 0, left - 1]);
             if (failing) return yield* new ExecutorClientError({ message: "connection reset" });

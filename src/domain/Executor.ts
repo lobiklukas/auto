@@ -10,6 +10,17 @@ import { FinishStatus, LogStream, Run } from "./Run.ts";
 
 export const WorkerId = Schema.String.pipe(Schema.check(Schema.isBetweenLength(1, 200)));
 
+/** A claimed run's attempt (1 on the first claim). */
+export const Attempt = Schema.Int.pipe(Schema.check(Schema.isGreaterThanOrEqualTo(1)));
+
+/**
+ * The lease a run-scoped call acts under: the worker and the attempt it
+ * claimed. A worker that re-claims a run gets a new attempt, so the old
+ * attempt's calls are refused.
+ */
+export const Lease = Schema.Struct({ workerId: WorkerId, attempt: Attempt });
+export type Lease = typeof Lease.Type;
+
 export const ClaimRequest = Schema.Struct({
   workerId: WorkerId,
   slots: Schema.Int.pipe(Schema.check(Schema.isBetween({ minimum: 0, maximum: 64 }))),
@@ -37,7 +48,7 @@ export type ClaimedRun = typeof ClaimedRun.Type;
 export const ClaimResponse = Schema.Struct({ runs: Schema.Array(ClaimedRun) });
 export type ClaimResponse = typeof ClaimResponse.Type;
 
-export const HeartbeatRequest = Schema.Struct({ workerId: WorkerId });
+export const HeartbeatRequest = Lease;
 export type HeartbeatRequest = typeof HeartbeatRequest.Type;
 
 export const HeartbeatResponse = Schema.Struct({
@@ -55,7 +66,7 @@ export type LogChunkInput = typeof LogChunkInput.Type;
 export const MAX_LOG_CHUNKS_PER_REQUEST = 1000;
 
 export const LogsRequest = Schema.Struct({
-  workerId: WorkerId,
+  ...Lease.fields,
   chunks: Schema.Array(LogChunkInput).pipe(
     Schema.check(Schema.isMaxLength(MAX_LOG_CHUNKS_PER_REQUEST)),
   ),
@@ -66,7 +77,7 @@ export const LogsResponse = Schema.Struct({ lastSeq: Schema.Int });
 export type LogsResponse = typeof LogsResponse.Type;
 
 export const FinishRequest = Schema.Struct({
-  workerId: WorkerId,
+  ...Lease.fields,
   status: FinishStatus,
   exitCode: Schema.NullOr(Schema.Int),
   error: Schema.NullOr(Schema.String),

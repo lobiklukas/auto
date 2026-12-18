@@ -7,20 +7,13 @@
 import { DEFAULT_TIMEOUT_MS, parseTimeoutMs } from "@auto/sdk";
 import { Deferred, Duration, Effect, FileSystem, Option, Path, Schedule, Stream } from "effect";
 import type { ClaimedRun } from "../domain/Executor.ts";
-import type { FinishStatus } from "../domain/Run.ts";
 import { loadAutoConfig } from "./autoConfig.ts";
-import { ExecutorClient, ExecutorClientError } from "./client.ts";
+import { ExecutorClient, ExecutorClientError, type Outcome } from "./client.ts";
 import { workflowEnv } from "./env.ts";
 import { type LogShipper, makeLogShipper, maskSecrets } from "./logShipper.ts";
 import { type ProcessSpec, type RuntimeAdapter, Runtimes } from "./runtime.ts";
 import { ExecutorSettings, PORTS_PER_SLOT } from "./settings.ts";
 import { Workspaces } from "./workspace.ts";
-
-export type Outcome = {
-  readonly status: FinishStatus;
-  readonly exitCode: number | null;
-  readonly error: string | null;
-};
 
 const failed = (error: string, exitCode: number | null = null): Outcome => ({
   status: "failed",
@@ -119,14 +112,14 @@ export const executeRun = Effect.fn("executor.executeRun")(function* (
     Effect.gen(function* () {
       const secrets = claimed.secrets.map((secret) => secret.value);
       const shipper = yield* makeLogShipper({
-        send: (chunks) => client.appendLogs(run.id, chunks),
+        send: (chunks) => client.appendLogs(run, chunks),
         secrets,
         interval: settings.logFlushInterval,
       });
       const stop = yield* Deferred.make<"cancelled" | "lost">();
       // A beat never outlasts its interval, so a stalled call cannot starve the next ones of the lease.
       const beatEvery = Duration.millis(Math.max(1, Math.floor(claimed.leaseMs / 3)));
-      const heartbeat = client.heartbeat(run.id).pipe(
+      const heartbeat = client.heartbeat(run).pipe(
         Effect.timeoutOrElse({
           duration: beatEvery,
           orElse: () =>
@@ -174,7 +167,7 @@ export const executeRun = Effect.fn("executor.executeRun")(function* (
           : { ...result, error: result.error === null ? null : maskSecrets(result.error, secrets) };
       if (result === "cancelled") yield* systemLine(shipper, "cancelled on request");
       yield* shipper.flush;
-      yield* client.finish(run.id, outcome).pipe(
+      yield* client.finish(run, outcome).pipe(
         // A finish lost to a network blip would rerun the whole workflow after the lease expires.
         Effect.retry({
           times: FINISH_RETRIES,

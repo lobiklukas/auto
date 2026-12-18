@@ -97,10 +97,14 @@ export class InvalidRunState extends Schema.TaggedError<InvalidRunState>()("Inva
   message: Schema.String,
 }) {}
 
-/** The run's lease is not this worker's (it expired, was re-claimed, or the run is finished). */
+/**
+ * The run is not running under this lease (worker and attempt): it expired, the
+ * run was re-claimed (by another worker or as a new attempt), or it is finished.
+ */
 export class LeaseLost extends Schema.TaggedError<LeaseLost>()("LeaseLost", {
   id: Schema.String,
   workerId: Schema.String,
+  attempt: Schema.Int,
 }) {}
 
 export class RunStorageError extends Schema.TaggedError<RunStorageError>()("RunStorageError", {

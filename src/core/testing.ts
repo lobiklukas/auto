@@ -6,6 +6,7 @@ import { describe, expect, it } from "@effect/vitest";
 import { Effect, Layer, Redacted } from "effect";
 import * as Base64 from "effect/encoding/Base64";
 import type { Automation } from "../domain/Automation.ts";
+import { MAX_LOG_CHUNKS_PER_REQUEST } from "../domain/Executor.ts";
 import { AutomationId, RunId } from "../domain/Ids.ts";
 import type { Run } from "../domain/Run.ts";
 import { coreLive, memoryInfrastructure } from "./app.ts";
@@ -171,6 +172,7 @@ export const runStoreContract = (
         yield* store.finish({
           id: done.id,
           workerId: "w1",
+          attempt: 1,
           status: "succeeded",
           exitCode: 0,
           error: null,
@@ -246,7 +248,7 @@ export const runStoreContract = (
         const run = testRun(1, automation, 1);
         const store = yield* seed([automation], [run]);
         yield* claim("w1", 1, 10);
-        const lease = { id: run.id, leaseExpiresAt: at(100) };
+        const lease = { id: run.id, attempt: 1, leaseExpiresAt: at(100) };
 
         expect(yield* store.heartbeat({ ...lease, workerId: "w2" })).toBeUndefined();
         expect(yield* store.heartbeat({ ...lease, workerId: "w1" })).toMatchObject({
@@ -255,6 +257,7 @@ export const runStoreContract = (
         });
         const finish = {
           id: run.id,
+          attempt: 1,
           status: "failed",
           exitCode: 2,
           error: "boom",
@@ -272,6 +275,73 @@ export const runStoreContract = (
         expect(yield* store.get(run.id)).toEqual(finished);
         expect(yield* store.heartbeat({ ...lease, workerId: "w1" })).toBeUndefined();
         expect(yield* store.finish({ ...finish, workerId: "w1" })).toBeUndefined();
+      }).pipe(Effect.provide(stores)),
+    );
+
+    it.effect("a re-claim fences off the previous attempt, even for the same worker", () =>
+      Effect.gen(function* () {
+        const automation = testAutomation(1);
+        const run = testRun(1, automation, 1);
+        const store = yield* seed([automation], [run]);
+        const logs = yield* RunLogStore;
+        yield* claim("w1", 1, 10);
+        yield* store.expireLeases(at(71));
+        const [again] = yield* claim("w1", 1, 72);
+        expect(again).toMatchObject({ id: run.id, attempt: 2, workerId: "w1" });
+
+        const first = { id: run.id, workerId: "w1", attempt: 1 };
+        const second = { ...first, attempt: 2 };
+        const line = [{ stream: "stdout", text: "old\n", at: at(73) }] as const;
+        const outcome = {
+          status: "succeeded",
+          exitCode: 0,
+          error: null,
+          finishedAt: at(74),
+        } as const;
+        expect(yield* store.heartbeat({ ...first, leaseExpiresAt: at(200) })).toBeUndefined();
+        expect(yield* logs.append({ ...first, chunks: line })).toBeUndefined();
+        expect(yield* store.finish({ ...first, ...outcome, systemLine: "old\n" })).toBeUndefined();
+        expect(yield* logs.lastSeq(run.id)).toBe(0);
+        expect(yield* store.get(run.id)).toMatchObject({ status: "running", attempt: 2 });
+
+        expect(yield* store.heartbeat({ ...second, leaseExpiresAt: at(200) })).toMatchObject({
+          leaseExpiresAt: at(200),
+        });
+        expect(yield* store.finish({ ...second, ...outcome })).toMatchObject({
+          status: "succeeded",
+        });
+      }).pipe(Effect.provide(stores)),
+    );
+
+    it.effect("finish appends its system line in the same step, only under the lease", () =>
+      Effect.gen(function* () {
+        const automation = testAutomation(1);
+        const run = testRun(1, automation, 1);
+        const store = yield* seed([automation], [run]);
+        const logs = yield* RunLogStore;
+        yield* claim("w1", 1, 10);
+        const lease = { id: run.id, workerId: "w1", attempt: 1 };
+        yield* logs.append({ ...lease, chunks: [{ stream: "stdout", text: "out\n", at: at(11) }] });
+        const failure = {
+          ...lease,
+          status: "failed",
+          exitCode: null,
+          error: "secret no longer exists: X",
+          finishedAt: at(12),
+          systemLine: "secret no longer exists: X\n",
+        } as const;
+
+        expect(yield* store.finish({ ...failure, workerId: "w2" })).toBeUndefined();
+        expect(yield* logs.lastSeq(run.id)).toBe(1);
+        expect(yield* store.finish(failure)).toMatchObject({
+          status: "failed",
+          error: "secret no longer exists: X",
+        });
+        const page = yield* logs.list(run.id, { after: 0, limit: 10 });
+        expect(page.map((chunk) => [chunk.seq, chunk.stream, chunk.text, chunk.at])).toEqual([
+          [1, "stdout", "out\n", at(11)],
+          [2, "system", "secret no longer exists: X\n", at(12)],
+        ]);
       }).pipe(Effect.provide(stores)),
     );
 
@@ -379,7 +449,7 @@ export const runStoreContract = (
         const logs = yield* RunLogStore;
         const chunk = (text: string) => ({ stream: "stdout", text, at: at(11) }) as const;
         const append = (workerId: string, texts: ReadonlyArray<string>) =>
-          logs.append({ runId: run.id, workerId, chunks: texts.map(chunk) });
+          logs.append({ id: run.id, workerId, attempt: 1, chunks: texts.map(chunk) });
 
         expect(yield* append("w1", ["early"])).toBeUndefined();
         yield* claim("w1", 1, 10);
@@ -390,6 +460,7 @@ export const runStoreContract = (
         yield* store.finish({
           id: run.id,
           workerId: "w1",
+          attempt: 1,
           status: "succeeded",
           exitCode: 0,
           error: null,
@@ -403,6 +474,26 @@ export const runStoreContract = (
           [3, "three"],
         ]);
         expect(yield* logs.lastSeq(run.id)).toBe(3);
+      }).pipe(Effect.provide(stores)),
+    );
+
+    it.effect("appends a full request of chunks in order", () =>
+      Effect.gen(function* () {
+        const automation = testAutomation(1);
+        const run = testRun(1, automation, 1);
+        yield* seed([automation], [run]);
+        yield* claim("w1", 1, 10);
+        const logs = yield* RunLogStore;
+        const texts = Array.from({ length: MAX_LOG_CHUNKS_PER_REQUEST }, (_, n) => `line ${n}\n`);
+        const chunks = texts.map((text) => ({ stream: "stdout", text, at: at(11) }) as const);
+        const lease = { id: run.id, workerId: "w1", attempt: 1 };
+        expect(yield* logs.append({ ...lease, chunks })).toBe(MAX_LOG_CHUNKS_PER_REQUEST);
+        expect(yield* logs.append({ ...lease, chunks: chunks.slice(0, 1) })).toBe(
+          MAX_LOG_CHUNKS_PER_REQUEST + 1,
+        );
+        const page = yield* logs.list(run.id, { after: 0, limit: MAX_LOG_CHUNKS_PER_REQUEST });
+        expect(page.map((each) => each.text)).toEqual(texts);
+        expect(page.map((each) => each.seq)).toEqual(texts.map((_, n) => n + 1));
       }).pipe(Effect.provide(stores)),
     );
 

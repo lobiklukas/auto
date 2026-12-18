@@ -270,22 +270,32 @@ describe("auto API", () => {
         HeartbeatResponse,
         {
           ...executor,
-          body: { workerId: "w1" },
+          body: { workerId: "w1", attempt: 1 },
         },
       );
       expect(beat.cancelRequested).toBe(false);
-      yield* expectJson(fetch, "POST", `${runPath}/heartbeat`, 409, ErrorBody, {
-        ...executor,
-        body: { workerId: "w2" },
-      });
+      for (const lease of [
+        { workerId: "w2", attempt: 1 },
+        { workerId: "w1", attempt: 2 },
+      ]) {
+        const lost = yield* expectJson(fetch, "POST", `${runPath}/heartbeat`, 409, ErrorBody, {
+          ...executor,
+          body: lease,
+        });
+        expect(lost.code).toBe("LeaseLost");
+      }
       const logged = yield* expectJson(fetch, "POST", `${runPath}/logs`, 200, LogsResponse, {
         ...executor,
-        body: { workerId: "w1", chunks: [{ stream: "stdout", text: "hola, auto!\n" }] },
+        body: {
+          workerId: "w1",
+          attempt: 1,
+          chunks: [{ stream: "stdout", text: "hola, auto!\n" }],
+        },
       });
       expect(logged.lastSeq).toBe(1);
       const finished = yield* expectJson(fetch, "POST", `${runPath}/finish`, 200, Run, {
         ...executor,
-        body: { workerId: "w1", status: "succeeded", exitCode: 0, error: null },
+        body: { workerId: "w1", attempt: 1, status: "succeeded", exitCode: 0, error: null },
       });
       expect(finished.status).toBe("succeeded");
 

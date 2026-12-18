@@ -38,7 +38,7 @@ const heartbeat = executorRoute(
   Effect.gen(function* () {
     const { pathParams, body } = yield* HttpRouter.schemaJson(RunRequest(HeartbeatRequest));
     const queue = yield* RunQueue;
-    return yield* json(HeartbeatResponse, yield* queue.heartbeat(pathParams.id, body.workerId));
+    return yield* json(HeartbeatResponse, yield* queue.heartbeat(pathParams.id, body));
   }),
 );
 
@@ -48,10 +48,8 @@ const logs = executorRoute(
   Effect.gen(function* () {
     const { pathParams, body } = yield* HttpRouter.schemaJson(RunRequest(LogsRequest));
     const queue = yield* RunQueue;
-    return yield* json(
-      LogsResponse,
-      yield* queue.appendLogs(pathParams.id, body.workerId, body.chunks),
-    );
+    const { chunks, ...lease } = body;
+    return yield* json(LogsResponse, yield* queue.appendLogs(pathParams.id, lease, chunks));
   }),
 );
 

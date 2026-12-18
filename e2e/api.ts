@@ -24,13 +24,14 @@ const fakeExecutorPass = Effect.gen(function* () {
   const claimed = yield* queue.claim({ workerId: WORKER_ID, slots: 4 });
   yield* Effect.forEach(claimed, ({ run, automation }) =>
     queue
-      .appendLogs(run.id, WORKER_ID, [
+      .appendLogs(run.id, { workerId: WORKER_ID, attempt: run.attempt }, [
         { stream: "stdout", text: `run ${run.id} for ${automation.name}\n` },
       ])
       .pipe(
         Effect.andThen(
           queue.finish(run.id, {
             workerId: WORKER_ID,
+            attempt: run.attempt,
             status: "succeeded",
             exitCode: 0,
             error: null,

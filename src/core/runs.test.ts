@@ -30,6 +30,7 @@ const setup = (dedupe: DedupePolicy) =>
         for (const claimed of yield* queue.claim({ workerId: "w", slots: 10 })) {
           yield* queue.finish(claimed.run.id, {
             workerId: "w",
+            attempt: claimed.run.attempt,
             status,
             exitCode: null,
             error: null,

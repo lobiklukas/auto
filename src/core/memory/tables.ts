@@ -1,6 +1,7 @@
 import { Context, Layer, Ref } from "effect";
 import type { Automation } from "../../domain/Automation.ts";
 import type { Run, RunLogChunk } from "../../domain/Run.ts";
+import type { LeaseInput, LogChunkRecord } from "../stores.ts";
 
 /**
  * The rows the memory automation, run and log stores share, in one Ref, so an
@@ -23,3 +24,23 @@ export class MemoryTables extends Context.Service<MemoryTables, Ref.Ref<Tables>>
     Ref.make<Tables>({ automations: new Map(), runs: new Map(), logs: new Map() }),
   );
 }
+
+/** The run is running under this lease (worker and attempt). */
+export const holdsLease = (run: Run | undefined, lease: LeaseInput): run is Run =>
+  run !== undefined &&
+  run.status === "running" &&
+  run.workerId === lease.workerId &&
+  run.attempt === lease.attempt;
+
+/** The run's log with `chunks` appended at the next `seq` numbers. */
+export const appendChunks = (
+  tables: Tables,
+  runId: Run["id"],
+  chunks: ReadonlyArray<LogChunkRecord>,
+): ReadonlyArray<RunLogChunk> => {
+  const existing = tables.logs.get(runId) ?? [];
+  return [
+    ...existing,
+    ...chunks.map((chunk, index) => ({ runId, seq: existing.length + 1 + index, ...chunk })),
+  ];
+};

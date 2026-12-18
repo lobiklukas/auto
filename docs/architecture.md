@@ -38,8 +38,10 @@ hosts it. The contract every part implements is [`plans/contract.md`](plans/cont
   `DeliveryStore`. The operations that race are single store operations (one SQL statement or D1
   batch): `AutomationStore.remove` deletes the automation and cancels its queued runs;
   `RunStore.enqueue` inserts only while the automation exists (and applies dedupe); `RunStore.claim`
-  returns each run with its automation; `cancel` and `expireLeases`; `RunLogStore.append` appends only
-  for the worker holding the lease. So a run of a deleted automation is never queued or claimed.
+  returns each run with its automation; `cancel` and `expireLeases`; `heartbeat`, `finish` (with an
+  optional last log line) and `RunLogStore.append` act only under the run's lease, its worker and
+  attempt, so a re-claimed run fences off its earlier attempt. So a run of a deleted automation is
+  never queued or claimed.
   Memory adapters in `src/core/memory/` (automations, runs and logs share one `Ref`), D1 adapters in
   `src/platform/cloudflare/d1/`. `runStoreContract` (`src/core/testing.ts`) runs the same cases
   against both; the D1 run uses SQLite (`node:sqlite`) with `migrations/` applied.

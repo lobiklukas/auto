@@ -107,7 +107,11 @@ const errorResponse = (error: RouteError): Effect.Effect<HttpServerResponse.Http
     case "DeliveryNotReplayable":
       return errorJson(409, error._tag, error.message);
     case "LeaseLost":
-      return errorJson(409, error._tag, `run ${error.id} is not leased to ${error.workerId}`);
+      return errorJson(
+        409,
+        error._tag,
+        `run ${error.id} is not leased to ${error.workerId} for attempt ${error.attempt}`,
+      );
     case "AutomationStorageError":
     case "SecretStorageError":
     case "RunStorageError":
