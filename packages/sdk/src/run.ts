@@ -33,7 +33,7 @@ export type RunContext<Event = unknown> = {
   readonly runId: string;
   /** 1, then +1 each time a lost run is resumed. */
   readonly attempt: number;
-  /** True on a resumed attempt: `stateDir` (and a git repo's worktree) hold the earlier attempt's work. */
+  /** True on a resumed attempt: `stateDir` (and a git repo's checkout) hold the earlier attempt's work. */
   readonly resumed: boolean;
   readonly automationId: string;
   readonly automationName: string;

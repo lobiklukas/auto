@@ -8,10 +8,18 @@
   `failed`: a reason the server decides (missing or unreadable secret) goes in the run's `error` only; a
   reason the worker finds (checkout, bad config) also goes in its logs as a `system` line.
 - Secret values never leave the server except in a claim, and the worker masks them in every log chunk.
-  They reach a container through a `0600` env file deleted after start and a git fetch through that one
-  command's env, never argv (visible in `ps`) or a stored git config.
-- The Docker socket is root on its host: only the worker and `docker: true` runs get it. A container run's
-  cleanup is by label and compose project name, so it never touches another run's resources.
+  They reach a container through a `0600` env file in a worker-private temp dir deleted after start and a
+  git fetch through that one command's env, never argv (visible in `ps`) or a stored git config. Like any
+  container env they stay in the container's config (`docker inspect`) while it exists, readable by
+  whoever holds the Docker socket.
+- The Docker socket is root on its host. The worker holds it, and so do every `docker: true` run and every
+  `process` run on that worker (a child process keeps the worker's groups): on a socket-holding worker
+  (the VM deploy) only `container` runs without `docker: true` are isolated. A container run's cleanup is
+  by label and compose project name, so it never touches another run's resources.
+- Nothing a `container` run can write reaches code the worker runs on its host: the git mirror is mounted
+  read-only (a checkout is a clone with its own config and hooks), and a run's `auto.config` runs on the
+  host only on its first attempt, from the fresh checkout; resumed attempts reuse the decoded copy kept
+  outside every mount. A local `repo` path is mounted read-write as it is, so it is for development.
 - Run state changes that race (automation delete, enqueue with dedupe, claim, cancel, lease expiry, log
   append, finish) are single store operations, and every lease-guarded write
   matches the run's worker and attempt.

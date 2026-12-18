@@ -62,9 +62,11 @@ The source of truth is `docs/plans/contract.md`; change it there first. In short
   shell) and `container` (one Docker container per attempt, `docker exec` steps, env via a `0600` env file,
   workspace/state/mirror mounted at their host paths, cleanup by the `auto.run` label and compose projects
   named `auto-<runId>*`); `sandbox` is refused.
-- Workspaces: a local path runs in place; a git URL gets a worktree (kept across attempts) of a shared bare
-  mirror under `AUTO_MIRRORS_DIR`; a `GIT_TOKEN`/`GH_TOKEN` secret authenticates https fetches per command
-  and is never stored. Run dirs are pruned `AUTO_STATE_RETENTION` after the run.
+- Workspaces: a local path runs in place; a git URL gets a checkout (kept across attempts) that is a
+  `clone --shared` of a bare mirror under `AUTO_MIRRORS_DIR` (read-only in containers), with `origin` the
+  repo URL; a `GIT_TOKEN`/`GH_TOKEN` secret authenticates https fetches per command and is never stored.
+  A run's `auto.config` is loaded once and kept for its resumed attempts. Run dirs are pruned
+  `AUTO_STATE_RETENTION` after the run.
 - Trigger endpoint: `POST /hooks/:automationId` with any JSON body → `202 { delivery, run }`; the run is
   `queued` and never awaited.
 - Runs: `queued → running → succeeded | failed | cancelled`, or back to `queued` / `interrupted` when a

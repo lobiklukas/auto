@@ -54,6 +54,9 @@ prints `hola, auto!`.
 | `container` | One Docker container per attempt; `setup` and `run` are `docker exec` steps in it         |
 | `sandbox`   | Declared in the schema; the executor refuses it with a clear error                        |
 
+A `process` run also gets whatever the worker holds, the Docker socket included: on a worker with the
+socket (the VM deploy) it is root on the host.
+
 A container run takes these extra config fields:
 
 ```ts
@@ -67,18 +70,25 @@ export default defineConfig({
 });
 ```
 
-- A `dockerfile` is built with its own directory as the context (never the whole repository) and tagged
-  `auto-image:<hash of that directory>`, so an unchanged one is not rebuilt.
+- A `dockerfile` is built with its own directory as the context and tagged `auto-image:<hash of that
+  directory>`, so an unchanged one is not rebuilt. Every attempt hashes the whole directory, so keep the
+  Dockerfile in a directory of its own (`.auto/`), not at the repository's root. Built images pile up:
+  remove them with `docker image ls --quiet auto-image | xargs -r docker image rm`.
 - The container runs as the worker's `uid:gid` with `HOME=/tmp` (unless the env sets `HOME`) and
   `host.docker.internal` pointing at the host. Its env is the plain env, the secrets and `AUTO_*` only,
-  passed through a `0600` env file that is deleted once the container starts (never argv); a value with a
-  line break cannot be passed and fails the run.
-- The worktree (or local repo), `AUTO_STATE_DIR` and a worktree's git mirror are mounted at their host
-  paths, so `AUTO_WORKDIR` and `AUTO_STATE_DIR` are the same inside and out, and a `docker: true` workflow
-  can hand them to its own bind mounts.
+  passed through a `0600` env file in a worker-private temp dir, deleted once the container starts (never
+  argv); a value with a line break cannot be passed and fails the run.
+- The checkout (or local repo) and `AUTO_STATE_DIR` are mounted read-write at their host paths, so
+  `AUTO_WORKDIR` and `AUTO_STATE_DIR` are the same inside and out, and a `docker: true` workflow can hand
+  them to its own bind mounts. A checkout's git mirror is mounted read-only at its host path too.
+- The container is on Docker's default bridge network: it reaches the host as `host.docker.internal`,
+  but not a host name such as the VM deploy's `AUTO_URL` (`http://server:8080`), which only the compose
+  network resolves.
 - When the attempt ends (finish, cancel, timeout, lost lease) the worker removes the run's containers and
   every compose project named `auto-$AUTO_RUN_ID` or `auto-$AUTO_RUN_ID-<suffix>`, with their volumes and
-  networks. Name your compose projects that way (`docker compose -p "auto-$AUTO_RUN_ID"`).
+  networks. Name your compose projects that way (`docker compose -p "auto-$AUTO_RUN_ID"`). Containers,
+  images and volumes a `docker: true` workflow starts otherwise are its own to remove. The worker's janitor
+  also removes, at start and hourly, the containers of runs it no longer holds.
 - `docker: true` gives the workflow root on the worker's host: keep it to trusted repositories.
 
 `examples/hello-auto/.auto-container/` runs the hello example in `oven/bun:1.4.5`;
@@ -87,11 +97,15 @@ export default defineConfig({
 ### Repositories
 
 A local path (relative to the worker's directory) runs in place. A git URL is fetched into one bare
-mirror per URL (`AUTO_MIRRORS_DIR`), and each run gets a detached `git worktree` at the automation's `ref`
-under the worker's state root. A resumed attempt reuses its worktree as it is, because the workflow's
-durable state may point into it. For a private https repository, bind a secret as `GIT_TOKEN` (or
-`GH_TOKEN`): fetches send it as an `Authorization` header for that one command, and it is never stored
-in the mirror. A run's state dir and worktree are pruned `AUTO_STATE_RETENTION` after the run ends.
+mirror per URL (`AUTO_MIRRORS_DIR`), and each run gets a checkout of its own under the worker's state
+root: a clone of the mirror that borrows its objects (`git clone --shared`), detached at the automation's
+`ref`, with `origin` set to the repository URL and the remote's branches as `origin/<branch>`. Branches and
+commits a workflow makes stay in its checkout (`git checkout main` makes a local `main`); pushing to
+`origin` needs the workflow's own credentials. A resumed attempt reuses its checkout as it is, because the
+workflow's durable state may point into it, and the `auto.config` its first attempt loaded. For a private
+https repository, bind a secret as `GIT_TOKEN` (or `GH_TOKEN`): fetches send it as an `Authorization`
+header for that one command, and it is never stored in the mirror. A run's dirs are pruned
+`AUTO_STATE_RETENTION` after the run ends.
 
 ## Runs
 
@@ -173,7 +187,7 @@ Fields the spec leaves out get their defaults, so a spec describes the whole aut
 | `src/domain/`              | Effect Schema contracts: `Automation`, `Trigger`, `Secret`, `Delivery`, `Run`, executor protocol, ids   |
 | `src/core/`                | Services (`Automations`, `Secrets`, `Runs`, `RunQueue`, `Deliveries`), store contracts, memory stores   |
 | `src/http/`, `src/api.ts`  | Portable Effect HTTP routes, one module per resource, and the error → status mapping                    |
-| `src/executor/`            | The executor worker: pull loop, workspace (local dir or mirror + worktree), process/container runtimes  |
+| `src/executor/`            | The executor worker: pull loop, workspace (local dir or mirror + checkout), process/container runtimes  |
 | `src/platform/d1/`         | The stores' SQL over D1's statement API; `node:sqlite` driver and boot migrations for SQLite            |
 | `src/platform/cloudflare/` | Alchemy stack: D1, API Worker (`waitUntil` background), Website edge, dev executor                      |
 | `src/platform/bun/`        | Self-hosted Bun server: API + built UI, SQLite, background fibers, lease-expiry timer                   |
@@ -220,8 +234,8 @@ Configuration (all optional in local dev):
 | `AUTO_EXECUTOR_TOKEN`   | Sent as the bearer token                                                       |
 | `AUTO_WORKER_ID`        | Default `<hostname>-<pid>`                                                     |
 | `AUTO_WORKER_SLOTS`     | Runs at once, 1..64 (default 2)                                                |
-| `AUTO_STATE_ROOT`       | Parent of each run's `AUTO_STATE_DIR` and `worktrees/` (default `.auto-state`) |
-| `AUTO_MIRRORS_DIR`      | One bare git mirror per repository URL (default `/srv/auto/mirrors`)           |
+| `AUTO_STATE_ROOT`       | Parent of each run's `AUTO_STATE_DIR` and `checkouts/` (default `.auto-state`) |
+| `AUTO_MIRRORS_DIR`      | One bare git mirror per repository URL (default `<AUTO_STATE_ROOT>/mirrors`)   |
 | `AUTO_STATE_RETENTION`  | How long a finished run's dirs are kept, at least `1 day` (default `7 days`)   |
 | `AUTO_PORT_RANGE_START` | Slot `n` gets `AUTO_PORT_BASE = start + n × 100`, 1..59136 (default 20000)     |
 | `AUTO_POLL_INTERVAL`    | Claim interval, e.g. `500 millis` (default `1 second`)                         |

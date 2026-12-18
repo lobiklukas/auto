@@ -38,7 +38,7 @@ export type ExecutorSettingsShape = {
   readonly logFlushInterval: Duration.Duration;
   /** The longest one call to the server may take; a heartbeat is also bounded by its interval. */
   readonly requestTimeout: Duration.Duration;
-  /** The longest a git fetch or worktree add may take. */
+  /** The longest a git fetch, clone or checkout may take. */
   readonly gitTimeout: Duration.Duration;
   /** The longest pulling or building a container image may take. */
   readonly imageTimeout: Duration.Duration;

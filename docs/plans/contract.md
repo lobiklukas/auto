@@ -192,26 +192,34 @@ The worker sets this env for the workflow process (in addition to the plain env 
 The process starts from the worker's own env minus its `AUTO_*` settings (so `PATH`, `HOME` and tool config carry
 over), then the plain env, the secret bindings and the `AUTO_*` contract. The `process` runtime is not a sandbox: the
 workflow runs as the worker's user, with that user's env and files, so a worker must not hold credentials (in its env
-or home) that its workflows may not use.
+or home) that its workflows may not use. On a worker that holds the Docker socket (the VM deploy) a `process` run can
+use it too, so it is root on the host.
 
 The `container` runtime runs each attempt in one container (`auto-<runId>-<attempt>`, labels `auto.run=<runId>` and
 `auto.worker=<workerId>`) and `docker exec`s `setup` and `run` into it. Its env starts from `HOME=/tmp` only (not the
 worker's env), then the plain env, the secret bindings and the `AUTO_*` contract, and reaches the container through a
-`0600` `--env-file` (deleted once the container starts), never argv; a value with a line break fails the run. It runs as
-the worker's `uid:gid`, with the workspace, `AUTO_STATE_DIR` and a worktree's mirror bind-mounted at their host paths (so
-`AUTO_WORKDIR` and `AUTO_STATE_DIR` hold inside and out). `docker: true` adds the host's Docker socket and its group.
-When the attempt ends for any reason, the worker removes the run's containers and every compose project whose name
-starts with `auto-<runId>` (label `com.docker.compose.project`), with their volumes and networks; a workflow names its
-compose projects `auto-$AUTO_RUN_ID[-suffix]`. `sandbox` is refused with a clear error.
+`0600` `--env-file` in a worker-private temp dir (deleted once the container starts), never argv; a value with a line
+break fails the run. It runs as the worker's `uid:gid` on Docker's default bridge network, with the workspace and
+`AUTO_STATE_DIR` bind-mounted read-write and a checkout's mirror read-only, all at their host paths (so `AUTO_WORKDIR`
+and `AUTO_STATE_DIR` hold inside and out). `docker: true` adds the host's Docker socket and its group (asked of the
+daemon once per worker). When the attempt ends for any reason, the worker removes the run's containers and every compose
+project named `auto-<runId>` or `auto-<runId>-<suffix>` (label `com.docker.compose.project`), with their volumes and
+networks; a workflow names its compose projects `auto-$AUTO_RUN_ID[-suffix]`. Anything else a `docker: true` workflow
+starts (plain `docker run`, `docker build`, volumes) is the workflow's to remove. At start and every hour the worker
+also removes the resources of runs whose containers carry its `auto.worker` label but which it no longer holds.
+`sandbox` is refused with a clear error.
 
 **Workspaces.** A local `repo` path runs in place. A git URL is fetched into one bare mirror per URL under the worker's
-mirrors root (`AUTO_MIRRORS_DIR`), under a lock, and the run gets a detached `git worktree` of `ref` (the remote's
-default branch when null) at `<stateRoot>/worktrees/<runId>`, kept across attempts: a resumed attempt (`attempt > 1`)
-reuses it as it is. **Git token rule:** when the run's resolved secrets bind the env name `GIT_TOKEN` (else `GH_TOKEN`)
+mirrors root (`AUTO_MIRRORS_DIR`, default `<stateRoot>/mirrors`; never garbage-collected), under a lock, and the run gets
+a checkout at `<stateRoot>/checkouts/<runId>`: a `git clone --shared` of the mirror (its own refs, config and hooks,
+the mirror's objects borrowed), detached at `ref` (the remote's default branch when null), with `origin` set to the
+`repo` URL and the remote's branches as `origin/<branch>`. It is kept across attempts: a resumed attempt
+(`attempt > 1`) reuses it as it is. The run's `auto.config` is loaded on its first attempt and kept in
+`<stateRoot>/configs/<runId>` (never mounted into a container); resumed attempts use that copy. **Git token rule:** when the run's resolved secrets bind the env name `GIT_TOKEN` (else `GH_TOKEN`)
 and the repo is an `http(s)` URL, fetches send `Authorization: Basic base64("x-access-token:<token>")` through
 `http.extraheader` given in that one git command's env (not argv); neither the token nor the URL is stored in the
-mirror's config. A run's state dir and worktree are kept `AUTO_STATE_RETENTION` (default 7 days, at least 1 day) after
-the worker lets go of the run, then pruned (with `git worktree prune` in the mirrors) by a periodic janitor.
+mirror's config. A run's state dir, checkout and kept config are kept `AUTO_STATE_RETENTION` (default 7 days, at least
+1 day) after the worker lets go of the run, then pruned by a periodic janitor.
 
 ## Public routes
 
@@ -291,7 +299,8 @@ AutoConfig = {
 
 A `dockerfile` (a path inside the repository) is built with its own directory as the context, tagged
 `auto-image:<hash of that directory and the Dockerfile's name>`, and not rebuilt while the directory is unchanged; an
-`image` is pulled when the host lacks it.
+`image` is pulled when the host lacks it. A `cache` entry is `name:/absolute/path` (the name a letter or digit, then
+letters, digits, `_`, `.` or `-`); the schema refuses anything else.
 
 `@auto/sdk` also exports `runContext({ event?, env? })`: the `AUTO_*` variables and the event (decoded with an optional
 Schema) as a typed `RunContext`, throwing `RunContextError` when they are missing or malformed. It has no dependency

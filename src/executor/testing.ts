@@ -265,7 +265,7 @@ export const finishes = (calls: ReadonlyArray<ClientCall>) =>
 export const finishAttempts = (calls: ReadonlyArray<ClientCall>) =>
   calls.flatMap((call) => (call._tag === "Finish" ? [call] : []));
 
-/** Settings over temp dirs: state dirs, worktrees and mirrors live under `root`. */
+/** Settings over temp dirs: state dirs, checkouts and mirrors live under `root`. */
 export const testSettings = (
   root: string,
   overrides: Partial<ExecutorSettingsShape> = {},

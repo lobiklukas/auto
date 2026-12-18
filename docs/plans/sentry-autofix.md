@@ -121,6 +121,12 @@ Every change keeps the current boundaries (domain → core → api, adapters in 
 - The executor keeps its own record (run → container id) so that it can reattach to a container that is still running
   after its own restart, instead of starting a second one.
 
+As built, the executor keeps no record and never reattaches: a container lives only as long as the attempt that
+started it. A worker removes, at start and every hour, the containers of runs it no longer holds (labels `auto.run`
+and `auto.worker`); the server requeues a run whose lease expired, and its next attempt resumes from
+`AUTO_STATE_DIR` and the kept checkout. Reattaching would need the worker to recover an exec stream it lost, for no
+gain over a resume the workflow has to support anyway.
+
 ### A4. Self-hosted platform adapter (`src/platform/bun/`)
 
 - A Bun HTTP server that serves the same `src/api.ts` routes and the built UI. The D1 stores' SQL runs on a SQLite file
@@ -140,6 +146,13 @@ Every change keeps the current boundaries (domain → core → api, adapters in 
   everything the run started).
 - Workspace provider: one shared bare mirror per repo URL (`git fetch`, under a lock), then `git worktree add` per run.
   This replaces `clone --depth 1` + delete. Worktrees are pruned with the state dir.
+
+As built, a run's checkout is a `git clone --shared` of the mirror instead of a `git worktree`: it borrows the
+mirror's objects but has its own refs, config and hooks, with `origin` set to the repository URL. With worktrees, a
+workflow's `git checkout main` made every later fetch into the mirror fail, a fetch pruned a branch the workflow had
+made, and a container that could write the mirror (a worktree's git dir lives in it) could plant config or hooks that
+the worker's own git then ran on the host. The mirror is now mounted read-only and never garbage-collected. For the
+same reason a run's `auto.config` is loaded on its first attempt only and kept outside every mount.
 
 ### A6. Trigger adapters and secrets
 

@@ -18,9 +18,10 @@ hosts it. The contract every part implements is [`plans/contract.md`](plans/cont
    `cancelled` when cancel was requested or the automation is gone), then
    atomically moves queued runs to `running` — FIFO, within each automation's `concurrency` — and
    returns them with their automation and decrypted secrets.
-5. For each claimed run the worker prepares a workspace (local directory in place, or a detached worktree
-   at the automation's `ref` of the repository's shared bare mirror, kept across the run's attempts), loads `<autoDir>/auto.config.ts` in a short-lived `bun` process (the worker never
-   imports repository code), and runs `setup` then `run` through the runtime adapter with the plain env,
+5. For each claimed run the worker prepares a workspace (local directory in place, or a checkout of the
+   automation's `ref`: a clone sharing the objects of the repository's bare mirror, kept across the run's
+   attempts), loads `<autoDir>/auto.config.ts` in a short-lived `bun` process on the run's first attempt
+   (the worker never imports repository code; resumed attempts reuse the kept copy), and runs `setup` then `run` through the runtime adapter with the plain env,
    the secrets and the `AUTO_*` contract: host shells (`process`), or `docker exec` steps in one container
    per attempt (`container`), removed with the run's compose projects when the attempt ends. Output and the finish error are masked; output is shipped in
    batches to `POST /api/executor/runs/:id/logs`; a heartbeat keeps the lease and carries cancel
@@ -74,21 +75,23 @@ requests, gives in-flight ones 20 s (`REQUEST_DRAIN` in `main.ts`) and backgroun
 - `Background` (`src/core/background.ts`): `waitUntil` on Workers, fibers in the server's scope on Bun
   (`scopedBackground`, drained on shutdown), inline in tests.
 - Executor seams (`src/executor/`): `ExecutorClient` (HTTP protocol), `Workspaces` over `Mirrors`
-  (`mirrors.ts`: bare mirror per URL, fetch and `worktree add` under an in-process mutex plus a lock
-  file), `Runtimes` (`runtime/contract.ts`: an adapter opens a session per attempt; `runtime/process.ts`,
-  `runtime/container.ts`), `DockerCli` (`docker/`: run args, image pull/build by context hash, env file,
-  cleanup by label), `ExecutorSettings`. The pull loop (`worker.ts`) tracks the runs it holds: at start it
-  removes the containers of runs it does not hold, and a scheduled janitor (`retention.ts`) prunes the
-  state dirs and worktrees of runs let go longer than `AUTO_STATE_RETENTION` ago.
+  (`mirrors.ts`: bare mirror per URL, fetch and `clone --shared` under an in-process mutex plus a
+  refreshed lock file, `fileLock.ts`), `Runtimes` (`runtime/contract.ts`: an adapter opens a session per
+  attempt; `runtime/process.ts`, `runtime/container.ts`), `DockerCli` (`docker/`: run args, image
+  pull/build by context hash, env file, cleanup by label), `ExecutorSettings`. The run's config is kept
+  per run (`autoConfig.ts`). The pull loop (`worker.ts`) tracks the runs it holds, and a janitor
+  (`janitor.ts`), at start and hourly, removes the containers of runs it does not hold and prunes
+  (`retention.ts`) the dirs of runs let go longer than `AUTO_STATE_RETENTION` ago.
 
 ## Design decisions
 
 - **Runtime is declared** (`runtime` required in config) — no heuristics.
 - **No required SDK**: the workflow is a process; event in via `AUTO_EVENT`, logs via stdout/stderr, result
   via exit code, durable state in `AUTO_STATE_DIR`.
-- **Isolation is the container, durability the dirs**: a `container` run sees only its worktree, its state
-  dir and its mirror, at their host paths (so a workflow driving the host's Docker can bind-mount them);
-  both dirs outlive the attempt, so a resumed attempt continues where the last one stopped.
+- **Isolation is the container, durability the dirs**: a `container` run sees only its checkout and its
+  state dir, read-write, and its mirror, read-only, at their host paths (so a workflow driving the host's
+  Docker can bind-mount them); both dirs outlive the attempt, so a resumed attempt continues where the
+  last one stopped. The isolation holds only without `docker: true`, and `process` runs have none.
 - **Pull, not push**: the server never calls a worker, so a Worker-hosted API needs no route to the
   executor and a lost worker costs only its lease.
 - **Leases are settled lazily** on every claim, and on a timer on the self-hosted server; the attempt

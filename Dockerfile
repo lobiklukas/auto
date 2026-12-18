@@ -21,7 +21,7 @@ RUN bun install --frozen-lockfile --production
 FROM docker:29-cli AS docker-cli
 
 FROM oven/bun:${BUN_VERSION}-slim
-# git: the worker keeps mirrors of automation repositories and a worktree per run.
+# git: the worker keeps mirrors of automation repositories and a checkout per run.
 RUN apt-get update \
   && apt-get install -y --no-install-recommends ca-certificates git \
   && rm -rf /var/lib/apt/lists/* \
