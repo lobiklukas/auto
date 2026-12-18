@@ -5,7 +5,7 @@ import { TestClock } from "effect/testing";
 import { RunId } from "../domain/Ids.ts";
 import { pruneExpiredRuns, renewRunDirs } from "./retention.ts";
 import { ExecutorSettings } from "./settings.ts";
-import { testSettings } from "./testing.ts";
+import { testSettings, testWorkerSettings } from "./testing.ts";
 
 const OLD = RunId.make("run_0000000000000000000000000a");
 const FRESH = RunId.make("run_0000000000000000000000000b");
@@ -16,10 +16,7 @@ const DAY = Duration.toMillis(Duration.days(1));
 const retentionFixture = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const root = yield* fs.makeTempDirectoryScoped({ prefix: "auto-retention-" });
-  const settings = testSettings(root, {
-    stateRetention: Duration.days(7),
-    janitorInterval: Duration.hours(1),
-  });
+  const settings = testSettings(root);
   const dirsOf = (run: RunId) => [
     `${root}/state/${run}`,
     `${root}/state/checkouts/${run}`,
@@ -41,7 +38,16 @@ const retentionFixture = Effect.gen(function* () {
     yield* fs.utimes(dir, new Date(DAY), new Date(DAY));
   }
   for (const dir of dirsOf(FRESH)) yield* fs.utimes(dir, new Date(9 * DAY), new Date(9 * DAY));
-  return { root, layer: Layer.succeed(ExecutorSettings, settings), OLD, FRESH, HELD };
+  return {
+    root,
+    layer: Layer.merge(
+      Layer.succeed(ExecutorSettings, settings),
+      testWorkerSettings({ stateRetention: Duration.days(7) }),
+    ),
+    OLD,
+    FRESH,
+    HELD,
+  };
 });
 
 describe("pruneExpiredRuns", () => {

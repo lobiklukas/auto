@@ -1,6 +1,12 @@
 import { describe, expect, it } from "@effect/vitest";
 import { ConfigProvider, Duration, Effect, Exit, Layer, Option, Path } from "effect";
-import { ExecutorSettings, executorSettingsLayer, type WorkerProcess } from "./settings.ts";
+import {
+  ExecutorSettings,
+  executorSettingsLayer,
+  type WorkerProcess,
+  WorkerSettings,
+  workerSettingsLayer,
+} from "./settings.ts";
 
 const worker: WorkerProcess = {
   hostname: "box",
@@ -11,12 +17,13 @@ const worker: WorkerProcess = {
   env: { PATH: "/usr/bin", HOME: "/home/auto", AUTO_EXECUTOR_TOKEN: "t", UNSET: undefined },
 };
 
+/** Both settings of a worker, as one object. */
 const settings = (env: Record<string, string>) =>
   Effect.gen(function* () {
-    return yield* ExecutorSettings;
+    return { ...(yield* ExecutorSettings), ...(yield* WorkerSettings) };
   }).pipe(
     Effect.provide(
-      executorSettingsLayer(worker).pipe(
+      Layer.merge(executorSettingsLayer(worker), workerSettingsLayer).pipe(
         Layer.provide(
           Layer.merge(Path.layer, ConfigProvider.layer(ConfigProvider.fromEnv({ env }))),
         ),
@@ -25,7 +32,7 @@ const settings = (env: Record<string, string>) =>
     Effect.exit,
   );
 
-describe("executorSettingsLayer", () => {
+describe("executorSettingsLayer and workerSettingsLayer", () => {
   it.effect("defaults everything but AUTO_URL, and keeps AUTO_* settings out of the base env", () =>
     Effect.gen(function* () {
       const exit = yield* settings({ AUTO_URL: "http://auto.test" });

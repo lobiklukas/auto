@@ -10,19 +10,20 @@ import type { RunId } from "../domain/Ids.ts";
 import { ExecutorClient } from "./client.ts";
 import { executeRun } from "./execute.ts";
 import { runJanitor } from "./janitor.ts";
-import { ExecutorSettings } from "./settings.ts";
+import { ExecutorSettings, WorkerSettings } from "./settings.ts";
 
 export const runWorker = Effect.gen(function* () {
-  const settings = yield* ExecutorSettings;
+  const { apiUrl, workerId } = yield* ExecutorSettings;
+  const { slots, pollInterval } = yield* WorkerSettings;
   const client = yield* ExecutorClient;
   /** The runs this worker executes now; the janitor leaves their resources alone. */
   const held = yield* Ref.make<ReadonlySet<RunId>>(new Set());
   const fibers = yield* FiberSet.make();
   /** The free slot numbers; a run takes one and gives it back when it ends. */
-  const freeSlots = yield* Queue.bounded<number>(settings.slots);
+  const freeSlots = yield* Queue.bounded<number>(slots);
   yield* Queue.offerAll(
     freeSlots,
-    Array.from({ length: settings.slots }, (_, slot) => slot),
+    Array.from({ length: slots }, (_, slot) => slot),
   );
 
   // Never waits for a slot: a run held back would run after its lease expired and another worker took it.
@@ -59,8 +60,6 @@ export const runWorker = Effect.gen(function* () {
 
   yield* runJanitor(Ref.get(held)).pipe(Effect.forkScoped);
 
-  yield* Effect.log(
-    `auto executor ${settings.workerId} polling ${settings.apiUrl} with ${settings.slots} slots`,
-  );
-  return yield* pass().pipe(Effect.repeat(Schedule.spaced(settings.pollInterval)));
+  yield* Effect.log(`auto executor ${workerId} polling ${apiUrl} with ${slots} slots`);
+  return yield* pass().pipe(Effect.repeat(Schedule.spaced(pollInterval)));
 });

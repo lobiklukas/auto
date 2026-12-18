@@ -6,7 +6,7 @@ import { RunId } from "../domain/Ids.ts";
 import { fakeDockerCli } from "./docker/testing.ts";
 import { runJanitor } from "./janitor.ts";
 import { ExecutorSettings } from "./settings.ts";
-import { testSettings } from "./testing.ts";
+import { testSettings, testWorkerSettings } from "./testing.ts";
 
 const OLD = RunId.make("run_0000000000000000000000000a");
 const HELD = RunId.make("run_0000000000000000000000000c");
@@ -42,7 +42,11 @@ describe("runJanitor", () => {
         );
         yield* runJanitor(held).pipe(
           Effect.provide(
-            Layer.merge(docker.layer, Layer.succeed(ExecutorSettings, testSettings(root))),
+            Layer.mergeAll(
+              docker.layer,
+              Layer.succeed(ExecutorSettings, testSettings(root)),
+              testWorkerSettings(),
+            ),
           ),
           Effect.forkScoped,
         );

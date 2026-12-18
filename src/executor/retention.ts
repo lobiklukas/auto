@@ -7,7 +7,7 @@
 import { Clock, Duration, Effect, FileSystem, Option, Path, Schema } from "effect";
 import { RunId } from "../domain/Ids.ts";
 import { CHECKOUTS_DIR, CONFIGS_DIR, runDirs, runOfDirName } from "./runDirs.ts";
-import { ExecutorSettings } from "./settings.ts";
+import { ExecutorSettings, WorkerSettings } from "./settings.ts";
 
 const isRunId = Schema.is(RunId);
 
@@ -61,7 +61,8 @@ const pruneIn = Effect.fn("pruneIn")(function* (
 export const pruneExpiredRuns = Effect.fn("pruneExpiredRuns")(function* (held: ReadonlySet<RunId>) {
   const settings = yield* ExecutorSettings;
   const path = yield* Path.Path;
-  const cutoff = (yield* Clock.currentTimeMillis) - Duration.toMillis(settings.stateRetention);
+  const { stateRetention } = yield* WorkerSettings;
+  const cutoff = (yield* Clock.currentTimeMillis) - Duration.toMillis(stateRetention);
   const states = yield* pruneIn(settings.stateRoot, cutoff, held);
   const checkouts = yield* pruneIn(path.join(settings.stateRoot, CHECKOUTS_DIR), cutoff, held);
   const configs = yield* pruneIn(path.join(settings.stateRoot, CONFIGS_DIR), cutoff, held);

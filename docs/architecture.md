@@ -78,7 +78,8 @@ requests, gives in-flight ones 20 s (`REQUEST_DRAIN` in `main.ts`) and backgroun
   (`mirrors.ts`: bare mirror per URL, fetch and `clone --shared` under an in-process mutex plus a
   refreshed lock file, `fileLock.ts`), `Runtimes` (`runtime/contract.ts`: an adapter opens a session per
   attempt; `runtime/process.ts`, `runtime/container.ts`), `DockerCli` (`docker/`: run args, image
-  pull/build by context hash, env file, cleanup by label), `ExecutorSettings`. The run's config is kept
+  pull/build by context hash, env file, cleanup by label), `ExecutorSettings` (what a run needs, shared
+  with `auto run`) and `WorkerSettings` (the pull loop's). The run's config is kept
   per run (`autoConfig.ts`). The pull loop (`worker.ts`) tracks the runs it holds, and a janitor
   (`janitor.ts`), at start and hourly, removes the containers of runs it does not hold and prunes
   (`retention.ts`) the dirs of runs let go longer than `AUTO_STATE_RETENTION` ago.

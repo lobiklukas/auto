@@ -43,20 +43,12 @@ export const localSettings = (input: LocalSettingsInput) =>
       const gid = process.getgid?.();
       return ExecutorSettings.of({
         apiUrl: input.apiUrl,
-        executorToken: Option.none(),
         workerId: LOCAL_WORKER_ID,
-        slots: 1,
         stateRoot,
         mirrorsRoot: path.join(stateRoot, MIRRORS_DIR),
-        // Unused: no janitor prunes a local run's dirs.
-        stateRetention: Duration.days(7),
-        janitorInterval: Duration.days(1),
         containerUser: uid === undefined || gid === undefined ? null : `${uid}:${gid}`,
         repoRoot: path.resolve("."),
         portRangeStart: LOCAL_PORT_RANGE_START,
-        // Unused: a local run is not polled for, and its client makes no requests.
-        pollInterval: Duration.millis(LOCAL_LEASE_MS),
-        requestTimeout: Duration.millis(LOCAL_LEASE_MS),
         logFlushInterval: Duration.millis(100),
         gitTimeout: Duration.minutes(10),
         imageTimeout: Duration.minutes(30),

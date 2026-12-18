@@ -31,7 +31,7 @@ import { Run, RunLogChunk } from "../src/domain/Run.ts";
 import { ExecutorClientLive } from "../src/executor/client.ts";
 import { MirrorsLive } from "../src/executor/mirrors.ts";
 import { RuntimesLive } from "../src/executor/runtimes.ts";
-import { idleDockerCli, testSettings } from "../src/executor/testing.ts";
+import { idleDockerCli, testSettings, testWorkerSettings } from "../src/executor/testing.ts";
 import { ExecutorSettings } from "../src/executor/settings.ts";
 import { runWorker } from "../src/executor/worker.ts";
 import { WorkspacesLive } from "../src/executor/workspace.ts";
@@ -62,16 +62,20 @@ const serverUrl = Effect.gen(function* () {
 
 /** A worker pulling from `url`, running each workflow as a host process, until the scope closes. */
 const startWorker = Effect.fn("test.startWorker")(function* (url: string, root: string) {
-  const settings = testSettings(root, {
-    apiUrl: url,
-    executorToken: Option.some(Redacted.make(EXECUTOR_TOKEN)),
-    pollInterval: Duration.millis(100),
-  });
+  const settings = testSettings(root, { apiUrl: url });
   yield* runWorker.pipe(
     Effect.provide(
       Layer.mergeAll(ExecutorClientLive, WorkspacesLive, RuntimesLive).pipe(
         Layer.provideMerge(Layer.merge(MirrorsLive, idleDockerCli)),
-        Layer.provideMerge(Layer.succeed(ExecutorSettings, ExecutorSettings.of(settings))),
+        Layer.provideMerge(
+          Layer.merge(
+            Layer.succeed(ExecutorSettings, ExecutorSettings.of(settings)),
+            testWorkerSettings({
+              executorToken: Option.some(Redacted.make(EXECUTOR_TOKEN)),
+              pollInterval: Duration.millis(100),
+            }),
+          ),
+        ),
         Layer.provide(FetchHttpClient.layer),
       ),
     ),

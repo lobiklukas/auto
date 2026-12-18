@@ -10,18 +10,21 @@ import { ExecutorClientLive } from "./client.ts";
 import { DockerCliLive } from "./docker/cli.ts";
 import { MirrorsLive } from "./mirrors.ts";
 import { RuntimesLive } from "./runtimes.ts";
-import { executorSettingsLayer } from "./settings.ts";
+import { executorSettingsLayer, workerSettingsLayer } from "./settings.ts";
 import { runWorker } from "./worker.ts";
 import { WorkspacesLive } from "./workspace.ts";
 
-const SettingsLive = executorSettingsLayer({
-  hostname: os.hostname(),
-  pid: process.pid,
-  cwd: process.cwd(),
-  uid: process.getuid?.(),
-  gid: process.getgid?.(),
-  env: process.env,
-});
+const SettingsLive = Layer.merge(
+  executorSettingsLayer({
+    hostname: os.hostname(),
+    pid: process.pid,
+    cwd: process.cwd(),
+    uid: process.getuid?.(),
+    gid: process.getgid?.(),
+    env: process.env,
+  }),
+  workerSettingsLayer,
+);
 
 const WorkerLive = Layer.mergeAll(ExecutorClientLive, WorkspacesLive, RuntimesLive).pipe(
   Layer.provideMerge(Layer.mergeAll(MirrorsLive, DockerCliLive)),

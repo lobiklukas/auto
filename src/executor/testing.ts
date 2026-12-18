@@ -25,7 +25,12 @@ import { ExecutorClient, ExecutorClientError, type Outcome } from "./client.ts";
 import { DockerCli } from "./docker/cli.ts";
 import { MirrorsLive } from "./mirrors.ts";
 import { RuntimesLive } from "./runtimes.ts";
-import { ExecutorSettings, type ExecutorSettingsShape } from "./settings.ts";
+import {
+  ExecutorSettings,
+  type ExecutorSettingsShape,
+  WorkerSettings,
+  type WorkerSettingsShape,
+} from "./settings.ts";
 import { WorkspacesLive } from "./workspace.ts";
 
 export const TEST_PORT_RANGE_START = 20_000;
@@ -271,19 +276,13 @@ export const testSettings = (
   overrides: Partial<ExecutorSettingsShape> = {},
 ): ExecutorSettingsShape => ({
   apiUrl: TEST_API_URL,
-  executorToken: Option.none(),
   workerId: "worker-test",
-  slots: 2,
   stateRoot: `${root}/state`,
   mirrorsRoot: `${root}/mirrors`,
-  stateRetention: Duration.days(7),
-  janitorInterval: Duration.hours(1),
   containerUser: "1000:1000",
   repoRoot: root,
   portRangeStart: TEST_PORT_RANGE_START,
-  pollInterval: Duration.millis(50),
   logFlushInterval: Duration.millis(50),
-  requestTimeout: Duration.seconds(5),
   gitTimeout: Duration.seconds(30),
   imageTimeout: Duration.seconds(30),
   dockerTimeout: Duration.seconds(10),
@@ -291,6 +290,21 @@ export const testSettings = (
   baseEnv: { PATH: process.env["PATH"] ?? "/usr/bin:/bin" },
   ...overrides,
 });
+
+/** The pull loop's settings, polling quickly. */
+export const testWorkerSettings = (overrides: Partial<WorkerSettingsShape> = {}) =>
+  Layer.succeed(
+    WorkerSettings,
+    WorkerSettings.of({
+      executorToken: Option.none(),
+      slots: 2,
+      pollInterval: Duration.millis(50),
+      requestTimeout: Duration.seconds(5),
+      stateRetention: Duration.days(7),
+      janitorInterval: Duration.hours(1),
+      ...overrides,
+    }),
+  );
 
 /** A docker CLI for runs that never use it: every command answers with no output. */
 export const idleDockerCli = Layer.succeed(

@@ -1,6 +1,6 @@
 import { NodeServices } from "@effect/platform-node";
 import { describe, expect, it } from "@effect/vitest";
-import { Effect, Fiber, FileSystem, Schedule } from "effect";
+import { Effect, Fiber, FileSystem, Layer, Schedule } from "effect";
 import {
   claimedRun,
   executorLayer,
@@ -9,6 +9,7 @@ import {
   shippedText,
   TEST_PORT_RANGE_START,
   testSettings,
+  testWorkerSettings,
   workflowRepo,
 } from "./testing.ts";
 import { runWorker } from "./worker.ts";
@@ -26,7 +27,12 @@ describe("runWorker", () => {
       const client = yield* fakeExecutorClient({ claims: [[a, b], [c]] });
 
       const worker = yield* runWorker.pipe(
-        Effect.provide(executorLayer(testSettings(root, { slots: 2 }), client.layer)),
+        Effect.provide(
+          Layer.merge(
+            executorLayer(testSettings(root), client.layer),
+            testWorkerSettings({ slots: 2 }),
+          ),
+        ),
         Effect.forkScoped,
       );
       const calls = yield* client.calls.pipe(

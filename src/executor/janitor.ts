@@ -8,13 +8,14 @@ import { Effect, Schedule } from "effect";
 import type { RunId } from "../domain/Ids.ts";
 import { removeOrphans } from "./docker/cleanup.ts";
 import { pruneExpiredRuns } from "./retention.ts";
-import { ExecutorSettings } from "./settings.ts";
+import { ExecutorSettings, WorkerSettings } from "./settings.ts";
 
 export const runJanitor = Effect.fn("runJanitor")(function* (
   held: Effect.Effect<ReadonlySet<RunId>>,
 ) {
-  const settings = yield* ExecutorSettings;
-  const orphans = removeOrphans(settings.workerId, held).pipe(
+  const { workerId } = yield* ExecutorSettings;
+  const { janitorInterval } = yield* WorkerSettings;
+  const orphans = removeOrphans(workerId, held).pipe(
     Effect.tap((removed) =>
       removed.length === 0
         ? Effect.void
@@ -27,5 +28,5 @@ export const runJanitor = Effect.fn("runJanitor")(function* (
     ),
   );
   const pass = Effect.andThen(orphans, held.pipe(Effect.flatMap(pruneExpiredRuns)));
-  return yield* pass.pipe(Effect.repeat(Schedule.spaced(settings.janitorInterval)));
+  return yield* pass.pipe(Effect.repeat(Schedule.spaced(janitorInterval)));
 });
