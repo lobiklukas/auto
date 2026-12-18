@@ -1,0 +1,50 @@
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import { RunLogStore, type RunLogStoreShape } from "../../../core/stores.ts";
+import { RunLogChunk, RunStorageError } from "../../../domain/Run.ts";
+import { d1Query } from "./query.ts";
+
+const LastSeq = Schema.Struct({ lastSeq: Schema.Int });
+
+export const makeD1RunLogStore = (raw: D1Database): RunLogStoreShape => {
+  const query = d1Query(raw, (message) => new RunStorageError({ message }));
+  const lastSeqStatement = (runId: string) =>
+    raw
+      .prepare("SELECT COALESCE(MAX(seq), 0) AS lastSeq FROM run_logs WHERE run_id = ?")
+      .bind(runId);
+
+  return RunLogStore.of({
+    // One batch is one transaction, so each chunk's MAX(seq) + 1 sees the chunk before it.
+    append: (runId, chunks) =>
+      query
+        .batch([
+          ...chunks.map((chunk) =>
+            raw
+              .prepare(
+                "INSERT INTO run_logs (run_id, seq, stream, text, at) VALUES (?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM run_logs WHERE run_id = ?), ?, ?, ?)",
+              )
+              .bind(runId, runId, chunk.stream, chunk.text, chunk.at),
+          ),
+          lastSeqStatement(runId),
+        ])
+        .pipe(
+          Effect.flatMap((results) => query.decode(LastSeq, results.at(-1)?.[0])),
+          Effect.map((row) => row.lastSeq),
+        ),
+    list: (runId, { after, limit }) =>
+      query
+        .all(
+          raw
+            .prepare(
+              "SELECT run_id AS runId, seq, stream, text, at FROM run_logs WHERE run_id = ? AND seq > ? ORDER BY seq LIMIT ?",
+            )
+            .bind(runId, after, limit),
+        )
+        .pipe(Effect.flatMap((rows) => query.decodeAll(RunLogChunk, rows))),
+    lastSeq: (runId) =>
+      query.first(lastSeqStatement(runId)).pipe(
+        Effect.flatMap((row) => query.decode(LastSeq, row)),
+        Effect.map((row) => row.lastSeq),
+      ),
+  });
+};
