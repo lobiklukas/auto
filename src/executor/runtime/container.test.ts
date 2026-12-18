@@ -180,16 +180,24 @@ describe("container runtime", () => {
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
-  it.live("removes the container when the run is cancelled and when it times out", () =>
+  it.live("removes the container when the run is cancelled, times out or loses its lease", () =>
     Effect.gen(function* () {
       const hang = (): StreamReply => ({ _tag: "Hang" });
+      /** A command that hangs, and heartbeats that answer `reply` once it has started. */
+      const hangThen = (reply: HeartbeatReply) => {
+        let started = false;
+        return {
+          exec: (): StreamReply => {
+            started = true;
+            return hang();
+          },
+          heartbeat: (): HeartbeatReply => (started ? reply : "ok"),
+        };
+      };
       const cancelledRepo = yield* containerRepo({ run: "sleep 30" });
       const cancelled = yield* execute(
         claimedRun({ repo: cancelledRepo, runId: RUN_ID, leaseMs: 300 }),
-        {
-          exec: hang,
-          heartbeat: (beat) => (beat >= 3 ? "cancel" : "ok"),
-        },
+        hangThen("cancel"),
       );
       expect(finishes(cancelled.calls).map((call) => call.outcome.status)).toEqual(["cancelled"]);
       expect(removedAfterLastExec(cancelled.docker)).toBe(true);
@@ -203,6 +211,14 @@ describe("container runtime", () => {
         "workflow timed out after 300ms",
       ]);
       expect(removedAfterLastExec(timed.docker)).toBe(true);
+
+      const lostRepo = yield* containerRepo({ run: "sleep 30" });
+      const lost = yield* execute(
+        claimedRun({ repo: lostRepo, runId: RUN_ID, leaseMs: 300 }),
+        hangThen("lost"),
+      );
+      expect(finishes(lost.calls)).toEqual([]);
+      expect(removedAfterLastExec(lost.docker)).toBe(true);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
