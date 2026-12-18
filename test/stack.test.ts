@@ -3,6 +3,9 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Alchemy from "alchemy";
 import * as Command from "alchemy/Command";
 import * as Effect from "effect/Effect";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
@@ -32,37 +35,31 @@ const baseUrl = Effect.gen(function* () {
   return url.replace(/\/$/, "");
 });
 
-const postJson = (body: unknown): RequestInit => ({
-  method: "POST",
-  headers: { "content-type": "application/json" },
-  body: JSON.stringify(body),
-});
+/** No single request to the stack takes longer than this. */
+const REQUEST_TIMEOUT = "15 seconds";
 
-const rawPost = (body: string): RequestInit => ({
-  method: "POST",
-  headers: { "content-type": "application/json" },
-  body,
-});
+const get = (url: string) => HttpClientRequest.get(url);
 
+const post = (url: string, body: string) =>
+  HttpClientRequest.post(url).pipe(HttpClientRequest.bodyText(body, "application/json"));
+
+const postJson = (url: string, body: unknown) => post(url, JSON.stringify(body));
+
+/** Sends `request` and decodes its JSON body with `schema`, whatever the status. */
 const requestJson = <S extends Schema.ConstraintDecoder<unknown>>(
-  url: string,
-  init: RequestInit,
+  request: HttpClientRequest.HttpClientRequest,
   schema: S,
 ) =>
   Effect.gen(function* () {
-    const response = yield* Effect.promise(() => fetch(url, init));
-    const text = yield* Effect.promise(() => response.text());
+    const response = yield* (yield* HttpClient.HttpClient).execute(request);
+    const text = yield* response.text;
     const unexpected = (detail: string) =>
-      new Error(`${url} answered ${response.status} ${text}: ${detail}`);
-    const json = yield* Effect.try({
-      try: (): unknown => JSON.parse(text),
-      catch: () => unexpected("not JSON"),
-    });
-    const body: S["Type"] = yield* Schema.decodeUnknownEffect(schema)(json).pipe(
-      Effect.mapError((issue) => unexpected(issue.message)),
-    );
+      new Error(`${request.url} answered ${response.status} ${text}: ${detail}`);
+    const body: S["Type"] = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(schema))(
+      text,
+    ).pipe(Effect.mapError((issue) => unexpected(issue.message)));
     return { status: response.status, body };
-  });
+  }).pipe(Effect.timeout(REQUEST_TIMEOUT), Effect.provide(FetchHttpClient.layer));
 
 const RUN_FINISH_TIMEOUT_MS = 60_000;
 
@@ -72,8 +69,7 @@ test(
     const base = yield* baseUrl;
 
     const created = yield* requestJson(
-      `${base}${apiPaths.automations()}`,
-      postJson({
+      postJson(`${base}${apiPaths.automations()}`, {
         name: "hello",
         repo: "examples/hello-auto",
         autoDir: ".auto",
@@ -86,8 +82,7 @@ test(
     expect(automation.name).toBe("hello");
 
     const triggered = yield* requestJson(
-      `${base}${apiPaths.hook(automation.id)}`,
-      postJson({ name: "auto" }),
+      postJson(`${base}${apiPaths.hook(automation.id)}`, { name: "auto" }),
       HookResponse,
     );
     expect(triggered.status).toBe(202);
@@ -97,11 +92,7 @@ test(
     expect(queued.status).toBe("queued");
     expect(triggered.body.delivery.runId).toBe(queued.id);
 
-    const run = yield* requestJson(
-      `${base}${apiPaths.run(queued.id)}`,
-      { method: "GET" },
-      Run,
-    ).pipe(
+    const run = yield* requestJson(get(`${base}${apiPaths.run(queued.id)}`), Run).pipe(
       Effect.map((response) => response.body),
       Effect.repeat({
         schedule: Schedule.spaced("250 millis"),
@@ -114,11 +105,7 @@ test(
     expect(run.error).toBeNull();
     expect(run.attempt).toBe(1);
 
-    const logs = yield* requestJson(
-      `${base}${apiPaths.runLogs(run.id)}`,
-      { method: "GET" },
-      RunLogPage,
-    );
+    const logs = yield* requestJson(get(`${base}${apiPaths.runLogs(run.id)}`), RunLogPage);
     expect(logs.status).toBe(200);
     expect(logs.body.done).toBe(true);
     const stdout = logs.body.chunks
@@ -129,23 +116,20 @@ test(
     expect(stdout).toContain(`run=${run.id}`);
 
     const listed = yield* requestJson(
-      `${base}${apiPaths.runs({ automationId: automation.id })}`,
-      { method: "GET" },
+      get(`${base}${apiPaths.runs({ automationId: automation.id })}`),
       Schema.Array(Run),
     );
     expect(listed.status).toBe(200);
     expect(listed.body.map((entry) => entry.id)).toContain(run.id);
 
     const missingHook = yield* requestJson(
-      `${base}${apiPaths.hook(`aut_${"0".repeat(26)}`)}`,
-      postJson({ name: "auto" }),
+      postJson(`${base}${apiPaths.hook(`aut_${"0".repeat(26)}`)}`, { name: "auto" }),
       ErrorBody,
     );
     expect(missingHook.status).toBe(404);
 
     const invalidJson = yield* requestJson(
-      `${base}${apiPaths.automations()}`,
-      rawPost("{not-json"),
+      post(`${base}${apiPaths.automations()}`, "{not-json"),
       ErrorBody,
     );
     expect(invalidJson.status).toBe(400);

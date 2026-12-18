@@ -3,7 +3,7 @@
  * (list, detail with live logs, cancel, retry). The selected run is polled
  * until it is finished and its last log chunk is read.
  */
-import { Layer, Schema, Stream } from "effect";
+import { Layer, Option, Schema, Stream } from "effect";
 import { Component, Head, Subscription } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { Button } from "@/components/ui/button";
@@ -123,7 +123,7 @@ export const AppNoDeps = AppDef.make({
       $.evolve({ runsError: null }).run(LoadRuns.make({ automationId: $.model.runFilter })),
     ChangedRunFilter: ($, { value }) => {
       const decoded = Schema.decodeUnknownOption(AutomationId)(value);
-      const nextFilter = decoded._tag === "Some" ? decoded.value : null;
+      const nextFilter = Option.getOrNull(decoded);
       if (nextFilter === $.model.runFilter) return $.model;
       return $.evolve({
         runFilter: nextFilter,
@@ -163,7 +163,7 @@ export const AppNoDeps = AppDef.make({
       const form = AutomationValidation.submit($.model.form);
       const values = AutomationValidation.validate(form).value;
       const envCheck = validateEnvRows($.model.envRows);
-      if (values._tag === "None" || envCheck.error !== null) {
+      if (Option.isNone(values) || envCheck.error !== null) {
         return $.evolve({ form, envError: envCheck.error, submitError: null });
       }
       return $.evolve({ form, envError: null, submitError: null }).run(

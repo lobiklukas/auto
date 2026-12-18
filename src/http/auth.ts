@@ -36,12 +36,16 @@ export class ApiAuth extends Context.Service<ApiAuth, ApiAuthShape>()("auto/ApiA
  * ends every session.
  */
 const sessionValue = (token: Redacted.Redacted<string>): Effect.Effect<Redacted.Redacted<string>> =>
-  Effect.promise(() =>
+  Effect.tryPromise(() =>
     globalThis.crypto.subtle.digest(
       "SHA-256",
       new TextEncoder().encode(`auto-session:${Redacted.value(token)}`),
     ),
-  ).pipe(Effect.map((digest) => Redacted.make(Hex.encode(new Uint8Array(digest)))));
+  ).pipe(
+    // SHA-256 over bytes is always available; a rejection is a broken runtime.
+    Effect.orDie,
+    Effect.map((digest) => Redacted.make(Hex.encode(new Uint8Array(digest)))),
+  );
 
 export const makeApiAuth = Effect.fn("ApiAuth.make")(function* (tokens: {
   readonly adminToken: Option.Option<Redacted.Redacted<string>>;

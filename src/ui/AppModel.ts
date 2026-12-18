@@ -111,9 +111,9 @@ export const automationInput = (
     ...(ref === "" ? {} : { ref }),
     ...(autoDir === "" ? {} : { autoDir }),
     env,
-    ...(concurrency._tag === "Some" ? { concurrency: concurrency.value } : {}),
-    ...(maxAttempts._tag === "Some" ? { maxAttempts: maxAttempts.value } : {}),
-    ...(dedupe._tag === "Some" ? { dedupe: dedupe.value } : {}),
+    ...(Option.isSome(concurrency) ? { concurrency: concurrency.value } : {}),
+    ...(Option.isSome(maxAttempts) ? { maxAttempts: maxAttempts.value } : {}),
+    ...(Option.isSome(dedupe) ? { dedupe: dedupe.value } : {}),
   };
 };
 
