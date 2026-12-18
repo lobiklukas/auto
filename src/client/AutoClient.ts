@@ -17,6 +17,7 @@ import { Delivery, type DeliveryStatus, HookResponse, ManualRunInput } from "../
 import type { AutomationId, DeliveryId, RunId, SecretId } from "../domain/Ids.ts";
 import { Run, RunLogPage, type RunStatus } from "../domain/Run.ts";
 import { Secret, SecretInput, SecretUpdate } from "../domain/Secret.ts";
+import { SessionLogin } from "../domain/Session.ts";
 import { apiPaths, type ListQueryParams } from "../routes.ts";
 
 export class AutoClientError extends Schema.TaggedError<AutoClientError>()("AutoClientError", {
@@ -43,7 +44,6 @@ export const REQUEST_TIMEOUT = Duration.seconds(15);
 const formatIssue = SchemaIssue.makeFormatterDefault();
 const ErrorBody = Schema.Struct({ error: Schema.String, code: Schema.String });
 const OkResponse = Schema.Struct({ ok: Schema.Boolean });
-const SessionLogin = Schema.Struct({ token: Schema.String });
 const AutomationList = Schema.Array(Automation);
 const SecretList = Schema.Array(Secret);
 const RunList = Schema.Array(Run);
@@ -229,7 +229,7 @@ export const makeAutoClient = (options: AutoClientOptions) =>
         sendBody(
           HttpClientRequest.post(apiPaths.session()),
           SessionLogin,
-          { token: Redacted.value(adminToken) },
+          { token: adminToken },
           OkResponse,
         ).pipe(Effect.asVoid),
       ),
