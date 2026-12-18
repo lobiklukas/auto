@@ -1,0 +1,65 @@
+/**
+ * How an automation's hook (`POST /hooks/:id`) is verified and turned into a
+ * run. Tagged on `kind`; secrets are referenced by name.
+ */
+import { Effect, Schema } from "effect";
+import { SecretName } from "./Secret.ts";
+
+export const TriggerKind = Schema.Literals(["http", "sentry"]);
+export type TriggerKind = typeof TriggerKind.Type;
+
+/** When `tokenSecret` is set, the request needs `?token=` or the `X-Auto-Token` header. */
+export const HttpTrigger = Schema.Struct({
+  kind: Schema.Literal("http"),
+  tokenSecret: Schema.optional(SecretName),
+});
+export type HttpTrigger = typeof HttpTrigger.Type;
+
+export const SentryIssueEvent = Schema.Literals(["created", "regression"]);
+export type SentryIssueEvent = typeof SentryIssueEvent.Type;
+
+export const SentryLevel = Schema.Literals(["debug", "info", "warning", "error", "fatal"]);
+export type SentryLevel = typeof SentryLevel.Type;
+
+export const SentryFilters = Schema.Struct({
+  /** `regression` = `issue.unresolved` for a regressed issue. */
+  on: Schema.Array(SentryIssueEvent).pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed<ReadonlyArray<SentryIssueEvent>>(["created"])),
+  ),
+  /** Globs, e.g. `pat-*`. */
+  projects: Schema.optional(Schema.Array(Schema.String)),
+  environments: Schema.optional(Schema.Array(Schema.String)),
+  /** All keys must match, any value per key. */
+  tags: Schema.optional(Schema.Record(Schema.String, Schema.Array(Schema.String))),
+  levels: Schema.optional(Schema.Array(SentryLevel)),
+  unhandledOnly: Schema.optional(Schema.Boolean),
+  minEvents: Schema.optional(Schema.Int.pipe(Schema.check(Schema.isGreaterThanOrEqualTo(1)))),
+});
+export type SentryFilters = typeof SentryFilters.Type;
+
+export const SentryTrigger = Schema.Struct({
+  kind: Schema.Literal("sentry"),
+  /** The Internal Integration's client secret: verifies `Sentry-Hook-Signature`. */
+  clientSecret: SecretName,
+  /** A Sentry API token: reads the latest event for the filters. */
+  authToken: SecretName,
+  /** Default `https://sentry.io`. */
+  baseUrl: Schema.optional(Schema.String),
+  filters: SentryFilters,
+});
+export type SentryTrigger = typeof SentryTrigger.Type;
+
+export const Trigger = Schema.Union([HttpTrigger, SentryTrigger]);
+export type Trigger = typeof Trigger.Type;
+
+export const DEFAULT_TRIGGER: Trigger = { kind: "http" };
+
+/** The secret names a trigger reads, so they can be validated and reported as used. */
+export const triggerSecretNames = (trigger: Trigger): ReadonlyArray<SecretName> => {
+  switch (trigger.kind) {
+    case "http":
+      return trigger.tokenSecret === undefined ? [] : [trigger.tokenSecret];
+    case "sentry":
+      return [trigger.clientSecret, trigger.authToken];
+  }
+};

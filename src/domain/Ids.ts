@@ -5,19 +5,35 @@
  */
 import { Schema } from "effect";
 
+const ID_BODY = "[0-9abcdefghjkmnpqrstvwxyz]{26}";
+
 /** Automation ids (`aut_`). */
 export const AutomationId = Schema.String.pipe(
-  Schema.check(Schema.isPattern(/^aut_[0-9abcdefghjkmnpqrstvwxyz]{26}$/)),
+  Schema.check(Schema.isPattern(new RegExp(`^aut_${ID_BODY}$`))),
   Schema.brand("AutomationId"),
 );
 export type AutomationId = typeof AutomationId.Type;
 
 /** Run ids (`run_`). */
 export const RunId = Schema.String.pipe(
-  Schema.check(Schema.isPattern(/^run_[0-9abcdefghjkmnpqrstvwxyz]{26}$/)),
+  Schema.check(Schema.isPattern(new RegExp(`^run_${ID_BODY}$`))),
   Schema.brand("RunId"),
 );
 export type RunId = typeof RunId.Type;
+
+/** Secret ids (`sec_`). */
+export const SecretId = Schema.String.pipe(
+  Schema.check(Schema.isPattern(new RegExp(`^sec_${ID_BODY}$`))),
+  Schema.brand("SecretId"),
+);
+export type SecretId = typeof SecretId.Type;
+
+/** Delivery ids (`dlv_`). */
+export const DeliveryId = Schema.String.pipe(
+  Schema.check(Schema.isPattern(new RegExp(`^dlv_${ID_BODY}$`))),
+  Schema.brand("DeliveryId"),
+);
+export type DeliveryId = typeof DeliveryId.Type;
 
 /** ISO 8601, UTC (the shape `Date.prototype.toISOString` produces). */
 export const Timestamp = Schema.String.pipe(
