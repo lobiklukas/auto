@@ -1,0 +1,13 @@
+node_modules
+dist
+.alchemy
+.alchemy-test
+.ignore
+repos
+*.tsbuildinfo
+.env
+.env.*
+.DS_Store
+coverage
+test-results
+playwright-report

@@ -1,0 +1,52 @@
+[settings]
+experimental = true
+pin = true
+
+[hooks]
+postinstall = "bun install --frozen-lockfile"
+
+[env]
+_.path = "node_modules/.bin"
+
+[tasks.check]
+description = "Typecheck, lint, test, and check formatting"
+run = "bun run typecheck && bun run lint && bun run test && bun run format:check"
+
+[tasks.typecheck]
+run = "bun run typecheck"
+
+[tasks.lint]
+run = "bun run lint"
+
+[tasks.format]
+run = "bun run format"
+
+[tasks."format:check"]
+run = "bun run format:check"
+
+[tasks.test]
+run = "bun run test"
+
+[tasks."test:watch"]
+run = "bun run test:watch"
+
+[tasks."test:e2e"]
+description = "Build the UI and run the Playwright browser tests"
+run = "bun run test:e2e"
+
+[tasks."test:e2e:install"]
+description = "Install the Chromium and WebKit builds Playwright needs"
+run = "bun run test:e2e:install"
+
+[tasks.build]
+run = "bun run build"
+
+[tasks.dev]
+run = "bun run dev"
+
+[tasks.deploy]
+run = "bun run deploy"
+
+[tools]
+bun = "1.4.5"
+node = "24.23.0"
