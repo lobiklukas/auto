@@ -1,0 +1,56 @@
+/** Health and the cookie session the UI uses instead of a bearer token. */
+import * as Effect from "effect/Effect";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import { constantTimeEqual } from "../core/constantTime.ts";
+import { PATTERNS } from "../routes.ts";
+import { ApiAuth, publicRoute, SESSION_COOKIE } from "./auth.ts";
+import { json, Unauthorized } from "./respond.ts";
+
+const SESSION_DAYS = 30;
+
+const health = publicRoute(
+  "GET",
+  PATTERNS.health,
+  Effect.succeed(json({ name: "auto", status: "ok" })),
+);
+
+const login = publicRoute(
+  "POST",
+  PATTERNS.session,
+  Effect.gen(function* () {
+    const { body } = yield* HttpRouter.schemaJson(
+      Schema.Struct({ body: Schema.Struct({ token: Schema.String }) }),
+    );
+    const { admin } = yield* ApiAuth;
+    if (Option.isNone(admin)) return json({ ok: true });
+    if (!constantTimeEqual(body.token, admin.value.token)) {
+      return yield* new Unauthorized({ message: "invalid admin token" });
+    }
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const secure = new URL(request.url, "http://auto.invalid").protocol === "https:";
+    return json({ ok: true }).pipe(
+      HttpServerResponse.setCookieUnsafe(SESSION_COOKIE, admin.value.session, {
+        httpOnly: true,
+        sameSite: "lax",
+        path: "/",
+        secure,
+        maxAge: `${SESSION_DAYS} days`,
+      }),
+    );
+  }),
+);
+
+const logout = publicRoute(
+  "DELETE",
+  PATTERNS.session,
+  Effect.succeed(
+    json({ ok: true }).pipe(HttpServerResponse.expireCookieUnsafe(SESSION_COOKIE, { path: "/" })),
+  ),
+);
+
+export const sessionRoutes = Layer.mergeAll(health, login, logout);
