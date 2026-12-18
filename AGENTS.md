@@ -24,9 +24,20 @@ Read `README.md` and `docs/` first. This is the `auto` automation orchestrator (
   or the compose `worker` service). It pulls runs over the executor protocol and runs each workflow as a
   normal program (`executeRun`). It imports domain and routes only, never the API, core services or
   platform code.
+- `src/client/` is the typed API client (`AutoClient`, over `effect/http` `HttpClient`, decoding with the
+  domain schemas). The UI and the CLI both use it; add an endpoint here, not a second client.
+- `src/cli/` is the `auto` CLI. It reaches the server through `src/client/` only, and runs workflows
+  locally through the executor's modules (`src/cli/localRun.ts`). It may import pure core modules
+  (`automationRules`, `ids`, `time`, `triggers/sentrySignature`), never services or platform code; its
+  test support (`src/cli/testing.ts`) is the exception, serving the API in process from `core/testing.ts`
+  and `http/testing.ts`.
 - `src/ui/` is the Effect UI app; it talks to the API over HTTP only. See `src/ui/AGENTS.md` when present
   and `node_modules/effect/ai-docs/src/90_ui/`.
 - `packages/sandbox*` is a kept runtime seam from the old repo; it is not wired into the executor yet.
+
+## Using auto
+
+To set up, run or debug a workflow or automation, use the `auto` CLI: `.pi/skills/auto/SKILL.md`.
 
 ## Effect rules
 

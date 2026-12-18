@@ -1,0 +1,75 @@
+---
+name: auto
+description: Drive an auto server with the `auto` CLI. Use when writing or debugging a workflow in a `.auto` folder, registering an automation or its secrets, firing a trigger, or reading a run's logs.
+---
+
+# auto CLI
+
+`auto` is a typed client of the auto API plus a local runner. It prints one JSON document on stdout when
+stdout is not a terminal (log streams print one JSON object per line), errors as `{ "error", "code" }` on
+stderr, and exits with a code that means the same in every command:
+
+| Exit | Meaning                                                                                |
+| ---- | -------------------------------------------------------------------------------------- |
+| 0    | done; for `run` and `runs wait`, the run succeeded                                     |
+| 1    | failed: a run failed, a config is invalid, the server refused (409)                    |
+| 2    | usage: bad flag or argument, input that does not decode, a 400                         |
+| 3    | not found: automation, run, delivery or secret                                         |
+| 4    | unauthorized: not logged in, a bad token, or a hook verification 401                   |
+| 5    | the run was cancelled or interrupted                                                   |
+| 6    | the server is unreachable, silent for 15 s, or answered something that does not decode |
+
+A command group without a subcommand (`auto runs`) is a usage error (2). Run it as `auto` (the binary from `mise run cli:build`, at `dist/auto`) or `bun run src/cli/main.ts` in
+this repository. `auto <command> --help` lists every flag.
+
+## Connect
+
+```sh
+printf %s "$AUTO_ADMIN_TOKEN" | auto login --url https://auto.example.com --token -   # saves ~/.config/auto/config.json
+```
+
+Done when `login` exits 0. Never put the token itself on the command line: `--token -` reads it from
+stdin (or set `AUTO_TOKEN`). `AUTO_URL` replaces the saved profile and `AUTO_TOKEN` its token; `--profile`
+picks another saved one. Skip this step for `init`, `validate` and `run`: they need no server. A
+command that does need one resolves the connection before it reads its own input, so while logged out it
+exits 4 before it would report a bad flag value or file (2).
+
+## The loop
+
+Each step ends on its exit code. Go to the next step only on 0; on anything else, read stderr, fix, and
+repeat the step.
+
+1. **Scaffold**: `auto init <repo> [--auto-dir .auto/<name>] [--template http|sentry-fix]` writes
+   `auto.config.ts`, `workflow.ts`, a sample `event.json` and an `automation.json` spec into
+   `<repo>/<auto-dir>` (and `sentry-webhook.json` for `sentry-fix`). Existing files are kept.
+2. **Validate**: `auto validate <repo> [--auto-dir …]` loads the config exactly as the executor does. A
+   `warnings` entry means the executor cannot run that `runtime` yet.
+3. **Run locally**: `auto run <repo> [--auto-dir …] --event <repo>/<auto-dir>/event.json` runs the workflow
+   once with the executor's env contract (`AUTO_EVENT`, `AUTO_RUN_ID`, `AUTO_STATE_DIR`, …). Pass plain env
+   with `--env KEY=VALUE` and secrets with `--secret NAME` (taken from `$NAME`, masked as `***`). The
+   workflow's output is on stderr; stdout is `{ runId, status, exitCode, error, stateDir }`. Iterate here
+   until it exits 0.
+4. **Secrets**: `printf %s "$VALUE" | auto secrets set NAME` for every secret the spec names (bindings and
+   the trigger's `tokenSecret`, `clientSecret`, `authToken`). Values are never printed back.
+5. **Register**: `auto automations apply -f <repo>/<auto-dir>/automation.json`. The spec is an automation
+   input whose `secrets` may be bare names (`["GH_TOKEN", { "secret": "X", "env": "Y" }]`); fields it leaves
+   out get their defaults. `action` is `created`, `updated` or `unchanged`, so rerunning is safe. Its `repo`
+   is resolved on the executor's machine: a path relative to the worker's cwd, or a git URL.
+6. **Fire**: `auto trigger <automation> --event <file>` posts the body byte for byte and prints the
+   delivery and the queued run. When the trigger has a secret, add `--secret-env VAR` with its value in
+   `$VAR`: an `http` trigger's `tokenSecret` is sent as `X-Auto-Token`; a Sentry trigger's client secret
+   signs the body as Sentry does. Until the server's Sentry trigger lands, every Sentry hook is answered
+   401 and its delivery is `rejected`, however correct the signature: do not debug the signature then. To re-evaluate a body already received: `auto deliveries replay <dlv_…>`.
+7. **Watch**: `auto runs wait <run_…>` (exit code = outcome), then `auto runs logs <run_…>`; or
+   `auto runs logs <run_…> -f` to stream until the run ends. Done when `runs wait` exits 0.
+
+## When a step fails
+
+- The run failed (`runs wait` → 1): `auto runs logs <run>`; lines from the executor itself have
+  `stream: "system"` (clone, setup, missing secret, timeout). Fix, `apply` again if the spec changed, then
+  `auto runs retry <run>` or trigger again.
+- No run was queued: `auto deliveries list --automation <name>` shows each request's `status` and `reason`
+  (`ignored` by a filter or a disabled automation, `rejected` by a token or signature, `failed`).
+- Rebinding secrets without editing the spec: `auto automations secrets <automation> --add NAME --remove NAME`.
+- Cleanup: `auto automations delete <automation>` (cancels its queued runs), `auto secrets delete NAME`
+  (refused, exit 1, while an automation uses it).

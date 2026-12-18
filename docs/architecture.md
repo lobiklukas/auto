@@ -5,8 +5,9 @@ hosts it. The contract every part implements is [`plans/contract.md`](plans/cont
 
 ## Flow
 
-1. The UI (`src/ui`, Effect UI) calls the portable HTTP API (`src/api.ts` → `src/http/*`) over
-   same-origin fetch: automations CRUD, runs, logs, cancel, retry.
+1. The UI (`src/ui`, Effect UI) and the `auto` CLI (`src/cli`) call the portable HTTP API
+   (`src/api.ts` → `src/http/*`) through one typed client, `AutoClient` (`src/client`): automations,
+   secrets, runs, logs, deliveries, cancel, retry, and the hook.
 2. `POST /hooks/:automationId` hands the raw request to `Deliveries`. The automation's trigger handler
    (`src/core/triggers/`) verifies it; the request is stored as a delivery (rejected ones without the
    body) and evaluated — before the response for `http`, through `Background` for async kinds.

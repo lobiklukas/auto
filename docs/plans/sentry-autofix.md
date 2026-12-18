@@ -210,6 +210,14 @@ so it can never drift from the API. It is tested with e2e tests against the self
 wait, logs, a signed Sentry delivery that is accepted, one that is ignored by a filter, and one with a bad
 signature.
 
+As built (`src/cli/`), it differs from the above in six ways: automations have `apply` (create or update
+by name) and no separate `create`/`update`; `run` has no `--docker` (the executor runs `process` only);
+`validate` checks the config, not trigger filters (they are validated when the spec is applied); `trigger`
+takes `--secret-env VAR` instead of `--sentry`, and the automation's trigger decides what `$VAR` is (an
+`http` trigger's token, or the Sentry client secret that signs the body); the skill
+is `.pi/skills/auto/SKILL.md`; and the client (`src/client/AutoClient.ts`) is written by hand over the
+domain Schemas and `routes.ts`, shared with the UI, not generated from an `HttpApi`.
+
 Registration on the VM is done **with the CLI**: the `sentry-fix` automation is created with
 `auto automations apply -f deploy/vm/automations/sentry-fix.json`, and its secrets with `auto secrets set`. This both
 registers the automation and tests the CLI on the real deployment.

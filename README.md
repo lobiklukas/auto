@@ -62,6 +62,64 @@ queued ──claim──▶ running ──finish──▶ succeeded | failed | c
 - `GET /api/runs/:id/logs?after=<seq>` reads logs while the run is going; `POST /api/runs/:id/cancel`
   and `POST /api/runs/:id/retry` cancel and retry.
 
+## The `auto` CLI
+
+`src/cli/` is a command-line client of the same API (for coding agents and people), plus a local runner
+that needs no server. Run it with `bun run src/cli/main.ts …`, or compile the single binary agents install:
+
+```sh
+mise run cli:build    # → dist/auto (needs `bun` on the PATH at runtime: it loads auto.config.ts with it)
+```
+
+With `--json`, or whenever stdout is not a terminal, every command prints one JSON document on stdout
+(`runs logs` prints one log chunk object per line, `run` prints the workflow's output on stderr). Errors
+are `{ "error", "code" }` on stderr (a usage error too, as `UsageError`, with nothing on stdout). The
+exit code means the same in every command:
+
+| Exit | Meaning                                                                               |
+| ---- | ------------------------------------------------------------------------------------- |
+| 0    | Done; for `run` and `runs wait`, the run succeeded                                    |
+| 1    | Failed: a run failed, a config is invalid, the server refused the request (409, 5xx)  |
+| 2    | Usage: unknown command or flag, a missing argument, input that does not decode, a 400 |
+| 3    | Not found: the automation, run, delivery or secret                                    |
+| 4    | Unauthorized: no server configured, a bad admin token, or a hook's verification (401) |
+| 5    | The run was cancelled or interrupted                                                  |
+| 6    | The server could not be reached, did not answer in 15 s, or its answer did not decode |
+
+| Command                                                                      | Does                                                                       |
+| ---------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| `login --url <server> [--token -]`                                           | Checks the token, saves the profile in `~/.config/auto/config.json` (0600) |
+| `init <dir> [--auto-dir .auto] [--template http\|sentry-fix]`                | Scaffolds `auto.config.ts`, `workflow.ts`, `event.json`, `automation.json` |
+| `validate <dir> [--auto-dir]`                                                | Loads and decodes `auto.config` with the executor's loader                 |
+| `run <dir> [--auto-dir] [--event <file\|->] [--env K=V]… [--secret NAME]…`   | Runs the workflow once, locally, through the executor's `executeRun`       |
+| `automations list\|get <a>\|delete <a>`                                      | `<a>` is an id or a name                                                   |
+| `automations apply -f <spec.json\|->`                                        | Creates or updates by name; `unchanged` when the spec already matches      |
+| `automations secrets <a> [--add NAME]… [--remove NAME]…`                     | Changes which secrets the automation receives                              |
+| `secrets list\|set NAME [--description]\|delete NAME`                        | `set` reads the value from stdin (a hidden prompt on a terminal)           |
+| `trigger <a> --event <file\|-> [--secret-env VAR]`                           | Posts the body byte for byte; `$VAR` is its token or Sentry client secret  |
+| `deliveries list [--automation] [--status] [--limit]\|get <id>\|replay <id>` | What came in to the hooks, and why it was accepted, ignored or rejected    |
+| `runs list [--automation] [--status] [--limit]\|get\|cancel\|retry <id>`     |                                                                            |
+| `runs logs <id> [-f] [--after <seq>]` / `runs wait <id>`                     | Follow logs until the run ends / wait and exit with its outcome            |
+
+`login --token -` reads the admin token from stdin, which keeps it out of shell history and `ps`; without
+`--token` it uses `AUTO_TOKEN`, else asks on a terminal. `AUTO_URL` replaces the saved profile (and
+`AUTO_TOKEN` its token); `--profile` or `AUTO_PROFILE` selects another one. `runs wait` and `runs logs -f`
+ride out a few failed polls (no answer, a 5xx) before they give up. `apply`, `secrets set` and
+`automations secrets` read, then write: they are not atomic against a concurrent change. An automation spec is an `AutomationInput` whose `secrets` may be bare names:
+
+```json
+{
+  "name": "hello",
+  "repo": "examples/hello-auto",
+  "env": [{ "key": "GREETING", "value": "hola" }],
+  "secrets": ["GH_TOKEN"]
+}
+```
+
+Fields the spec leaves out get their defaults, so a spec describes the whole automation. The agent loop
+(init → validate → run → secrets set → automations apply → trigger → runs wait/logs) is in
+[`.pi/skills/auto/SKILL.md`](.pi/skills/auto/SKILL.md).
+
 ## Layout
 
 | Path                       | What                                                                                                    |
@@ -73,6 +131,8 @@ queued ──claim──▶ running ──finish──▶ succeeded | failed | c
 | `src/platform/d1/`         | The stores' SQL over D1's statement API; `node:sqlite` driver and boot migrations for SQLite            |
 | `src/platform/cloudflare/` | Alchemy stack: D1, API Worker (`waitUntil` background), Website edge, dev executor                      |
 | `src/platform/bun/`        | Self-hosted Bun server: API + built UI, SQLite, background fibers, lease-expiry timer                   |
+| `src/client/`              | `AutoClient`: the typed API client over `effect/http` `HttpClient`, shared by the UI and the CLI        |
+| `src/cli/`                 | The `auto` CLI (Effect CLI): commands in `commands/`, local runs on the executor's modules              |
 | `src/ui/`                  | Effect UI app: automations, runs with live logs, cancel and retry                                       |
 | `packages/sdk/`            | `@auto/sdk` — `defineConfig` and the config schema                                                      |
 | `packages/sandbox*`        | Kept sandbox runtime seam (`SandboxRuntime`, in-process and Kubernetes implementations)                 |
