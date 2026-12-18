@@ -2,7 +2,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { DeliveryStore, type DeliveryStoreShape } from "../../../core/stores.ts";
 import { Delivery, DeliveryStorageError } from "../../../domain/Delivery.ts";
-import { d1Query } from "./query.ts";
+import { type D1Client, d1Query } from "./query.ts";
 
 const COLUMNS =
   "id, automation_id AS automationId, source, status, reason, received_at AS receivedAt, evaluated_at AS evaluatedAt, headers, body, event, dedupe_key AS dedupeKey, run_id AS runId";
@@ -15,7 +15,7 @@ const DeliveryRow = Schema.Struct({
   event: Schema.fromJsonString(Schema.Unknown),
 });
 
-export const makeD1DeliveryStore = (raw: D1Database): DeliveryStoreShape => {
+export const makeD1DeliveryStore = (raw: D1Client): DeliveryStoreShape => {
   const query = d1Query(raw, (message) => new DeliveryStorageError({ message }));
   const write = (sql: string, delivery: Delivery) =>
     query

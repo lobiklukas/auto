@@ -1,16 +1,19 @@
 import { Effect, Layer, Ref } from "effect";
 import { type Run, RunStorageError } from "../../domain/Run.ts";
-import { AutomationStore, type EnqueueResult, type ExpiredLeases, RunStore } from "../stores.ts";
-
-const byQueueOrder = (a: Run, b: Run): number =>
-  a.queuedAt === b.queuedAt ? a.id.localeCompare(b.id) : a.queuedAt.localeCompare(b.queuedAt);
+import {
+  AutomationStore,
+  byQueueOrder,
+  type EnqueueResult,
+  type ExpiredLeases,
+  RunStore,
+} from "../stores.ts";
 
 /**
- * The claim rule shared with the SQL adapters: FIFO among queued runs, never
- * past an automation's concurrency, at most `slots` runs. Runs of an unknown
- * (deleted) automation are never claimable.
+ * The claim rule over plain values (the D1 adapter states it in SQL): FIFO
+ * among queued runs, never past an automation's concurrency, at most `slots`
+ * runs. Runs of an unknown (deleted) automation are never claimable.
  */
-export const selectClaimable = (
+const selectClaimable = (
   runs: ReadonlyArray<Run>,
   concurrencyOf: ReadonlyMap<string, number>,
   slots: number,
@@ -71,6 +74,10 @@ export const memoryRunStore: Layer.Layer<RunStore, never, AutomationStore> = Lay
   Effect.gen(function* () {
     const automations = yield* AutomationStore;
     const rows = yield* Ref.make(new Map<string, Run>());
+    const automationsById = automations.list().pipe(
+      Effect.map((list) => new Map(list.map((automation) => [automation.id, automation]))),
+      Effect.mapError((error) => new RunStorageError({ message: error.message })),
+    );
 
     const modifyRun = (id: string, change: (run: Run) => Run | undefined) =>
       Ref.modify(rows, (map): [Run | undefined, Map<string, Run>] => {
@@ -112,10 +119,11 @@ export const memoryRunStore: Layer.Layer<RunStore, never, AutomationStore> = Lay
           ),
         ),
       claim: ({ workerId, slots, now, leaseExpiresAt }) =>
-        automations.list().pipe(
-          Effect.mapError((error) => new RunStorageError({ message: error.message })),
-          Effect.flatMap((list) => {
-            const concurrencyOf = new Map(list.map((a) => [a.id, a.concurrency]));
+        automationsById.pipe(
+          Effect.flatMap((known) => {
+            const concurrencyOf = new Map(
+              [...known.values()].map((automation) => [automation.id, automation.concurrency]),
+            );
             return Ref.modify(rows, (map) => {
               const claimed = selectClaimable([...map.values()], concurrencyOf, slots).map(
                 (run): Run => ({
@@ -156,18 +164,24 @@ export const memoryRunStore: Layer.Layer<RunStore, never, AutomationStore> = Lay
               return run;
           }
         }),
-      cancelQueued: ({ automationId, finishedAt }) =>
-        Ref.update(
-          rows,
-          (map) =>
-            new Map(
-              [...map].map(([id, run]): [string, Run] => [
-                id,
-                run.automationId === automationId && run.status === "queued"
-                  ? { ...run, status: "cancelled", cancelRequested: true, finishedAt }
-                  : run,
-              ]),
-            ),
+      cancelOrphaned: (finishedAt) =>
+        automationsById.pipe(
+          Effect.flatMap((known) =>
+            Ref.modify(rows, (map): [Run[], Map<string, Run>] => {
+              const cancelled = [...map.values()]
+                .filter((run) => run.status === "queued" && !known.has(run.automationId))
+                .sort(byQueueOrder)
+                .map((run): Run => ({
+                  ...run,
+                  status: "cancelled",
+                  cancelRequested: true,
+                  finishedAt,
+                }));
+              const next = new Map(map);
+              for (const run of cancelled) next.set(run.id, run);
+              return [cancelled, next];
+            }),
+          ),
         ),
       expireLeases: (now) => Ref.modify(rows, (map) => expire(map, now)),
     });

@@ -3,13 +3,14 @@
  * their automation and decrypted secrets), keep the lease alive, append logs
  * and finish. Expired leases are settled lazily on every claim.
  */
-import { Context, Effect, Layer } from "effect";
-import { type AutomationStorageError, bindingEnv } from "../domain/Automation.ts";
+import { Context, Effect, Layer, Result } from "effect";
+import { bindingEnv, type SecretBinding } from "../domain/Automation.ts";
 import type {
   ClaimedRun,
   FinishRequest,
   HeartbeatResponse,
   LogChunkInput,
+  ResolvedSecret,
 } from "../domain/Executor.ts";
 import type { RunId } from "../domain/Ids.ts";
 import { LeaseLost, type Run, RunNotFound, type RunStorageError } from "../domain/Run.ts";
@@ -31,7 +32,7 @@ export type RunQueueShape = {
   readonly claim: (input: {
     readonly workerId: string;
     readonly slots: number;
-  }) => Effect.Effect<ReadonlyArray<ClaimedRun>, RunStorageError | AutomationStorageError>;
+  }) => Effect.Effect<ReadonlyArray<ClaimedRun>, RunStorageError>;
   readonly heartbeat: (id: RunId, workerId: string) => Effect.Effect<HeartbeatResponse, LeaseError>;
   readonly appendLogs: (
     id: RunId,
@@ -43,6 +44,21 @@ export type RunQueueShape = {
 };
 
 export class RunQueue extends Context.Service<RunQueue, RunQueueShape>()("auto/RunQueue") {}
+
+/** The env and value of every binding, or the secret names that have no value. */
+const bindSecrets = (
+  bindings: ReadonlyArray<SecretBinding>,
+  values: ReadonlyMap<string, string>,
+): Result.Result<ReadonlyArray<ResolvedSecret>, ReadonlyArray<string>> => {
+  const bound: ResolvedSecret[] = [];
+  const missing = new Set<string>();
+  for (const binding of bindings) {
+    const value = values.get(binding.secret);
+    if (value === undefined) missing.add(binding.secret);
+    else bound.push({ env: bindingEnv(binding), value });
+  }
+  return missing.size > 0 ? Result.fail([...missing]) : Result.succeed(bound);
+};
 
 const make = Effect.gen(function* () {
   const store = yield* RunStore;
@@ -113,38 +129,50 @@ const make = Effect.gen(function* () {
     });
   });
 
-  const prepare = Effect.fn("RunQueue.prepare")(function* (workerId: string, run: Run) {
+  /** The claimed run with its automation and secret values, or why it cannot start. */
+  const prepare = Effect.fn("RunQueue.prepare")(function* (run: Run) {
+    // The claim never hands out a run of a deleted automation, but it can be
+    // deleted between the claim and this read.
     const automation = yield* automations.get(run.automationId);
-    if (automation === undefined) {
-      yield* failClaimed(workerId, run, "the automation was deleted");
-      return undefined;
-    }
+    if (automation === undefined) return Result.fail("the automation was deleted");
     const names = automation.secrets.map((binding) => binding.secret);
-    const revealed = yield* Effect.result(secrets.reveal(names));
-    if (revealed._tag === "Failure") {
-      yield* failClaimed(workerId, run, `could not resolve secrets: ${revealed.failure.message}`);
-      return undefined;
+    const bound = bindSecrets(automation.secrets, yield* secrets.reveal(names));
+    if (Result.isFailure(bound)) {
+      return Result.fail(`secret no longer exists: ${bound.failure.join(", ")}`);
     }
-    const values = revealed.success;
-    const missing = names.filter((name) => !values.has(name));
-    if (missing.length > 0) {
-      yield* failClaimed(workerId, run, `secret no longer exists: ${missing.join(", ")}`);
-      return undefined;
-    }
+    yield* secrets.markUsed(names);
     if (run.attempt > 1) {
       yield* systemLine(run.id, `attempt ${run.attempt} of ${run.maxAttempts}: resuming`);
     }
     const claimed: ClaimedRun = {
       run,
       automation,
-      secrets: automation.secrets.map((binding) => ({
-        env: bindingEnv(binding),
-        value: values.get(binding.secret) ?? "",
-      })),
+      secrets: bound.success,
       resume: run.attempt > 1,
       leaseMs,
     };
-    return claimed;
+    return Result.succeed(claimed);
+  });
+
+  /**
+   * Prepares one claimed run; any failure fails only that run. If even that
+   * cannot be stored, the run keeps its lease and is settled when it expires.
+   */
+  const start = Effect.fn("RunQueue.start")(function* (workerId: string, run: Run) {
+    const prepared: Result.Result<ClaimedRun, string> = yield* prepare(run).pipe(
+      Effect.catch((error) =>
+        Effect.succeed(Result.fail(`could not prepare the run: ${error.message}`)),
+      ),
+    );
+    if (Result.isSuccess(prepared)) return prepared.success;
+    yield* failClaimed(workerId, run, prepared.failure).pipe(
+      Effect.catch((error) =>
+        Effect.logWarning(
+          `could not fail the claimed run ${run.id}; it is settled when its lease expires: ${error.message}`,
+        ),
+      ),
+    );
+    return undefined;
   });
 
   const claim = Effect.fn("RunQueue.claim")(function* (input: {
@@ -153,14 +181,16 @@ const make = Effect.gen(function* () {
   }) {
     yield* expireLeases();
     if (input.slots <= 0) return [];
+    const now = yield* nowIso;
+    yield* store.cancelOrphaned(now);
     const runs = yield* store.claim({
       workerId: input.workerId,
       slots: input.slots,
-      now: yield* nowIso,
+      now,
       leaseExpiresAt: yield* isoAfter(leaseMs),
     });
-    const prepared = yield* Effect.forEach(runs, (run) => prepare(input.workerId, run));
-    return prepared.filter((claimed) => claimed !== undefined);
+    const started = yield* Effect.forEach(runs, (run) => start(input.workerId, run));
+    return started.filter((claimed) => claimed !== undefined);
   });
 
   const heartbeat = Effect.fn("RunQueue.heartbeat")(function* (id: RunId, workerId: string) {

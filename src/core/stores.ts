@@ -1,7 +1,9 @@
 /**
  * Storage contracts. Memory adapters live in `./memory/`; the platform provides
- * durable ones. `RunStore.claim`, `enqueue`, `cancel` and `expireLeases` are
- * store operations because each must be atomic (one SQL statement or batch).
+ * durable ones, and `runStoreContract` (`./testing.ts`) holds every RunStore to
+ * the same behavior. `RunStore.claim`, `enqueue`, `cancel`, `cancelOrphaned` and
+ * `expireLeases` are store operations because each must be atomic (one SQL
+ * statement or batch).
  */
 import { Context, type Effect, Schema } from "effect";
 import type { Automation, AutomationStorageError } from "../domain/Automation.ts";
@@ -70,6 +72,10 @@ export class SecretStore extends Context.Service<SecretStore, SecretStoreShape>(
   "auto/SecretStore",
 ) {}
 
+/** The queue's FIFO order: `queuedAt`, then `id`. */
+export const byQueueOrder = (a: Run, b: Run): number =>
+  a.queuedAt === b.queuedAt ? a.id.localeCompare(b.id) : a.queuedAt.localeCompare(b.queuedAt);
+
 export type RunFilter = {
   readonly automationId?: AutomationId | undefined;
   readonly status?: RunStatus | undefined;
@@ -122,8 +128,9 @@ export type RunStoreShape = {
   readonly list: (filter: RunFilter) => Effect.Effect<ReadonlyArray<Run>, RunStorageError>;
   /**
    * Atomically moves up to `slots` queued runs to running for `workerId`, FIFO
-   * by queuedAt, never past an automation's `concurrency` running runs.
-   * Increments `attempt`; `startedAt` keeps the first claim's time.
+   * by queuedAt, never past an automation's `concurrency` running runs; a run
+   * whose automation no longer exists is never claimed. Increments `attempt`;
+   * `startedAt` keeps the first claim's time. Returns the runs in queue order.
    */
   readonly claim: (input: ClaimInput) => Effect.Effect<ReadonlyArray<Run>, RunStorageError>;
   /** Extends the lease of a run `workerId` holds; `undefined` when it holds none. */
@@ -142,11 +149,14 @@ export type RunStoreShape = {
     readonly id: RunId;
     readonly finishedAt: string;
   }) => Effect.Effect<Run | undefined, RunStorageError>;
-  /** Cancels every queued run of an automation. */
-  readonly cancelQueued: (input: {
-    readonly automationId: AutomationId;
-    readonly finishedAt: string;
-  }) => Effect.Effect<void, RunStorageError>;
+  /**
+   * Cancels every queued run whose automation no longer exists and returns
+   * them. Called after an automation is deleted and before every claim, so a
+   * run queued while its automation was being deleted is settled too.
+   */
+  readonly cancelOrphaned: (
+    finishedAt: string,
+  ) => Effect.Effect<ReadonlyArray<Run>, RunStorageError>;
   /** Settles every running run whose lease ended before `now`. */
   readonly expireLeases: (now: string) => Effect.Effect<ExpiredLeases, RunStorageError>;
 };

@@ -36,6 +36,9 @@ export const makeHttpTriggerHandler = Effect.gen(function* () {
     if (!constantTimeEqual(presented, expected)) {
       return yield* new HookRejected({ message: "invalid token" });
     }
+    yield* secrets
+      .markUsed([secretName])
+      .pipe(Effect.mapError((error) => new TriggerFailed({ message: error.message })));
   });
 
   const handler: TriggerHandler<HttpTrigger> = {

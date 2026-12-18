@@ -5,9 +5,9 @@
  */
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { RunStore, type RunStoreShape } from "../../../core/stores.ts";
+import { byQueueOrder, RunStore, type RunStoreShape } from "../../../core/stores.ts";
 import { type Run, Run as RunSchema, RunStorageError } from "../../../domain/Run.ts";
-import { d1Query, placeholders } from "./query.ts";
+import { type D1Client, d1Query, placeholders } from "./query.ts";
 
 const COLUMNS =
   "id, automation_id AS automationId, delivery_id AS deliveryId, status, event, dedupe_key AS dedupeKey, attempt, max_attempts AS maxAttempts, cancel_requested AS cancelRequested, worker_id AS workerId, lease_expires_at AS leaseExpiresAt, exit_code AS exitCode, error, queued_at AS queuedAt, started_at AS startedAt, finished_at AS finishedAt";
@@ -47,10 +47,7 @@ const INSERT_COLUMNS =
 
 const LEASE_ENDED = "status = 'running' AND lease_expires_at < ?1";
 
-const byQueueOrder = (a: Run, b: Run): number =>
-  a.queuedAt === b.queuedAt ? a.id.localeCompare(b.id) : a.queuedAt.localeCompare(b.queuedAt);
-
-export const makeD1RunStore = (raw: D1Database): RunStoreShape => {
+export const makeD1RunStore = (raw: D1Client): RunStoreShape => {
   const query = d1Query(raw, (message) => new RunStorageError({ message }));
   const decodeAll = (rows: ReadonlyArray<unknown>) => query.decodeAll(RunRow, rows);
   const decodeFirst = (rows: ReadonlyArray<unknown> | undefined) => {
@@ -157,16 +154,21 @@ export const makeD1RunStore = (raw: D1Database): RunStoreShape => {
             .bind(finishedAt, id),
         )
         .pipe(Effect.flatMap(decodeFirst)),
-    cancelQueued: ({ automationId, finishedAt }) =>
+    cancelOrphaned: (finishedAt) =>
       query
-        .run(
+        .all(
           raw
             .prepare(
-              "UPDATE runs SET status = 'cancelled', cancel_requested = 1, finished_at = ? WHERE automation_id = ? AND status = 'queued'",
+              `UPDATE runs SET status = 'cancelled', cancel_requested = 1, finished_at = ?
+               WHERE status = 'queued' AND automation_id NOT IN (SELECT id FROM automations)
+               RETURNING ${COLUMNS}`,
             )
-            .bind(finishedAt, automationId),
+            .bind(finishedAt),
         )
-        .pipe(Effect.asVoid),
+        .pipe(
+          Effect.flatMap(decodeAll),
+          Effect.map((runs) => [...runs].sort(byQueueOrder)),
+        ),
     expireLeases: (now) =>
       query
         .batch([

@@ -40,13 +40,15 @@ export type SecretsShape = {
   readonly remove: (
     id: SecretId,
   ) => Effect.Effect<void, SecretNotFound | SecretInUse | SecretsError>;
-  /**
-   * Decrypts the named secrets. Unknown names are absent from the result; the
-   * secrets' `lastUsedAt` is updated.
-   */
+  /** Decrypts the named secrets. Unknown names are absent from the result. */
   readonly reveal: (
     names: ReadonlyArray<string>,
   ) => Effect.Effect<ReadonlyMap<string, string>, SecretStorageError>;
+  /**
+   * Sets the secrets' `lastUsedAt`, once they were actually used: handed to a
+   * claimed run, or matched by a hook request.
+   */
+  readonly markUsed: (names: ReadonlyArray<string>) => Effect.Effect<void, SecretStorageError>;
 };
 
 export class Secrets extends Context.Service<Secrets, SecretsShape>()("auto/Secrets") {}
@@ -166,14 +168,15 @@ const make = Effect.gen(function* () {
         ),
       ),
     );
-    yield* store.markUsed(
-      stored.map((secret) => secret.name),
-      yield* nowIso,
-    );
     return new Map(values);
   });
 
-  return Secrets.of({ list, get, create, update, remove, reveal });
+  const markUsed = Effect.fn("Secrets.markUsed")(function* (names: ReadonlyArray<string>) {
+    if (names.length === 0) return;
+    yield* store.markUsed(names, yield* nowIso);
+  });
+
+  return Secrets.of({ list, get, create, update, remove, reveal, markUsed });
 });
 
 export const SecretsLive = Layer.effect(Secrets, make);

@@ -248,4 +248,46 @@ describe("RunQueue", () => {
       expect(run.error).toBe("secret no longer exists: GH_TOKEN");
     }).pipe(Effect.provide(testCore())),
   );
+
+  it.effect("fails only the claimed run that cannot be prepared; the others start", () =>
+    Effect.gen(function* () {
+      const secrets = yield* Secrets;
+      const secret = yield* secrets.create({ name: "GH_TOKEN", value: "ghp_secret_value" });
+      const broken = yield* enqueue({ secrets: [{ secret: "GH_TOKEN" }] });
+      const healthy = yield* enqueue();
+      // A ciphertext that no longer decrypts makes preparing that run fail.
+      const store = yield* SecretStore;
+      const stored = yield* store.get(secret.id);
+      if (stored === undefined) return expect.unreachable();
+      yield* store.update({ ...stored, ciphertext: "AAAA" });
+
+      const claimed = yield* claim("w1", 5);
+      expect(claimed.map((entry) => entry.run.id)).toEqual([healthy.runs[0]?.id]);
+      const brokenId = broken.runs[0]?.id;
+      if (brokenId === undefined) return expect.unreachable();
+      const failed = yield* (yield* Runs).get(brokenId);
+      expect(failed.status).toBe("failed");
+      expect(failed.error).toMatch(/^could not prepare the run: secret GH_TOKEN: /);
+    }).pipe(Effect.provide(testCore())),
+  );
+
+  it.effect("cancels a run queued for an automation deleted meanwhile, before claiming", () =>
+    Effect.gen(function* () {
+      const { automation: deleted } = yield* enqueue();
+      yield* (yield* Automations).remove(deleted.id);
+      // A hook that loaded the automation before the delete queues its run afterwards.
+      const late = yield* (yield* Runs).enqueue({
+        automation: deleted,
+        event: {},
+        dedupeKey: null,
+        deliveryId: null,
+      });
+      expect(late.run.status).toBe("queued");
+
+      expect(yield* claim("w1", 5)).toEqual([]);
+      const settled = yield* (yield* Runs).get(late.run.id);
+      expect(settled.status).toBe("cancelled");
+      expect(settled.finishedAt).not.toBeNull();
+    }).pipe(Effect.provide(testCore())),
+  );
 });

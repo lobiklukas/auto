@@ -103,8 +103,10 @@ const make = Effect.gen(function* () {
 
   const remove = Effect.fn("Automations.remove")(function* (id: AutomationId) {
     yield* get(id);
-    yield* runs.cancelQueued({ automationId: id, finishedAt: yield* nowIso });
     yield* store.remove(id);
+    // Removing first means a run queued meanwhile is an orphan too: this sweep or
+    // the one before the next claim cancels it.
+    yield* runs.cancelOrphaned(yield* nowIso);
   });
 
   return Automations.of({ create, list, get, patch, remove });

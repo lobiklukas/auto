@@ -2,11 +2,11 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { RunLogStore, type RunLogStoreShape } from "../../../core/stores.ts";
 import { RunLogChunk, RunStorageError } from "../../../domain/Run.ts";
-import { d1Query } from "./query.ts";
+import { type D1Client, d1Query } from "./query.ts";
 
 const LastSeq = Schema.Struct({ lastSeq: Schema.Int });
 
-export const makeD1RunLogStore = (raw: D1Database): RunLogStoreShape => {
+export const makeD1RunLogStore = (raw: D1Client): RunLogStoreShape => {
   const query = d1Query(raw, (message) => new RunStorageError({ message }));
   const lastSeqStatement = (runId: string) =>
     raw

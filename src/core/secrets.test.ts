@@ -31,6 +31,8 @@ describe("Secrets", () => {
 
       const revealed = yield* secrets.reveal(["API_KEY", "MISSING"]);
       expect([...revealed]).toEqual([["API_KEY", VALUE]]);
+      expect((yield* secrets.get(created.id)).lastUsedAt).toBeNull();
+      yield* secrets.markUsed(["API_KEY"]);
       expect((yield* secrets.get(created.id)).lastUsedAt).not.toBeNull();
     }).pipe(Effect.provide(testCore())),
   );

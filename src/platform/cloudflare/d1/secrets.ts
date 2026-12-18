@@ -1,12 +1,12 @@
 import * as Effect from "effect/Effect";
 import { SecretStore, type SecretStoreShape, StoredSecret } from "../../../core/stores.ts";
 import { SecretStorageError } from "../../../domain/Secret.ts";
-import { d1Query, placeholders } from "./query.ts";
+import { type D1Client, d1Query, placeholders } from "./query.ts";
 
 const COLUMNS =
   "id, name, description, ciphertext, iv, created_at AS createdAt, updated_at AS updatedAt, last_used_at AS lastUsedAt";
 
-export const makeD1SecretStore = (raw: D1Database): SecretStoreShape => {
+export const makeD1SecretStore = (raw: D1Client): SecretStoreShape => {
   const query = d1Query(raw, (message) => new SecretStorageError({ message }));
   const decodeAll = (rows: ReadonlyArray<unknown>) => query.decodeAll(StoredSecret, rows);
 

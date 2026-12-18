@@ -8,7 +8,7 @@ import {
   SecretBinding,
 } from "../../../domain/Automation.ts";
 import { Trigger } from "../../../domain/Trigger.ts";
-import { d1Query } from "./query.ts";
+import { type D1Client, d1Query } from "./query.ts";
 
 const COLUMNS =
   "id, name, repo, ref, auto_dir AS autoDir, env, secrets, trigger, concurrency, max_attempts AS maxAttempts, dedupe, enabled, created_at AS createdAt, updated_at AS updatedAt";
@@ -22,7 +22,7 @@ const AutomationRow = Schema.Struct({
   enabled: Schema.BooleanFromBit,
 });
 
-export const makeD1AutomationStore = (raw: D1Database): AutomationStoreShape => {
+export const makeD1AutomationStore = (raw: D1Client): AutomationStoreShape => {
   const query = d1Query(raw, (message) => new AutomationStorageError({ message }));
   const write = (sql: string, automation: Automation) =>
     query

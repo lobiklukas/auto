@@ -56,7 +56,8 @@ describe("Deliveries", () => {
 
   it.effect("checks the http token and records a rejected delivery without its body", () =>
     Effect.gen(function* () {
-      yield* (yield* Secrets).create({ name: "HOOK_TOKEN", value: "letmein" });
+      const secrets = yield* Secrets;
+      const secret = yield* secrets.create({ name: "HOOK_TOKEN", value: "letmein" });
       const { deliveries, receive } = yield* setup({
         trigger: { kind: "http", tokenSecret: "HOOK_TOKEN" },
       });
@@ -73,11 +74,14 @@ describe("Deliveries", () => {
       expect(rejected.every((delivery) => delivery.body === null && delivery.runId === null)).toBe(
         true,
       );
+      // Only a matching token counts as a use of the secret.
+      expect((yield* secrets.get(secret.id)).lastUsedAt).toBeNull();
 
       const byQuery = yield* receive(request({ query: { token: "letmein" } }));
       expect(byQuery.delivery.status).toBe("accepted");
       const byHeader = yield* receive(request({ headers: { "x-auto-token": "letmein" } }));
       expect(byHeader.run).not.toBeNull();
+      expect((yield* secrets.get(secret.id)).lastUsedAt).not.toBeNull();
     }).pipe(Effect.provide(testCore())),
   );
 
