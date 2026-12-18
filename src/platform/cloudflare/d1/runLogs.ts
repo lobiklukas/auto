@@ -41,7 +41,10 @@ WHERE ${LEASE_HELD}`;
  */
 const MAX_APPEND_TEXT_CHARS = 256_000;
 
-/** `chunks` in order, split so no group's text exceeds `MAX_APPEND_TEXT_CHARS` (a larger chunk is alone). */
+/**
+ * `chunks` in order, split so no group's text exceeds `MAX_APPEND_TEXT_CHARS`
+ * (a chunk is far smaller: `LogChunkInput` caps it at `MAX_LOG_CHUNK_CHARS`).
+ */
 const appendGroups = (
   chunks: ReadonlyArray<LogChunkRecord>,
 ): ReadonlyArray<ReadonlyArray<LogChunkRecord>> => {

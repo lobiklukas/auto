@@ -3,7 +3,12 @@ import { Effect, Layer, Redacted, Schema } from "effect";
 import { testCore } from "./core/testing.ts";
 import { Automation } from "./domain/Automation.ts";
 import { Delivery, HookResponse } from "./domain/Delivery.ts";
-import { ClaimResponse, HeartbeatResponse, LogsResponse } from "./domain/Executor.ts";
+import {
+  ClaimResponse,
+  HeartbeatResponse,
+  LogsResponse,
+  MAX_LOG_CHUNK_CHARS,
+} from "./domain/Executor.ts";
 import { Run, RunLogPage } from "./domain/Run.ts";
 import { Secret } from "./domain/Secret.ts";
 import { ErrorBody } from "./http/respond.ts";
@@ -284,6 +289,15 @@ describe("auto API", () => {
         });
         expect(lost.code).toBe("LeaseLost");
       }
+      const oversized = yield* expectJson(fetch, "POST", `${runPath}/logs`, 400, ErrorBody, {
+        ...executor,
+        body: {
+          workerId: "w1",
+          attempt: 1,
+          chunks: [{ stream: "stdout", text: "x".repeat(MAX_LOG_CHUNK_CHARS + 1) }],
+        },
+      });
+      expect(oversized.code).toBe("InvalidRequest");
       const logged = yield* expectJson(fetch, "POST", `${runPath}/logs`, 200, LogsResponse, {
         ...executor,
         body: {

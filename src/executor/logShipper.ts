@@ -4,7 +4,11 @@
  * overlap, so the server numbers the chunks in output order.
  */
 import { type Duration, Effect, Ref, Result, Schedule, type Scope, Semaphore } from "effect";
-import { type LogChunkInput, MAX_LOG_CHUNKS_PER_REQUEST } from "../domain/Executor.ts";
+import {
+  type LogChunkInput,
+  MAX_LOG_CHUNK_CHARS,
+  MAX_LOG_CHUNKS_PER_REQUEST,
+} from "../domain/Executor.ts";
 
 export const MASK = "***";
 
@@ -17,8 +21,22 @@ export const maskSecrets = (text: string, secrets: ReadonlyArray<string>): strin
   return needles.reduce((masked, needle) => masked.split(needle).join(MASK), text);
 };
 
-/** Adjacent output of one stream is merged into one chunk up to this size. */
-export const MAX_CHUNK_CHARS = 16_384;
+/**
+ * `text` in pieces of at most `max` UTF-16 code units (the last one shorter),
+ * never between the two halves of a surrogate pair.
+ */
+export const splitText = (text: string, max: number): ReadonlyArray<string> => {
+  const pieces: string[] = [];
+  let start = 0;
+  while (text.length - start > max) {
+    const last = text.charCodeAt(start + max - 1);
+    const end = last >= 0xd800 && last <= 0xdbff ? start + max - 1 : start + max;
+    pieces.push(text.slice(start, end));
+    start = end;
+  }
+  pieces.push(text.slice(start));
+  return pieces;
+};
 
 /** The last flush, when the run's scope closes, gives up after this long so a stalled server cannot hold the slot. */
 export const FINAL_FLUSH_TIMEOUT = "30 seconds";
@@ -37,16 +55,27 @@ export const makeLogShipper = (options: {
     const buffer = yield* Ref.make<ReadonlyArray<LogChunkInput>>([]);
     const lock = yield* Semaphore.make(1);
 
+    /** Adjacent output of one stream is merged into one chunk while it fits the chunk size. */
+    const append = (
+      chunks: ReadonlyArray<LogChunkInput>,
+      next: LogChunkInput,
+    ): ReadonlyArray<LogChunkInput> => {
+      const last = chunks.at(-1);
+      return last !== undefined &&
+        last.stream === next.stream &&
+        last.text.length + next.text.length <= MAX_LOG_CHUNK_CHARS
+        ? [...chunks.slice(0, -1), { stream: last.stream, text: last.text + next.text }]
+        : [...chunks, next];
+    };
+
+    // Masked first, so a secret is never split across chunks unmasked.
     const push = (chunk: LogChunkInput) =>
-      Ref.update(buffer, (chunks) => {
-        const text = maskSecrets(chunk.text, options.secrets);
-        const last = chunks.at(-1);
-        return last !== undefined &&
-          last.stream === chunk.stream &&
-          last.text.length + text.length <= MAX_CHUNK_CHARS
-          ? [...chunks.slice(0, -1), { stream: last.stream, text: last.text + text }]
-          : [...chunks, { stream: chunk.stream, text }];
-      });
+      Ref.update(buffer, (chunks) =>
+        splitText(maskSecrets(chunk.text, options.secrets), MAX_LOG_CHUNK_CHARS).reduce(
+          (all, text) => append(all, { stream: chunk.stream, text }),
+          chunks,
+        ),
+      );
 
     /** Sends what is buffered; a failed batch goes back to the front of the buffer. */
     const flush = lock.withPermits(1)(

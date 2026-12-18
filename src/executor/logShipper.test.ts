@@ -1,8 +1,12 @@
 import { describe, expect, it } from "@effect/vitest";
 import { Effect, Exit, Fiber, Ref, Scope } from "effect";
 import { TestClock } from "effect/testing";
-import { type LogChunkInput, MAX_LOG_CHUNKS_PER_REQUEST } from "../domain/Executor.ts";
-import { FINAL_FLUSH_TIMEOUT, MAX_CHUNK_CHARS, makeLogShipper, maskSecrets } from "./logShipper.ts";
+import {
+  type LogChunkInput,
+  MAX_LOG_CHUNK_CHARS,
+  MAX_LOG_CHUNKS_PER_REQUEST,
+} from "../domain/Executor.ts";
+import { FINAL_FLUSH_TIMEOUT, makeLogShipper, maskSecrets, splitText } from "./logShipper.ts";
 
 type Batch = ReadonlyArray<LogChunkInput>;
 
@@ -32,6 +36,15 @@ describe("maskSecrets", () => {
     expect(maskSecrets("a=abc b=abcdef c=x\ny d=y", ["abc", "abcdef", "x\ny"])).toBe(
       "a=*** b=*** c=*** d=***",
     );
+  });
+});
+
+describe("splitText", () => {
+  it("cuts text into pieces of at most the size, never inside a surrogate pair", () => {
+    expect(splitText("", 4)).toEqual([""]);
+    expect(splitText("abcdefghij", 4)).toEqual(["abcd", "efgh", "ij"]);
+    // "😀" is two UTF-16 code units; a piece that would end on its first one stops before it.
+    expect(splitText("abc😀de", 4)).toEqual(["abc", "😀de"]);
   });
 });
 
@@ -74,7 +87,7 @@ describe("makeLogShipper", () => {
     () =>
       Effect.gen(function* () {
         const { shipper, sent } = yield* recordingShipper();
-        const half = "x".repeat(MAX_CHUNK_CHARS / 2);
+        const half = "x".repeat(MAX_LOG_CHUNK_CHARS / 2);
         yield* shipper.push(stdout(half));
         yield* shipper.push(stdout(half));
         yield* shipper.push(stdout("y"));
@@ -91,6 +104,28 @@ describe("makeLogShipper", () => {
           5,
         ]);
       }),
+  );
+
+  it.effect("splits a line longer than the chunk size into chunks the server accepts", () =>
+    Effect.gen(function* () {
+      const { shipper, sent } = yield* recordingShipper({ secrets: ["s3cret"] });
+      const line = `${"x".repeat(MAX_LOG_CHUNK_CHARS - 3)}s3cret${"y".repeat(MAX_LOG_CHUNK_CHARS * 2)}\n`;
+      yield* shipper.push(stdout(line));
+      yield* shipper.push(stdout("next\n"));
+      yield* shipper.flush;
+      const chunks = (yield* sent).flat();
+      expect(chunks.every((chunk) => chunk.text.length <= MAX_LOG_CHUNK_CHARS)).toBe(true);
+      expect(chunks.map((chunk) => chunk.text).join("")).toBe(
+        `${line.replace("s3cret", "***")}next\n`,
+      );
+      // Three full chunks, then the rest of the line merged with the next one.
+      expect(chunks.map((chunk) => chunk.text.length)).toEqual([
+        MAX_LOG_CHUNK_CHARS,
+        MAX_LOG_CHUNK_CHARS,
+        MAX_LOG_CHUNK_CHARS,
+        "\nnext\n".length,
+      ]);
+    }),
   );
 
   it.effect("flushes when its scope closes, and gives up on a send that never answers", () =>

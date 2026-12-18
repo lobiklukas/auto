@@ -58,9 +58,12 @@ export const HeartbeatResponse = Schema.Struct({
 });
 export type HeartbeatResponse = typeof HeartbeatResponse.Type;
 
+/** The most text one log chunk carries; a worker splits longer output. */
+export const MAX_LOG_CHUNK_CHARS = 16_384;
+
 export const LogChunkInput = Schema.Struct({
   stream: LogStream,
-  text: Schema.String,
+  text: Schema.String.pipe(Schema.check(Schema.isMaxLength(MAX_LOG_CHUNK_CHARS))),
 });
 export type LogChunkInput = typeof LogChunkInput.Type;
 
