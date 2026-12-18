@@ -1,0 +1,74 @@
+import { NodeServices } from "@effect/platform-node";
+import { describe, expect, it } from "@effect/vitest";
+import { Clock, Duration, Effect, FileSystem, Layer, Option, Queue } from "effect";
+import { TestClock } from "effect/testing";
+import { RunId } from "../domain/Ids.ts";
+import { fakeDockerCli } from "./docker/testing.ts";
+import { runJanitor } from "./janitor.ts";
+import { MirrorsLive } from "./mirrors.ts";
+import { ExecutorSettings } from "./settings.ts";
+import { testSettings } from "./testing.ts";
+
+const OLD = RunId.make("run_0000000000000000000000000a");
+const HELD = RunId.make("run_0000000000000000000000000c");
+const DAY = Duration.toMillis(Duration.days(1));
+
+describe("runJanitor", () => {
+  it.effect(
+    "removes the containers of runs the worker no longer holds and prunes expired run dirs, at start and every interval",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "auto-janitor-" });
+        for (const run of [OLD, HELD]) {
+          yield* fs.makeDirectory(`${root}/state/${run}`, { recursive: true });
+          yield* fs.utimes(`${root}/state/${run}`, new Date(DAY), new Date(DAY));
+        }
+        yield* TestClock.setTime(10 * DAY);
+        const docker = yield* fakeDockerCli({
+          answer: (args) => {
+            const command = args.join(" ");
+            if (command.startsWith("ps --all --filter label=auto.worker=worker-test")) {
+              return Effect.succeed(`${OLD}\n${HELD}\n`);
+            }
+            return command === `ps --all --quiet --filter label=auto.run=${OLD}`
+              ? Effect.succeed("c-old\n")
+              : undefined;
+          },
+        });
+        const passes = yield* Queue.unbounded<number>();
+        const held = Clock.currentTimeMillis.pipe(
+          Effect.flatMap((now) => Queue.offer(passes, now)),
+          Effect.as(new Set([HELD])),
+        );
+        yield* runJanitor(held).pipe(
+          Effect.provide(
+            Layer.merge(docker.layer, MirrorsLive).pipe(
+              Layer.provideMerge(Layer.succeed(ExecutorSettings, testSettings(root))),
+            ),
+          ),
+          Effect.forkScoped,
+        );
+        // A pass makes real file system calls; the clock moves a minute per poll meanwhile.
+        const nextPass = TestClock.adjust(Duration.minutes(1)).pipe(
+          Effect.andThen(TestClock.withLive(Effect.sleep(Duration.millis(5)))),
+          Effect.andThen(Queue.poll(passes)),
+          Effect.repeat({ until: Option.isSome }),
+          Effect.flatMap(Effect.fromOption),
+        );
+
+        // Each pass asks for the held runs twice: for the orphans, then for the dirs.
+        const first = yield* Queue.take(passes);
+        yield* Queue.take(passes);
+        const removals = (yield* docker.calls)
+          .map((call) => call.args.join(" "))
+          .filter((command) => command.startsWith("rm "));
+        expect(removals).toEqual(["rm --force --volumes c-old"]);
+        const second = yield* nextPass;
+        expect(second - first).toBeGreaterThanOrEqual(Duration.toMillis(Duration.hours(1)));
+        expect(second - first).toBeLessThan(Duration.toMillis(Duration.hours(2)));
+        expect(yield* fs.exists(`${root}/state/${OLD}`)).toBe(false);
+        expect(yield* fs.exists(`${root}/state/${HELD}`)).toBe(true);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+});

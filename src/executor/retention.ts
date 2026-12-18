@@ -5,7 +5,7 @@
  * hold are pruned, and `git worktree prune` drops their records in the
  * mirrors.
  */
-import { Clock, Duration, Effect, FileSystem, Option, Path, Schedule, Schema } from "effect";
+import { Clock, Duration, Effect, FileSystem, Option, Path, Schema } from "effect";
 import { RunId } from "../domain/Ids.ts";
 import { Mirrors } from "./mirrors.ts";
 import { runStateDir, runWorktreeDir, WORKTREES_DIR } from "./runDirs.ts";
@@ -30,7 +30,7 @@ export const renewRunDirs = Effect.fn("renewRunDirs")(function* (runId: RunId) {
 const pruneIn = Effect.fn("pruneIn")(function* (
   root: string,
   cutoff: number,
-  held: ReadonlySet<string>,
+  held: ReadonlySet<RunId>,
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -54,9 +54,7 @@ const pruneIn = Effect.fn("pruneIn")(function* (
   return pruned;
 });
 
-export const pruneExpiredRuns = Effect.fn("pruneExpiredRuns")(function* (
-  held: ReadonlySet<string>,
-) {
+export const pruneExpiredRuns = Effect.fn("pruneExpiredRuns")(function* (held: ReadonlySet<RunId>) {
   const settings = yield* ExecutorSettings;
   const path = yield* Path.Path;
   const mirrors = yield* Mirrors;
@@ -70,15 +68,4 @@ export const pruneExpiredRuns = Effect.fn("pruneExpiredRuns")(function* (
     );
   }
   return { states, worktrees };
-});
-
-/** Prunes now and then every `janitorInterval`, sparing the runs `held` answers at each pass. */
-export const runRetentionJanitor = Effect.fn("runRetentionJanitor")(function* (
-  held: Effect.Effect<ReadonlySet<string>>,
-) {
-  const settings = yield* ExecutorSettings;
-  return yield* held.pipe(
-    Effect.flatMap(pruneExpiredRuns),
-    Effect.repeat(Schedule.spaced(settings.janitorInterval)),
-  );
 });

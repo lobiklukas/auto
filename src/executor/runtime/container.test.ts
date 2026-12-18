@@ -106,7 +106,7 @@ describe("container runtime", () => {
   );
 
   it.live(
-    "passes the env, secrets included, in a 0600 env file under the state dir, never in argv",
+    "passes the env, secrets included, in a 0600 env file outside every mount, never in argv",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -124,7 +124,8 @@ describe("container runtime", () => {
         );
         const envFile = started?.envFile;
         if (envFile == null) return expect.unreachable();
-        expect(envFile.path).toBe(`${root}/state/${RUN_ID}/.auto-env-1`);
+        expect(envFile.path.startsWith(root)).toBe(false);
+        expect(envFile.path).toMatch(/auto-env-[^/]+\/env$/);
         expect(envFile.mode).toBe(0o600);
         const env = envFile.contents.split("\n");
         expect(env).toContain("API_KEY=k-123");
@@ -174,7 +175,7 @@ describe("container runtime", () => {
       );
       expect(run).toContain("target=/var/run/docker.sock --group-add 991");
       expect(lines).toContain(
-        "run --rm --mount type=bind,source=/var/run/docker.sock,target=/var/run/docker.sock --entrypoint stat oven/bun:1.4.5 -c %g /var/run/docker.sock",
+        `run --rm --label auto.run=${RUN_ID} --label auto.worker=worker-test --mount type=bind,source=/var/run/docker.sock,target=/var/run/docker.sock --entrypoint stat oven/bun:1.4.5 -c %g /var/run/docker.sock`,
       );
       expect(lines).toContain(`exec --user 0 ${CONTAINER} chown 1000:1000 /cache/bun`);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),

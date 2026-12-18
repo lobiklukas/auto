@@ -6,8 +6,10 @@
  */
 import type { AutoConfig, Runtime } from "@auto/sdk";
 import { Effect, Schema, type Scope, Stream } from "effect";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import type { Automation } from "../../domain/Automation.ts";
 import type { LogStream, Run } from "../../domain/Run.ts";
+import { FORCE_KILL_AFTER } from "../process.ts";
 import type { Workspace } from "../workspace.ts";
 
 export class RuntimeError extends Schema.TaggedError<RuntimeError>()("RuntimeError", {
@@ -51,7 +53,7 @@ export type RuntimeAdapter = {
 };
 
 /** A child process's byte stream as output lines of `name`. */
-export const outputLines = (
+const outputLines = (
   stream: Stream.Stream<Uint8Array, unknown>,
   name: OutputLine["stream"],
 ): Stream.Stream<OutputLine, RuntimeError> =>
@@ -61,3 +63,39 @@ export const outputLines = (
     Stream.map((text): OutputLine => ({ stream: name, text: `${text}\n` })),
     Stream.mapError((error) => new RuntimeError({ message: `output: ${String(error)}` })),
   );
+
+/** Spawns `command` with exactly `env` and streams its output; it is killed when the scope closes. */
+export const startProcess = Effect.fn("startProcess")(function* (input: {
+  readonly command: string;
+  readonly args: ReadonlyArray<string>;
+  readonly cwd: string;
+  readonly env: Readonly<Record<string, string>>;
+}) {
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const handle = yield* spawner
+    .spawn(
+      ChildProcess.make(input.command, [...input.args], {
+        cwd: input.cwd,
+        env: input.env,
+        extendEnv: false,
+        forceKillAfter: FORCE_KILL_AFTER,
+      }),
+    )
+    .pipe(
+      Effect.mapError(
+        (error) =>
+          new RuntimeError({ message: `could not start ${input.command}: ${error.message}` }),
+      ),
+    );
+  const running: RunningProcess = {
+    output: Stream.merge(
+      outputLines(handle.stdout, "stdout"),
+      outputLines(handle.stderr, "stderr"),
+    ),
+    exitCode: handle.exitCode.pipe(
+      Effect.map(Number),
+      Effect.mapError((error) => new RuntimeError({ message: error.message })),
+    ),
+  };
+  return running;
+});

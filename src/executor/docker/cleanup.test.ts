@@ -1,10 +1,9 @@
 import { NodeServices } from "@effect/platform-node";
 import { describe, expect, it } from "@effect/vitest";
-import { Effect } from "effect";
+import { Effect, Ref } from "effect";
 import { RunId } from "../../domain/Ids.ts";
-import { DockerCli } from "./cli.ts";
 import { removeOrphans, removeRunResources } from "./cleanup.ts";
-import { fakeDockerCli } from "./testing.ts";
+import { dockerFailure, fakeDockerCli } from "./testing.ts";
 
 const run = RunId.make("run_0000000000000000000000000a");
 const other = RunId.make("run_0000000000000000000000000b");
@@ -21,6 +20,7 @@ const listings = (args: ReadonlyArray<string>) => {
         `c-app\tauto-${run}`,
         `c-db\tauto-${run}-db`,
         `c-other\tauto-${other}`,
+        `c-longer\tauto-${run}x`,
         "c-mine\tmine",
         "",
       ].join("\n"),
@@ -47,11 +47,11 @@ describe("removeRunResources", () => {
     () =>
       Effect.gen(function* () {
         const docker = yield* fakeDockerCli({ answer: listings });
-        yield* removeRunResources(yield* DockerCli.pipe(Effect.provide(docker.layer)), run);
-        expect(removals(yield* docker.calls)).toEqual([
+        yield* removeRunResources(run).pipe(Effect.provide(docker.layer));
+        expect(removals(yield* docker.calls).toSorted()).toEqual([
+          "network rm n-app",
           "rm --force --volumes c-run c-app c-db",
           `volume rm --force auto-${run}_data`,
-          "network rm n-app",
         ]);
       }).pipe(Effect.provide(NodeServices.layer)),
   );
@@ -59,19 +59,62 @@ describe("removeRunResources", () => {
   it.effect("removes nothing when the run left nothing", () =>
     Effect.gen(function* () {
       const docker = yield* fakeDockerCli();
-      yield* removeRunResources(yield* DockerCli.pipe(Effect.provide(docker.layer)), other);
+      yield* removeRunResources(other).pipe(Effect.provide(docker.layer));
       expect(removals(yield* docker.calls)).toEqual([]);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("still removes the volumes and networks when removing the containers fails", () =>
+    Effect.gen(function* () {
+      const docker = yield* fakeDockerCli({
+        answer: (args) => (args[0] === "rm" ? dockerFailure("daemon hiccup") : listings(args)),
+      });
+      yield* removeRunResources(run).pipe(Effect.provide(docker.layer));
+      expect(removals(yield* docker.calls).toSorted()).toEqual([
+        "network rm n-app",
+        "rm --force --volumes c-run c-app c-db",
+        `volume rm --force auto-${run}_data`,
+      ]);
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 });
 
 describe("removeOrphans", () => {
-  it.effect("cleans up the runs of this worker's containers that it does not hold", () =>
+  it.effect(
+    "cleans up the runs of this worker's containers that it does not hold after the listing",
+    () =>
+      Effect.gen(function* () {
+        const docker = yield* fakeDockerCli({ answer: listings });
+        const listed = yield* Ref.make(false);
+        // Asked after the listing: a run claimed meanwhile (here `other`) is held by then.
+        const held = Effect.gen(function* () {
+          const calls = yield* docker.calls;
+          yield* Ref.set(
+            listed,
+            calls.some((call) => call.args.includes("label=auto.worker=vm-worker")),
+          );
+          return new Set([other]);
+        });
+        expect(yield* removeOrphans("vm-worker", held).pipe(Effect.provide(docker.layer))).toEqual([
+          run,
+        ]);
+        expect(yield* Ref.get(listed)).toBe(true);
+        expect(removals(yield* docker.calls)).toContain("rm --force --volumes c-run c-app c-db");
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("goes on to the next orphan when one cannot be cleaned up", () =>
     Effect.gen(function* () {
-      const docker = yield* fakeDockerCli({ answer: listings });
-      const cli = yield* DockerCli.pipe(Effect.provide(docker.layer));
-      expect(yield* removeOrphans(cli, "vm-worker", new Set([other]))).toEqual([run]);
-      expect(removals(yield* docker.calls)).toContain("rm --force --volumes c-run c-app c-db");
+      const docker = yield* fakeDockerCli({
+        answer: (args) =>
+          args.includes(`label=auto.run=${run}`) ? dockerFailure("daemon hiccup") : listings(args),
+      });
+      expect(
+        yield* removeOrphans("vm-worker", Effect.succeed(new Set())).pipe(
+          Effect.provide(docker.layer),
+        ),
+      ).toEqual([run, other]);
+      expect(removals(yield* docker.calls)).toContain("rm --force --volumes c-other");
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

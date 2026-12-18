@@ -5,8 +5,8 @@
  * play `stream`'s lines, or hang until their scope closes.
  */
 import { Effect, FileSystem, Layer, Ref, Stream } from "effect";
-import type { OutputLine, RunningProcess } from "../runtime/contract.ts";
-import { DockerCli, DockerError } from "./cli.ts";
+import { type OutputLine, type RunningProcess, RuntimeError } from "../runtime/contract.ts";
+import { DockerCli } from "./cli.ts";
 
 export type EnvFileSeen = {
   readonly path: string;
@@ -28,7 +28,7 @@ export const fakeDockerCli = (
   options: {
     readonly answer?: (
       args: ReadonlyArray<string>,
-    ) => Effect.Effect<string, DockerError> | undefined;
+    ) => Effect.Effect<string, RuntimeError> | undefined;
     readonly stream?: (args: ReadonlyArray<string>) => StreamReply;
   } = {},
 ) =>
@@ -78,4 +78,4 @@ export const fakeDockerCli = (
   });
 
 /** A failed docker command, as the real CLI reports it. */
-export const dockerFailure = (message: string) => Effect.fail(new DockerError({ message }));
+export const dockerFailure = (message: string) => Effect.fail(new RuntimeError({ message }));

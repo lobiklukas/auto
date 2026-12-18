@@ -4,14 +4,15 @@
  * Closing the session's scope (end, cancel, timeout or a lost lease) removes
  * the run's containers and compose projects.
  */
-import { Effect, FileSystem, Path, Result } from "effect";
-import { DockerCli, type DockerError } from "../docker/cli.ts";
+import { Effect, FileSystem, Option, Path, Ref, Result, Schema } from "effect";
+import { DockerCli } from "../docker/cli.ts";
 import { removeRunResources } from "../docker/cleanup.ts";
 import {
+  cacheMount,
   containerName,
   containerRunArgs,
   DOCKER_SOCKET,
-  parseCacheEntry,
+  socketGroupProbeArgs,
 } from "../docker/containerArgs.ts";
 import { formatEnvFile, writeEnvFile } from "../docker/envFile.ts";
 import { makeImageResolver } from "../docker/image.ts";
@@ -25,7 +26,7 @@ import { type RuntimeAdapter, type RuntimeContext, RuntimeError } from "./contra
  */
 const CONTAINER_BASE_ENV = { HOME: "/tmp" };
 
-const failure = (error: DockerError) => new RuntimeError({ message: error.message });
+const SocketGroup = Schema.NumberFromString.pipe(Schema.check(Schema.isInt()));
 
 export const makeContainerRuntime = Effect.gen(function* () {
   const settings = yield* ExecutorSettings;
@@ -33,61 +34,56 @@ export const makeContainerRuntime = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const images = yield* makeImageResolver;
+  /** The socket's group belongs to the daemon's host, not to an image: asked once per worker. */
+  const socketGroup = yield* Ref.make(Option.none<number>());
 
-  /** The socket's group as the daemon's host sees it, which is what the container gets. */
-  const dockerSocketGid = Effect.fn("ContainerRuntime.dockerSocketGid")(function* (image: string) {
-    const stdout = yield* docker
-      .run([
-        "run",
-        "--rm",
-        "--mount",
-        `type=bind,source=${DOCKER_SOCKET},target=${DOCKER_SOCKET}`,
-        "--entrypoint",
-        "stat",
-        image,
-        "-c",
-        "%g",
-        DOCKER_SOCKET,
-      ])
-      .pipe(Effect.mapError(failure));
-    const gid = Number(stdout.trim());
-    if (!Number.isInteger(gid) || stdout.trim() === "") {
-      return yield* new RuntimeError({
-        message: `could not read the group of ${DOCKER_SOCKET}: ${stdout.trim()}`,
-      });
-    }
+  const dockerSocketGid = Effect.fn("ContainerRuntime.dockerSocketGid")(function* (
+    context: RuntimeContext,
+    image: string,
+  ) {
+    const known = yield* Ref.get(socketGroup);
+    if (Option.isSome(known)) return known.value;
+    const stdout = yield* docker.run(
+      socketGroupProbeArgs({ image, runId: context.run.id, workerId: settings.workerId }),
+    );
+    const gid = yield* Schema.decodeUnknownEffect(SocketGroup)(stdout.trim()).pipe(
+      Effect.mapError(
+        (issue) =>
+          new RuntimeError({
+            message: `could not read the group of ${DOCKER_SOCKET} in ${image}: ${issue.message}`,
+          }),
+      ),
+    );
+    yield* Ref.set(socketGroup, Option.some(gid));
     return gid;
   });
 
-  const open = Effect.fn("ContainerRuntime.open")(function* (context: RuntimeContext) {
-    const { run, automation, config, workspace, stateDir } = context;
-    const envFile = formatEnvFile(context.env);
-    if (Result.isFailure(envFile)) return yield* new RuntimeError({ message: envFile.failure });
-    const caches = Result.all(
-      (config.cache ?? []).map((entry) => parseCacheEntry(automation.id, entry)),
-    );
-    if (Result.isFailure(caches)) return yield* new RuntimeError({ message: caches.failure });
+  const open = Effect.fn("ContainerRuntime.open")(
+    function* (context: RuntimeContext) {
+      const { run, automation, config, workspace, stateDir } = context;
+      const envFile = formatEnvFile(context.env);
+      if (Result.isFailure(envFile)) return yield* new RuntimeError({ message: envFile.failure });
+      const caches = (config.cache ?? []).map((entry) => cacheMount(automation.id, entry));
 
-    const image = yield* images.resolve({ config, workdir: workspace.dir, log: context.log });
-    const name = containerName(run.id, run.attempt);
-    // An earlier attempt's container (its worker lost the lease) is stopped first.
-    yield* removeRunResources(docker, run.id).pipe(Effect.mapError(failure));
-    yield* Effect.addFinalizer(() =>
-      removeRunResources(docker, run.id).pipe(
-        Effect.catch((error) =>
-          Effect.logWarning(`could not remove the containers of ${run.id}: ${error.message}`),
+      const image = yield* images.resolve({ config, workdir: workspace.dir, log: context.log });
+      const name = containerName(run.id, run.attempt);
+      // An earlier attempt's container (its worker lost the lease) is stopped first.
+      yield* removeRunResources(run.id);
+      yield* Effect.addFinalizer(() =>
+        removeRunResources(run.id).pipe(
+          Effect.catch((error) =>
+            Effect.logWarning(`could not remove the containers of ${run.id}: ${error.message}`),
+          ),
+          Effect.provideService(DockerCli, docker),
         ),
-      ),
-    );
-    const socketGid = config.docker === true ? yield* dockerSocketGid(image) : null;
+      );
+      const socketGid = config.docker === true ? yield* dockerSocketGid(context, image) : null;
 
-    const envPath = path.join(stateDir, `.auto-env-${run.attempt}`);
-    yield* Effect.scoped(
-      Effect.gen(function* () {
-        yield* writeEnvFile(envPath, envFile.success);
-        yield* context.log(`starting container ${name} from ${image}`);
-        yield* docker
-          .run(
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const envPath = yield* writeEnvFile(envFile.success);
+          yield* context.log(`starting container ${name} from ${image}`);
+          yield* docker.run(
             containerRunArgs({
               name,
               image,
@@ -98,37 +94,46 @@ export const makeContainerRuntime = Effect.gen(function* () {
               stateDir,
               mirrorDir: workspace.mirrorDir,
               resources: config.resources,
-              caches: caches.success,
+              caches,
               dockerSocketGid: socketGid,
               envFile: envPath,
             }),
-          )
-          .pipe(Effect.mapError(failure));
-      }),
-    ).pipe(Effect.provideService(FileSystem.FileSystem, fs));
+          );
+        }),
+      ).pipe(
+        Effect.provideService(FileSystem.FileSystem, fs),
+        Effect.provideService(Path.Path, path),
+      );
 
-    // A new volume's root is owned by root (or the image's owner of the path).
-    if (settings.containerUser !== null && caches.success.length > 0) {
-      yield* docker
-        .run([
+      // A new volume's root is owned by root (or the image's owner of the path).
+      if (settings.containerUser !== null && caches.length > 0) {
+        yield* docker.run([
           "exec",
           "--user",
           "0",
           name,
           "chown",
           settings.containerUser,
-          ...caches.success.map((cache) => cache.path),
-        ])
-        .pipe(Effect.mapError(failure));
-    }
+          ...caches.map((cache) => cache.path),
+        ]);
+      }
 
-    return {
-      start: (command: string) =>
-        docker
-          .start(["exec", "--workdir", workspace.dir, name, "sh", "-c", command])
-          .pipe(Effect.mapError(failure)),
-    };
-  });
+      return {
+        start: Effect.fn("ContainerRuntime.start")(function* (command: string) {
+          return yield* docker.start([
+            "exec",
+            "--workdir",
+            workspace.dir,
+            name,
+            "sh",
+            "-c",
+            command,
+          ]);
+        }),
+      };
+    },
+    Effect.provideService(DockerCli, docker),
+  );
 
   const adapter: RuntimeAdapter = { runtime: "container", baseEnv: CONTAINER_BASE_ENV, open };
   return adapter;

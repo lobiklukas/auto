@@ -1,11 +1,13 @@
 /**
  * Removing what a run left in Docker: its containers (label `auto.run`), and
- * every compose project it started (label `com.docker.compose.project` with
- * the prefix `auto-<runId>`) with their containers, volumes and networks.
+ * every compose project it started (label `com.docker.compose.project`
+ * `auto-<runId>` or `auto-<runId>-<suffix>`) with their containers, volumes
+ * and networks. Each removal is best-effort, so one failure leaves no more
+ * behind than it must.
  */
 import { Effect, Schema } from "effect";
 import { RunId } from "../../domain/Ids.ts";
-import type { DockerCliShape } from "./cli.ts";
+import { DockerCli } from "./cli.ts";
 import {
   COMPOSE_PROJECT_LABEL,
   composeProjectPrefix,
@@ -19,11 +21,16 @@ const lines = (stdout: string): ReadonlyArray<string> =>
     .map((line) => line.trim())
     .filter((line) => line !== "");
 
+const isRunProject = (project: string, runId: RunId): boolean => {
+  const prefix = composeProjectPrefix(runId);
+  return project === prefix || project.startsWith(`${prefix}-`);
+};
+
 /** `<id>\t<project>` lines → the ids whose project belongs to the run. */
 const ofRunProjects = (stdout: string, runId: RunId): ReadonlyArray<string> =>
   lines(stdout).flatMap((line) => {
     const [id = "", project = ""] = line.split("\t");
-    return project.startsWith(composeProjectPrefix(runId)) ? [id] : [];
+    return isRunProject(project, runId) ? [id] : [];
   });
 
 const listed = (kind: "container" | "volume" | "network") => {
@@ -34,29 +41,49 @@ const listed = (kind: "container" | "volume" | "network") => {
     : [kind, "ls", "--filter", `label=${COMPOSE_PROJECT_LABEL}`, "--format", format];
 };
 
-export const removeRunResources = Effect.fn("removeRunResources")(function* (
-  docker: DockerCliShape,
-  runId: RunId,
-) {
-  const own = lines(
-    yield* docker.run(["ps", "--all", "--quiet", "--filter", `label=${RUN_LABEL}=${runId}`]),
+export const removeRunResources = Effect.fn("removeRunResources")(function* (runId: RunId) {
+  const docker = yield* DockerCli;
+  const [own, composed, volumes, networks] = yield* Effect.all(
+    [
+      docker.run(["ps", "--all", "--quiet", "--filter", `label=${RUN_LABEL}=${runId}`]),
+      docker.run(listed("container")),
+      docker.run(listed("volume")),
+      docker.run(listed("network")),
+    ],
+    { concurrency: "unbounded" },
   );
-  const composed = ofRunProjects(yield* docker.run(listed("container")), runId);
-  const containers = [...new Set([...own, ...composed])];
-  if (containers.length > 0) yield* docker.run(["rm", "--force", "--volumes", ...containers]);
+  const remove = (what: string, ids: ReadonlyArray<string>, args: ReadonlyArray<string>) =>
+    ids.length === 0
+      ? Effect.void
+      : docker
+          .run([...args, ...ids])
+          .pipe(
+            Effect.catch((error) =>
+              Effect.logWarning(`could not remove the ${what} of ${runId}: ${error.message}`),
+            ),
+          );
+  const containers = [...new Set([...lines(own), ...ofRunProjects(composed, runId)])];
+  yield* remove("containers", containers, ["rm", "--force", "--volumes"]);
   // Volumes and networks after the containers that use them.
-  const volumes = ofRunProjects(yield* docker.run(listed("volume")), runId);
-  if (volumes.length > 0) yield* docker.run(["volume", "rm", "--force", ...volumes]);
-  const networks = ofRunProjects(yield* docker.run(listed("network")), runId);
-  if (networks.length > 0) yield* docker.run(["network", "rm", ...networks]);
+  yield* Effect.all(
+    [
+      remove("volumes", ofRunProjects(volumes, runId), ["volume", "rm", "--force"]),
+      remove("networks", ofRunProjects(networks, runId), ["network", "rm"]),
+    ],
+    { concurrency: "unbounded", discard: true },
+  );
 });
 
-/** Removes the resources of every run this worker's containers belong to but that it no longer holds. */
+/**
+ * Removes the resources of every run this worker's containers belong to but
+ * that it does not hold. `held` is read after the listing, so a run claimed
+ * meanwhile is never taken for an orphan. Answers the runs it cleaned up.
+ */
 export const removeOrphans = Effect.fn("removeOrphans")(function* (
-  docker: DockerCliShape,
   workerId: string,
-  held: ReadonlySet<string>,
+  held: Effect.Effect<ReadonlySet<RunId>>,
 ) {
+  const docker = yield* DockerCli;
   const runs = lines(
     yield* docker.run([
       "ps",
@@ -67,7 +94,19 @@ export const removeOrphans = Effect.fn("removeOrphans")(function* (
       `{{.Label "${RUN_LABEL}"}}`,
     ]),
   );
-  const orphans = [...new Set(runs)].filter(Schema.is(RunId)).filter((runId) => !held.has(runId));
-  yield* Effect.forEach(orphans, (runId) => removeRunResources(docker, runId), { discard: true });
+  const holding = yield* held;
+  const orphans = [...new Set(runs)]
+    .filter(Schema.is(RunId))
+    .filter((runId) => !holding.has(runId));
+  yield* Effect.forEach(
+    orphans,
+    (runId) =>
+      removeRunResources(runId).pipe(
+        Effect.catch((error) =>
+          Effect.logWarning(`could not remove the containers of ${runId}: ${error.message}`),
+        ),
+      ),
+    { discard: true },
+  );
   return orphans;
 });

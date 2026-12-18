@@ -1,11 +1,11 @@
 import { describe, expect, it } from "@effect/vitest";
-import { Result } from "effect";
 import { AutomationId, RunId } from "../../domain/Ids.ts";
 import {
   type ContainerSpec,
+  cacheMount,
   containerName,
   containerRunArgs,
-  parseCacheEntry,
+  socketGroupProbeArgs,
 } from "./containerArgs.ts";
 
 const runId = RunId.make("run_0000000000000000000000000a");
@@ -17,13 +17,13 @@ const spec: ContainerSpec = {
   runId,
   workerId: "vm-worker",
   user: "1000:1000",
-  workdir: "/srv/auto/state/worktrees/run_0000000000000000000000000a",
+  workdir: "/srv/auto/state/checkouts/run_0000000000000000000000000a",
   stateDir: "/srv/auto/state/run_0000000000000000000000000a",
   mirrorDir: "/srv/auto/mirrors/app-0123.git",
   resources: undefined,
   caches: [],
   dockerSocketGid: null,
-  envFile: "/srv/auto/state/run_0000000000000000000000000a/.auto-env-2",
+  envFile: "/tmp/auto-env-x/env",
 };
 
 describe("containerRunArgs", () => {
@@ -80,16 +80,34 @@ describe("containerRunArgs", () => {
   });
 });
 
-describe("parseCacheEntry", () => {
-  it("names the automation's volume and refuses anything but name:/absolute/path", () => {
-    expect(parseCacheEntry(automationId, "yarn:/home/node/.yarn/berry/cache")).toEqual(
-      Result.succeed({
-        volume: `auto-cache-${automationId}-yarn`,
-        path: "/home/node/.yarn/berry/cache",
-      }),
+describe("cacheMount", () => {
+  it("names the automation's volume after the entry's name and mounts it at its path", () => {
+    expect(cacheMount(automationId, "yarn:/home/node/.yarn/berry/cache")).toEqual({
+      volume: `auto-cache-${automationId}-yarn`,
+      path: "/home/node/.yarn/berry/cache",
+    });
+  });
+});
+
+describe("socketGroupProbeArgs", () => {
+  it("asks for the socket's group in a labelled, self-removing container of the image", () => {
+    expect(socketGroupProbeArgs({ image: "oven/bun:1.4.5", runId, workerId: "vm-worker" })).toEqual(
+      [
+        "run",
+        "--rm",
+        "--label",
+        "auto.run=run_0000000000000000000000000a",
+        "--label",
+        "auto.worker=vm-worker",
+        "--mount",
+        "type=bind,source=/var/run/docker.sock,target=/var/run/docker.sock",
+        "--entrypoint",
+        "stat",
+        "oven/bun:1.4.5",
+        "-c",
+        "%g",
+        "/var/run/docker.sock",
+      ],
     );
-    for (const bad of ["yarn", "yarn:relative", ":/x", "../x:/x", "a:/x,readonly", "a:/x:/y"]) {
-      expect(Result.isFailure(parseCacheEntry(automationId, bad))).toBe(true);
-    }
   });
 });

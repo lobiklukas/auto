@@ -1,9 +1,10 @@
 /**
  * A container's env, secrets included, goes through `docker run --env-file`,
  * never through argv (which `ps` shows to every user on the host). The file
- * is readable by the worker only and exists only while the container starts.
+ * is the worker's alone: mode 0600 in a private temp dir that no container
+ * mounts, and it exists only while the container starts.
  */
-import { Effect, FileSystem, Result, type Scope } from "effect";
+import { Effect, FileSystem, Path, Result, type Scope } from "effect";
 import { RuntimeError } from "../runtime/contract.ts";
 
 /** One `KEY=value` line each; docker's env-file format has no quoting, so a line break cannot be carried. */
@@ -23,21 +24,19 @@ export const formatEnvFile = (
   );
 };
 
-/** Writes `contents` to `path` with mode 0600; the file is removed when the scope closes. */
+/** Writes `contents` to a 0600 file in a new private temp dir; both are removed when the scope closes. Answers its path. */
 export const writeEnvFile = (
-  path: string,
   contents: string,
-): Effect.Effect<void, RuntimeError, FileSystem.FileSystem | Scope.Scope> =>
-  Effect.flatMap(FileSystem.FileSystem, (fs) =>
-    Effect.acquireRelease(
-      fs.remove(path).pipe(
-        Effect.ignore,
-        Effect.andThen(fs.writeFileString(path, contents, { flag: "wx", mode: 0o600 })),
-        Effect.mapError(
-          (error) =>
-            new RuntimeError({ message: `could not write the env file: ${error.message}` }),
-        ),
-      ),
-      () => fs.remove(path).pipe(Effect.ignore),
+): Effect.Effect<string, RuntimeError, FileSystem.FileSystem | Path.Path | Scope.Scope> =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const dir = yield* fs.makeTempDirectoryScoped({ prefix: "auto-env-" });
+    const file = path.join(dir, "env");
+    yield* fs.writeFileString(file, contents, { flag: "wx", mode: 0o600 });
+    return file;
+  }).pipe(
+    Effect.mapError(
+      (error) => new RuntimeError({ message: `could not write the env file: ${error.message}` }),
     ),
   );

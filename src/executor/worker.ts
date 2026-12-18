@@ -1,24 +1,22 @@
 /**
  * The pull loop: every poll it claims up to its free slots and runs each
  * claimed run in a fiber of its own, holding a slot (and its port block)
- * until the run ends. At start it removes the containers of runs it no
- * longer holds; a janitor prunes expired run dirs on a schedule.
+ * until the run ends. A janitor beside it removes what runs it no longer
+ * holds left behind.
  */
 import { Clock, Effect, FiberSet, Option, Queue, Ref, Schedule } from "effect";
 import type { ClaimedRun } from "../domain/Executor.ts";
+import type { RunId } from "../domain/Ids.ts";
 import { ExecutorClient } from "./client.ts";
-import { DockerCli } from "./docker/cli.ts";
-import { removeOrphans } from "./docker/cleanup.ts";
 import { executeRun } from "./execute.ts";
-import { runRetentionJanitor } from "./retention.ts";
+import { runJanitor } from "./janitor.ts";
 import { ExecutorSettings } from "./settings.ts";
 
 export const runWorker = Effect.gen(function* () {
   const settings = yield* ExecutorSettings;
   const client = yield* ExecutorClient;
-  const docker = yield* DockerCli;
-  /** The runs this worker executes now; the janitors leave their resources alone. */
-  const held = yield* Ref.make<ReadonlySet<string>>(new Set());
+  /** The runs this worker executes now; the janitor leaves their resources alone. */
+  const held = yield* Ref.make<ReadonlySet<RunId>>(new Set());
   const fibers = yield* FiberSet.make();
   /** The free slot numbers; a run takes one and gives it back when it ends. */
   const freeSlots = yield* Queue.bounded<number>(settings.slots);
@@ -59,20 +57,7 @@ export const runWorker = Effect.gen(function* () {
     Effect.catch((error) => Effect.logWarning(`claim failed: ${error.message}`)),
   );
 
-  // Before the first claim, so no container of a run it is about to start is taken for an orphan.
-  yield* removeOrphans(docker, settings.workerId, yield* Ref.get(held)).pipe(
-    Effect.tap((orphans) =>
-      orphans.length === 0
-        ? Effect.void
-        : Effect.log(
-            `removed the containers of ${orphans.length} runs this worker no longer holds`,
-          ),
-    ),
-    Effect.catch((error) =>
-      Effect.logWarning(`could not look for orphaned containers: ${error.message}`),
-    ),
-  );
-  yield* runRetentionJanitor(Ref.get(held)).pipe(Effect.forkScoped);
+  yield* runJanitor(Ref.get(held)).pipe(Effect.forkScoped);
 
   yield* Effect.log(
     `auto executor ${settings.workerId} polling ${settings.apiUrl} with ${settings.slots} slots`,

@@ -1,28 +1,25 @@
 /**
  * The docker CLI as the worker uses it: short commands run to their end
  * within a bound, and long ones (`exec`, `build`) streamed. It runs with the
- * worker's base env, so `DOCKER_HOST` and the docker config carry over.
+ * worker's base env, so `DOCKER_HOST` and the docker config carry over. It
+ * fails with the runtime's error: it is the container runtime's machinery.
  */
-import { Context, Duration, Effect, Layer, Schema, type Scope, Stream } from "effect";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
-import { FORCE_KILL_AFTER, runToCompletion } from "../process.ts";
-import { outputLines, type RunningProcess, RuntimeError } from "../runtime/contract.ts";
+import { Context, type Duration, Effect, Layer, type Scope } from "effect";
+import { ChildProcessSpawner } from "effect/process";
+import { runToCompletion } from "../process.ts";
+import { type RunningProcess, RuntimeError, startProcess } from "../runtime/contract.ts";
 import { ExecutorSettings } from "../settings.ts";
-
-export class DockerError extends Schema.TaggedError<DockerError>()("DockerError", {
-  message: Schema.String,
-}) {}
 
 export type DockerCliShape = {
   /** `docker <args>` to its end; a non-zero exit fails with its stderr. Answers stdout. */
   readonly run: (
     args: ReadonlyArray<string>,
     options?: { readonly timeout?: Duration.Duration },
-  ) => Effect.Effect<string, DockerError>;
+  ) => Effect.Effect<string, RuntimeError>;
   /** `docker <args>` with its output streamed; the client is killed when the scope closes. */
   readonly start: (
     args: ReadonlyArray<string>,
-  ) => Effect.Effect<RunningProcess, DockerError, Scope.Scope>;
+  ) => Effect.Effect<RunningProcess, RuntimeError, Scope.Scope>;
 };
 
 export class DockerCli extends Context.Service<DockerCli, DockerCliShape>()(
@@ -51,43 +48,20 @@ export const DockerCliLive: Layer.Layer<
         cwd: settings.repoRoot,
         env: settings.baseEnv,
         timeout: options?.timeout ?? settings.dockerTimeout,
-        onFailure: (reason) => new DockerError({ message: `${name}: ${reason}` }),
+        onFailure: (reason) => new RuntimeError({ message: `${name}: ${reason}` }),
       }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
       if (outcome.exitCode !== 0) {
-        return yield* new DockerError({
+        return yield* new RuntimeError({
           message: `${name} failed with exit code ${outcome.exitCode}: ${outcome.stderr.trim()}`,
         });
       }
       return outcome.stdout;
     });
 
-    const start: DockerCliShape["start"] = Effect.fn("DockerCli.start")(function* (args) {
-      const handle = yield* spawner
-        .spawn(
-          ChildProcess.make("docker", [...args], {
-            cwd: settings.repoRoot,
-            env: settings.baseEnv,
-            extendEnv: false,
-            forceKillAfter: FORCE_KILL_AFTER,
-          }),
-        )
-        .pipe(
-          Effect.mapError(
-            (error) => new DockerError({ message: `${nameOf(args)}: ${error.message}` }),
-          ),
-        );
-      const running: RunningProcess = {
-        output: Stream.merge(
-          outputLines(handle.stdout, "stdout"),
-          outputLines(handle.stderr, "stderr"),
-        ),
-        exitCode: handle.exitCode.pipe(
-          Effect.map(Number),
-          Effect.mapError((error) => new RuntimeError({ message: error.message })),
-        ),
-      };
-      return running;
-    });
+    const start: DockerCliShape["start"] = (args) =>
+      startProcess({ command: "docker", args, cwd: settings.repoRoot, env: settings.baseEnv }).pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      );
 
     return DockerCli.of({ run, start });
   }),

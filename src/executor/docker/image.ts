@@ -1,8 +1,10 @@
 /**
  * The image of a container run: `image` is pulled when the host lacks it;
- * `dockerfile` is built with its own directory as the context (never the
- * whole repository) and tagged by a hash of that directory, so an unchanged
- * one is not built again. Work on one image or tag is serialized.
+ * `dockerfile` is built with its own directory as the context and tagged by
+ * a hash of that directory, so an unchanged one is not built again. Every
+ * attempt reads the whole directory, so a Dockerfile belongs in a directory
+ * of its own (`.auto/`), not at the repository's root. Work on one image or
+ * tag is serialized.
  */
 import type { AutoConfig } from "@auto/sdk";
 import { Effect, FileSystem, Path, type Scope, Stream } from "effect";
@@ -27,10 +29,11 @@ export const dockerContextHash = Effect.fn("dockerContextHash")(function* (
   for (const entry of entries) {
     const file = path.join(dir, entry);
     if ((yield* fs.stat(file)).type !== "File") continue;
-    hash
-      .update(`file\0${entry}\0`)
-      .update(yield* fs.readFile(file))
-      .update("\0");
+    hash.update(`file\0${entry}\0`);
+    yield* fs
+      .stream(file)
+      .pipe(Stream.runForEach((chunk) => Effect.sync(() => hash.update(chunk))));
+    hash.update("\0");
   }
   return hash.digest("hex").slice(0, 32);
 });
@@ -54,8 +57,6 @@ export const makeImageResolver: Effect.Effect<
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const mutex = yield* makeKeyedMutex;
-  const failure = (error: { readonly message: string }) =>
-    new RuntimeError({ message: error.message });
 
   const present = (image: string) =>
     docker.run(["image", "inspect", "--format", "{{.Id}}", image]).pipe(
@@ -71,7 +72,7 @@ export const makeImageResolver: Effect.Effect<
         yield* log(`pulling ${image}`);
         yield* docker.run(["pull", "--quiet", image], { timeout: settings.imageTimeout });
       }),
-    ).pipe(Effect.mapError(failure));
+    );
 
   const build = Effect.fn("ImageResolver.build")(function* (
     workdir: string,
@@ -101,9 +102,7 @@ export const makeImageResolver: Effect.Effect<
         yield* log(`building ${dockerfile} as ${tag}`);
         const code = yield* Effect.scoped(
           Effect.gen(function* () {
-            const building = yield* docker
-              .start(["build", "--file", file, "--tag", tag, context])
-              .pipe(Effect.mapError(failure));
+            const building = yield* docker.start(["build", "--file", file, "--tag", tag, context]);
             yield* building.output.pipe(Stream.runForEach((line) => log(line.text.trimEnd())));
             return yield* building.exitCode;
           }),
@@ -124,13 +123,23 @@ export const makeImageResolver: Effect.Effect<
     return tag;
   });
 
-  const resolve: ImageResolver["resolve"] = ({ config, workdir, log }) => {
-    if (config.image !== undefined) return pull(config.image, log).pipe(Effect.as(config.image));
-    if (config.dockerfile !== undefined) return build(workdir, config.dockerfile, log);
-    return Effect.fail(
-      new RuntimeError({ message: 'runtime "container" needs an image or a dockerfile' }),
-    );
-  };
+  const resolve: ImageResolver["resolve"] = Effect.fn("ImageResolver.resolve")(function* ({
+    config,
+    workdir,
+    log,
+  }) {
+    if (config.image !== undefined) {
+      yield* pull(config.image, log);
+      return config.image;
+    }
+    // The config schema requires exactly one of image and dockerfile for a container run.
+    if (config.dockerfile === undefined) {
+      return yield* new RuntimeError({
+        message: 'runtime "container" needs an image or a dockerfile',
+      });
+    }
+    return yield* build(workdir, config.dockerfile, log);
+  });
 
   return { resolve };
 });

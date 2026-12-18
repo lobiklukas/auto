@@ -1,9 +1,9 @@
 import { NodeServices } from "@effect/platform-node";
 import { describe, expect, it } from "@effect/vitest";
-import { Clock, Duration, Effect, FileSystem, Layer, Option, Queue } from "effect";
+import { Duration, Effect, FileSystem, Layer } from "effect";
 import { TestClock } from "effect/testing";
 import { Mirrors, MirrorsLive } from "./mirrors.ts";
-import { pruneExpiredRuns, renewRunDirs, runRetentionJanitor } from "./retention.ts";
+import { pruneExpiredRuns, renewRunDirs } from "./retention.ts";
 import { ExecutorSettings } from "./settings.ts";
 import { gitRepo, sh, testSettings } from "./testing.ts";
 import { RunId } from "../domain/Ids.ts";
@@ -86,39 +86,5 @@ describe("pruneExpiredRuns", { timeout: 30_000 }, () => {
       expect(yield* fs.exists(`${root}/state/${OLD}`)).toBe(false);
       expect(yield* fs.exists(`${root}/state/worktrees/${OLD}`)).toBe(false);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-  );
-});
-
-// Real git processes, slow under a loaded test run.
-describe("runRetentionJanitor", { timeout: 30_000 }, () => {
-  it.effect(
-    "prunes at start and then every janitor interval, asking for the held runs each pass",
-    () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const { root, layer } = yield* fixture;
-        const passes = yield* Queue.unbounded<number>();
-        const held = Clock.currentTimeMillis.pipe(
-          Effect.flatMap((now) => Queue.offer(passes, now)),
-          Effect.as(new Set<string>([FRESH])),
-        );
-        yield* runRetentionJanitor(held).pipe(Effect.provide(layer), Effect.forkScoped);
-        // A pass runs git and file system calls in real time; the clock moves a minute per poll meanwhile.
-        const nextPass = TestClock.adjust(Duration.minutes(1)).pipe(
-          Effect.andThen(TestClock.withLive(Effect.sleep(Duration.millis(5)))),
-          Effect.andThen(Queue.poll(passes)),
-          Effect.repeat({ until: Option.isSome }),
-          Effect.flatMap(Effect.fromOption),
-        );
-
-        const first = yield* Queue.take(passes);
-        const second = yield* nextPass;
-        expect(second - first).toBeGreaterThanOrEqual(Duration.toMillis(Duration.hours(1)));
-        expect(second - first).toBeLessThan(Duration.toMillis(Duration.hours(2)));
-        expect(yield* fs.exists(`${root}/state/${OLD}`)).toBe(false);
-        expect(yield* fs.exists(`${root}/state/${FRESH}`)).toBe(true);
-        const third = yield* nextPass;
-        expect(third - second).toBeGreaterThanOrEqual(Duration.toMillis(Duration.hours(1)));
-      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });

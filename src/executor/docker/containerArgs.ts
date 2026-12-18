@@ -3,7 +3,6 @@
  * cleanup finds it by. Pure, so every flag is checked by a unit test.
  */
 import type { ContainerResources } from "@auto/sdk";
-import { Result } from "effect";
 import type { AutomationId, RunId } from "../../domain/Ids.ts";
 
 export const RUN_LABEL = "auto.run";
@@ -18,26 +17,22 @@ export const composeProjectPrefix = (runId: RunId): string => `auto-${runId}`;
 
 export type CacheMount = { readonly volume: string; readonly path: string };
 
-const CACHE_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/;
-
-/** `"name:/path"` → the automation's named volume `auto-cache-<automationId>-<name>` at `/path`. */
-export const parseCacheEntry = (
-  automationId: AutomationId,
-  entry: string,
-): Result.Result<CacheMount, string> => {
+/** `"name:/path"` (the config schema checks the form) → the automation's volume `auto-cache-<automationId>-<name>` at `/path`. */
+export const cacheMount = (automationId: AutomationId, entry: string): CacheMount => {
   const separator = entry.indexOf(":");
-  const name = entry.slice(0, separator);
-  const path = entry.slice(separator + 1);
-  if (separator < 0 || !CACHE_NAME.test(name) || !path.startsWith("/") || /[:,]/.test(path)) {
-    return Result.fail(`invalid cache entry "${entry}": use "name:/absolute/path"`);
-  }
-  return Result.succeed({ volume: `auto-cache-${automationId}-${name}`, path });
+  return {
+    volume: `auto-cache-${automationId}-${entry.slice(0, separator)}`,
+    path: entry.slice(separator + 1),
+  };
 };
 
-/** A host directory mounted read-write at the same absolute path inside the container. */
-const samePath = (dir: string): ReadonlyArray<string> => [
+/** A host directory mounted at the same absolute path inside the container. */
+const samePath = (
+  dir: string,
+  access: "read-write" | "read-only" = "read-write",
+): ReadonlyArray<string> => [
   "--mount",
-  `type=bind,source=${dir},target=${dir}`,
+  `type=bind,source=${dir},target=${dir}${access === "read-only" ? ",readonly" : ""}`,
 ];
 
 export type ContainerSpec = {
@@ -49,6 +44,7 @@ export type ContainerSpec = {
   readonly user: string | null;
   readonly workdir: string;
   readonly stateDir: string;
+  /** The mirror a checkout borrows its objects from; mounted read-only. */
   readonly mirrorDir: string | null;
   readonly resources: ContainerResources | undefined;
   readonly caches: ReadonlyArray<CacheMount>;
@@ -59,9 +55,10 @@ export type ContainerSpec = {
 
 /**
  * `docker run` for a container that idles until the run's commands are
- * `docker exec`ed into it. The workdir, the state dir and a worktree's mirror
+ * `docker exec`ed into it. The workdir, the state dir and a checkout's mirror
  * keep their host paths, because a workflow that drives Docker through the
- * host's socket passes host paths to its own bind mounts.
+ * host's socket passes host paths to its own bind mounts, and the checkout's
+ * git finds the mirror's objects by their host path.
  */
 export const containerRunArgs = (spec: ContainerSpec): ReadonlyArray<string> => [
   "run",
@@ -96,4 +93,30 @@ export const containerRunArgs = (spec: ContainerSpec): ReadonlyArray<string> => 
   spec.image,
   "-f",
   "/dev/null",
+];
+
+/**
+ * `docker run` that prints the Docker socket's group as the daemon's host
+ * sees it, which is what a run container gets. The worker's own view can
+ * differ (a VM-backed daemon such as colima or Docker Desktop), so it asks
+ * the daemon, in the run's image, labelled as the run's.
+ */
+export const socketGroupProbeArgs = (input: {
+  readonly image: string;
+  readonly runId: RunId;
+  readonly workerId: string;
+}): ReadonlyArray<string> => [
+  "run",
+  "--rm",
+  "--label",
+  `${RUN_LABEL}=${input.runId}`,
+  "--label",
+  `${WORKER_LABEL}=${input.workerId}`,
+  ...samePath(DOCKER_SOCKET),
+  "--entrypoint",
+  "stat",
+  input.image,
+  "-c",
+  "%g",
+  DOCKER_SOCKET,
 ];
