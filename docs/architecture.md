@@ -33,8 +33,12 @@ hosts it. The contract every part implements is [`plans/contract.md`](plans/cont
 - `RunQueue` (`src/core/runQueue.ts`): the server side of the executor protocol and lease expiry.
 - `Deliveries` (`src/core/deliveries.ts`): record, verify, evaluate and replay hook requests.
 - Stores (`src/core/stores.ts`): `AutomationStore`, `SecretStore`, `RunStore` (`enqueue`, `claim`,
-  `cancel`, `expireLeases` are store operations because they must be atomic), `RunLogStore`,
-  `DeliveryStore`. Memory adapters in `src/core/memory/`, D1 adapters in `src/platform/cloudflare/d1/`.
+  `cancel`, `cancelOrphaned`, `expireLeases` are store operations because they must be atomic),
+  `RunLogStore`, `DeliveryStore`. Memory adapters in `src/core/memory/`, D1 adapters in
+  `src/platform/cloudflare/d1/`. `runStoreContract` (`src/core/testing.ts`) runs the same RunStore
+  cases against both; the D1 run uses SQLite (`node:sqlite`) with `migrations/` applied.
+- Deleting an automation removes it, then cancels every queued run whose automation is gone;
+  `RunQueue.claim` repeats that sweep, so a run queued while the delete ran is cancelled too.
 - `Background` (`src/core/background.ts`): `waitUntil` on Workers, inline in tests.
 - Executor seams (`src/executor/`): `ExecutorClient` (HTTP protocol), `Workspaces`, `Runtimes`
   (`process` today), `ExecutorSettings`.

@@ -1,9 +1,17 @@
-/** The core services over memory stores and a fixed-key cipher, for tests. */
-import { Layer } from "effect";
+/**
+ * Test support: the core services over memory stores and a fixed-key cipher,
+ * and the RunStore contract suite every store adapter runs.
+ */
+import { describe, expect, it } from "@effect/vitest";
+import { Effect, Layer } from "effect";
 import * as Base64 from "effect/encoding/Base64";
+import type { Automation } from "../domain/Automation.ts";
+import { AutomationId, RunId } from "../domain/Ids.ts";
+import type { Run } from "../domain/Run.ts";
 import { coreLive, memoryInfrastructure } from "./app.ts";
 import { DEFAULT_LEASE_MS } from "./runQueue.ts";
 import { webCryptoSecretCipher } from "./secretCipher.ts";
+import { AutomationStore, RunStore } from "./stores.ts";
 
 export const TEST_SECRET_KEY = Base64.encode(new Uint8Array(32).fill(7));
 
@@ -17,3 +25,339 @@ export const testCore = (options: { readonly leaseMs?: number } = {}) =>
       }),
     ),
   );
+
+const at = (second: number): string => new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString();
+
+const idBody = (n: number): string => String(n).padStart(26, "0");
+
+const testAutomation = (n: number, overrides: Partial<Automation> = {}): Automation => ({
+  id: AutomationId.make(`aut_${idBody(n)}`),
+  name: `automation ${n}`,
+  repo: "examples/hello-auto",
+  ref: null,
+  autoDir: ".auto",
+  env: [],
+  secrets: [],
+  trigger: { kind: "http" },
+  concurrency: 1,
+  maxAttempts: 3,
+  dedupe: "active",
+  enabled: true,
+  createdAt: at(0),
+  updatedAt: at(0),
+  ...overrides,
+});
+
+const testRun = (
+  n: number,
+  automation: Automation,
+  queuedSecond: number,
+  overrides: Partial<Run> = {},
+): Run => ({
+  id: RunId.make(`run_${idBody(n)}`),
+  automationId: automation.id,
+  deliveryId: null,
+  status: "queued",
+  event: { n },
+  dedupeKey: null,
+  attempt: 0,
+  maxAttempts: automation.maxAttempts,
+  cancelRequested: false,
+  workerId: null,
+  leaseExpiresAt: null,
+  exitCode: null,
+  error: null,
+  queuedAt: at(queuedSecond),
+  startedAt: null,
+  finishedAt: null,
+  ...overrides,
+});
+
+const ids = (runs: ReadonlyArray<Run>): ReadonlyArray<string> => runs.map((run) => run.id);
+
+/**
+ * The RunStore behavior every adapter must have, run against a fresh store per
+ * case: the memory adapter, and the D1 adapter's SQL over SQLite.
+ */
+export const runStoreContract = (
+  name: string,
+  stores: Layer.Layer<RunStore | AutomationStore>,
+): void => {
+  const seed = (automations: ReadonlyArray<Automation>, runs: ReadonlyArray<Run>) =>
+    Effect.gen(function* () {
+      const automationStore = yield* AutomationStore;
+      const runStore = yield* RunStore;
+      yield* Effect.forEach(automations, (automation) => automationStore.insert(automation));
+      yield* Effect.forEach(runs, (run) => runStore.enqueue(run, []));
+      return runStore;
+    });
+
+  const claim = (workerId: string, slots: number, nowSecond: number, leaseSeconds = 60) =>
+    Effect.flatMap(RunStore, (store) =>
+      store.claim({
+        workerId,
+        slots,
+        now: at(nowSecond),
+        leaseExpiresAt: at(nowSecond + leaseSeconds),
+      }),
+    );
+
+  describe(`${name} RunStore contract`, () => {
+    it.effect("enqueue inserts, or returns the oldest run with the key in a dedupe status", () =>
+      Effect.gen(function* () {
+        const a = testAutomation(1);
+        const b = testAutomation(2);
+        const store = yield* seed([a, b], []);
+        const active = ["queued", "running"] as const;
+        const first = testRun(1, a, 1, { dedupeKey: "k" });
+        expect(yield* store.enqueue(first, active)).toEqual({ run: first, duplicate: false });
+        yield* store.enqueue(testRun(2, a, 2, { dedupeKey: "k" }), []);
+
+        const again = testRun(3, a, 3, { dedupeKey: "k" });
+        expect(yield* store.enqueue(again, active)).toEqual({ run: first, duplicate: true });
+        expect(yield* store.get(again.id)).toBeUndefined();
+
+        for (const [run, statuses] of [
+          [testRun(4, a, 4, { dedupeKey: "k" }), ["succeeded"]],
+          [testRun(5, a, 5), active],
+          [testRun(6, b, 6, { dedupeKey: "k" }), active],
+        ] as const) {
+          expect(yield* store.enqueue(run, statuses)).toEqual({ run, duplicate: false });
+          expect(yield* store.get(run.id)).toEqual(run);
+        }
+      }).pipe(Effect.provide(stores)),
+    );
+
+    it.effect("claims FIFO, never past an automation's concurrency", () =>
+      Effect.gen(function* () {
+        const one = testAutomation(1, { concurrency: 1 });
+        const two = testAutomation(2, { concurrency: 2 });
+        const runs = [
+          testRun(1, one, 1),
+          testRun(2, two, 2),
+          testRun(3, one, 3),
+          testRun(4, two, 4),
+          testRun(5, two, 5),
+        ];
+        const store = yield* seed([one, two], runs);
+
+        const claimed = yield* claim("w1", 10, 10);
+        expect(ids(claimed)).toEqual(ids([runs[0], runs[1], runs[3]].flatMap((run) => run ?? [])));
+        for (const run of claimed) {
+          expect(run).toMatchObject({
+            status: "running",
+            attempt: 1,
+            workerId: "w1",
+            leaseExpiresAt: at(70),
+            startedAt: at(10),
+          });
+          expect(yield* store.get(run.id)).toEqual(run);
+        }
+        expect(yield* claim("w2", 10, 11)).toEqual([]);
+
+        const done = runs[0];
+        if (done === undefined) return expect.unreachable();
+        yield* store.finish({
+          id: done.id,
+          workerId: "w1",
+          status: "succeeded",
+          exitCode: 0,
+          error: null,
+          finishedAt: at(12),
+        });
+        expect(ids(yield* claim("w2", 10, 13))).toEqual([runs[2]?.id]);
+      }).pipe(Effect.provide(stores)),
+    );
+
+    it.effect("claims at most the requested slots, ordering runs queued together by id", () =>
+      Effect.gen(function* () {
+        const automation = testAutomation(1, { concurrency: 5 });
+        const runs = [
+          testRun(3, automation, 1),
+          testRun(2, automation, 1),
+          testRun(1, automation, 2),
+        ];
+        yield* seed([automation], runs);
+        expect(ids(yield* claim("w1", 2, 10))).toEqual([runs[1]?.id, runs[0]?.id]);
+        expect(ids(yield* claim("w1", 5, 10))).toEqual([runs[2]?.id]);
+      }).pipe(Effect.provide(stores)),
+    );
+
+    it.effect("never hands the same run to two concurrent claims", () =>
+      Effect.gen(function* () {
+        const automation = testAutomation(1, { concurrency: 32 });
+        yield* seed(
+          [automation],
+          Array.from({ length: 6 }, (_, index) => testRun(index + 1, automation, index)),
+        );
+        const [a, b] = yield* Effect.all([claim("w1", 4, 10), claim("w2", 4, 10)], {
+          concurrency: "unbounded",
+        });
+        const claimed = [...ids(a), ...ids(b)];
+        expect(claimed).toHaveLength(6);
+        expect(new Set(claimed).size).toBe(6);
+      }).pipe(Effect.provide(stores)),
+    );
+
+    it.effect("never claims a run of a deleted automation; cancelOrphaned cancels those", () =>
+      Effect.gen(function* () {
+        const kept = testAutomation(1);
+        const deleted = testAutomation(2, { concurrency: 2 });
+        const running = testRun(1, deleted, 1);
+        const orphan = testRun(2, deleted, 2);
+        const queued = testRun(3, kept, 3);
+        const store = yield* seed([kept, deleted], [running, orphan, queued]);
+        expect(ids(yield* claim("w1", 1, 10))).toEqual([running.id]);
+        yield* (yield* AutomationStore).remove(deleted.id);
+
+        expect(ids(yield* claim("w1", 5, 11))).toEqual([queued.id]);
+        const cancelled = yield* store.cancelOrphaned(at(12));
+        expect(cancelled).toEqual([
+          { ...orphan, status: "cancelled", cancelRequested: true, finishedAt: at(12) },
+        ]);
+        expect(yield* store.get(orphan.id)).toEqual(cancelled[0]);
+        expect((yield* store.get(running.id))?.status).toBe("running");
+        expect((yield* store.get(queued.id))?.status).toBe("running");
+        expect(yield* store.cancelOrphaned(at(13))).toEqual([]);
+      }).pipe(Effect.provide(stores)),
+    );
+
+    it.effect("heartbeat and finish act only on the worker's own running run", () =>
+      Effect.gen(function* () {
+        const automation = testAutomation(1);
+        const run = testRun(1, automation, 1);
+        const store = yield* seed([automation], [run]);
+        yield* claim("w1", 1, 10);
+        const lease = { id: run.id, leaseExpiresAt: at(100) };
+
+        expect(yield* store.heartbeat({ ...lease, workerId: "w2" })).toBeUndefined();
+        expect(yield* store.heartbeat({ ...lease, workerId: "w1" })).toMatchObject({
+          status: "running",
+          leaseExpiresAt: at(100),
+        });
+        const finish = {
+          id: run.id,
+          status: "failed",
+          exitCode: 2,
+          error: "boom",
+          finishedAt: at(20),
+        } as const;
+        expect(yield* store.finish({ ...finish, workerId: "w2" })).toBeUndefined();
+        const finished = yield* store.finish({ ...finish, workerId: "w1" });
+        expect(finished).toMatchObject({
+          status: "failed",
+          exitCode: 2,
+          error: "boom",
+          finishedAt: at(20),
+          leaseExpiresAt: null,
+        });
+        expect(yield* store.get(run.id)).toEqual(finished);
+        expect(yield* store.heartbeat({ ...lease, workerId: "w1" })).toBeUndefined();
+        expect(yield* store.finish({ ...finish, workerId: "w1" })).toBeUndefined();
+      }).pipe(Effect.provide(stores)),
+    );
+
+    it.effect("cancel stops a queued run, flags a running one and leaves a finished one", () =>
+      Effect.gen(function* () {
+        const automation = testAutomation(1, { concurrency: 1 });
+        const running = testRun(1, automation, 1);
+        const queued = testRun(2, automation, 2);
+        const finished = testRun(3, automation, 3, {
+          status: "succeeded",
+          exitCode: 0,
+          finishedAt: at(4),
+        });
+        const store = yield* seed([automation], [running, queued, finished]);
+        yield* claim("w1", 1, 10);
+
+        expect(yield* store.cancel({ id: queued.id, finishedAt: at(11) })).toEqual({
+          ...queued,
+          status: "cancelled",
+          cancelRequested: true,
+          finishedAt: at(11),
+        });
+        expect(yield* store.cancel({ id: running.id, finishedAt: at(11) })).toMatchObject({
+          status: "running",
+          cancelRequested: true,
+          finishedAt: null,
+        });
+        expect(yield* store.cancel({ id: finished.id, finishedAt: at(11) })).toEqual(finished);
+        const unknown = RunId.make(`run_${idBody(99)}`);
+        expect(yield* store.cancel({ id: unknown, finishedAt: at(11) })).toBeUndefined();
+      }).pipe(Effect.provide(stores)),
+    );
+
+    it.effect("expireLeases requeues, interrupts or cancels each run whose lease ended", () =>
+      Effect.gen(function* () {
+        const automation = testAutomation(1, { concurrency: 4 });
+        const requeued = testRun(1, automation, 1, { maxAttempts: 2 });
+        const interrupted = testRun(2, automation, 2, { maxAttempts: 1 });
+        const cancelled = testRun(3, automation, 3);
+        const alive = testRun(4, automation, 4);
+        const store = yield* seed([automation], [requeued, interrupted, cancelled, alive]);
+        yield* claim("w1", 3, 10);
+        yield* store.cancel({ id: cancelled.id, finishedAt: at(11) });
+        yield* claim("w1", 1, 50);
+
+        expect(yield* store.expireLeases(at(70))).toEqual({
+          requeued: [],
+          interrupted: [],
+          cancelled: [],
+        });
+        const released = { workerId: null, leaseExpiresAt: null, attempt: 1, startedAt: at(10) };
+        expect(yield* store.expireLeases(at(71))).toEqual({
+          requeued: [{ ...requeued, ...released, status: "queued" }],
+          interrupted: [
+            {
+              ...interrupted,
+              ...released,
+              status: "interrupted",
+              error: "worker lost after 1 of 1 attempts",
+              finishedAt: at(71),
+            },
+          ],
+          cancelled: [
+            {
+              ...cancelled,
+              ...released,
+              status: "cancelled",
+              cancelRequested: true,
+              finishedAt: at(71),
+            },
+          ],
+        });
+        expect((yield* store.get(alive.id))?.status).toBe("running");
+
+        const [resumed] = yield* claim("w2", 1, 80);
+        expect(resumed).toMatchObject({
+          id: requeued.id,
+          attempt: 2,
+          workerId: "w2",
+          startedAt: at(10),
+        });
+      }).pipe(Effect.provide(stores)),
+    );
+
+    it.effect("lists newest first, filtered by automation and status, up to the limit", () =>
+      Effect.gen(function* () {
+        const a = testAutomation(1, { concurrency: 2 });
+        const b = testAutomation(2);
+        const runs = [testRun(1, a, 1), testRun(2, a, 2), testRun(3, b, 3)];
+        const store = yield* seed([a, b], runs);
+        yield* claim("w1", 1, 10);
+
+        expect(ids(yield* store.list({ limit: 10 }))).toEqual([
+          runs[2]?.id,
+          runs[1]?.id,
+          runs[0]?.id,
+        ]);
+        expect(ids(yield* store.list({ automationId: a.id, limit: 10 }))).toEqual([
+          runs[1]?.id,
+          runs[0]?.id,
+        ]);
+        expect(ids(yield* store.list({ status: "queued", limit: 1 }))).toEqual([runs[2]?.id]);
+        expect(ids(yield* store.list({ status: "running", limit: 10 }))).toEqual([runs[0]?.id]);
+      }).pipe(Effect.provide(stores)),
+    );
+  });
+};
