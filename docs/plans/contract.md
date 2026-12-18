@@ -186,6 +186,11 @@ The worker sets this env for the workflow process (in addition to the plain env 
 `AUTO_RUNTIME`, `AUTO_ATTEMPT`, `AUTO_STATE_DIR` (persistent per run across attempts), `AUTO_PORT_BASE` (a block of
 100 ports unique among the worker's running runs), `AUTO_URL` (the server's base URL).
 
+The process starts from the worker's own env minus its `AUTO_*` settings (so `PATH`, `HOME` and tool config carry
+over), then the plain env, the secret bindings and the `AUTO_*` contract. The `process` runtime is not a sandbox: the
+workflow runs as the worker's user, with that user's env and files, so a worker must not hold credentials (in its env
+or home) that its workflows may not use.
+
 ## Public routes
 
 ```text

@@ -1,5 +1,9 @@
-/** Every store contract over memory, for tests and the UI's browser tests. */
+/** Every store contract over memory, and the whole infrastructure over it, for tests and the UI's browser tests. */
 import { Layer } from "effect";
+import type { Infrastructure } from "../app.ts";
+import { inlineBackground } from "../background.ts";
+import { DEFAULT_LEASE_MS, RunQueueConfig } from "../runQueue.ts";
+import { type SecretCipher, unconfiguredSecretCipher } from "../secretCipher.ts";
 import type { Stores } from "../stores.ts";
 import { memoryAutomationStore } from "./automations.ts";
 import { memoryDeliveryStore } from "./deliveries.ts";
@@ -16,3 +20,17 @@ export const memoryStores: Layer.Layer<Stores> = Layer.mergeAll(
   memorySecretStore,
   memoryDeliveryStore,
 ).pipe(Layer.provide(MemoryTables.layer));
+
+/** Memory stores, inline background work and the given cipher (no key by default). */
+export const memoryInfrastructure = (
+  options: {
+    readonly cipher?: Layer.Layer<SecretCipher>;
+    readonly leaseMs?: number;
+  } = {},
+): Layer.Layer<Infrastructure> =>
+  Layer.mergeAll(
+    memoryStores,
+    options.cipher ?? unconfiguredSecretCipher,
+    inlineBackground,
+    RunQueueConfig.layer(options.leaseMs ?? DEFAULT_LEASE_MS),
+  );

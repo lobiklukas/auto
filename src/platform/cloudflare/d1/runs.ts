@@ -15,8 +15,9 @@ import {
 } from "../../../core/stores.ts";
 import { type Run, Run as RunSchema, RunStorageError } from "../../../domain/Run.ts";
 import { AUTOMATION_COLUMNS, AutomationRow } from "./automations.ts";
+import { HELD_UNDER_LEASE } from "./lease.ts";
 import { type D1Client, d1Query, placeholders } from "./query.ts";
-import { appendStatements, HELD_UNDER_LEASE } from "./runLogs.ts";
+import { appendStatements } from "./runLogs.ts";
 
 const COLUMNS =
   "id, automation_id AS automationId, delivery_id AS deliveryId, status, event, dedupe_key AS dedupeKey, attempt, max_attempts AS maxAttempts, cancel_requested AS cancelRequested, worker_id AS workerId, lease_expires_at AS leaseExpiresAt, exit_code AS exitCode, error, queued_at AS queuedAt, started_at AS startedAt, finished_at AS finishedAt";

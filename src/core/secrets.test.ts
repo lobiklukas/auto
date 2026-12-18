@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import { Effect, Layer, Redacted } from "effect";
-import { coreLive, memoryInfrastructure } from "./app.ts";
+import { coreLive } from "./app.ts";
+import { memoryInfrastructure } from "./memory/index.ts";
 import { Automations } from "./automations.ts";
 import { Secrets } from "./secrets.ts";
 import { SecretStore } from "./stores.ts";

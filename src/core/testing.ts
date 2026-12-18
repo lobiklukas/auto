@@ -9,7 +9,8 @@ import type { Automation } from "../domain/Automation.ts";
 import { MAX_LOG_CHUNKS_PER_REQUEST } from "../domain/Executor.ts";
 import { AutomationId, RunId, SecretId } from "../domain/Ids.ts";
 import type { Run } from "../domain/Run.ts";
-import { coreLive, memoryInfrastructure } from "./app.ts";
+import { coreLive } from "./app.ts";
+import { memoryInfrastructure } from "./memory/index.ts";
 import { DEFAULT_LEASE_MS } from "./runQueue.ts";
 import { webCryptoSecretCipher } from "./secretCipher.ts";
 import {

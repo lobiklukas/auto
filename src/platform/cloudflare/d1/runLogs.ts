@@ -7,6 +7,7 @@ import {
   type RunLogStoreShape,
 } from "../../../core/stores.ts";
 import { LogStream, RunLogChunk, RunStorageError } from "../../../domain/Run.ts";
+import { LEASE_HELD } from "./lease.ts";
 import { type D1Client, type D1Query, type D1Statement, d1Query } from "./query.ts";
 
 const LastSeq = Schema.Struct({ lastSeq: Schema.Int });
@@ -16,12 +17,6 @@ const Appended = Schema.Struct({ lastSeq: Schema.Int, owned: Schema.BooleanFromB
 const StoredChunks = Schema.fromJsonString(
   Schema.Array(Schema.Struct({ stream: LogStream, text: Schema.String, at: Schema.String })),
 );
-
-/** A `runs` condition: `?1` (run id) is running under the lease of `?2` (worker id) and `?3` (attempt). */
-export const HELD_UNDER_LEASE =
-  "id = ?1 AND status = 'running' AND worker_id = ?2 AND attempt = ?3";
-
-const LEASE_HELD = `EXISTS (SELECT 1 FROM runs WHERE ${HELD_UNDER_LEASE})`;
 
 /**
  * One statement appends every chunk (`?4`, a JSON array) after the run's last
