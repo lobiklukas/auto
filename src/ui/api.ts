@@ -3,9 +3,10 @@
  * its response with the domain Schema and turns any failure into `ApiError`.
  */
 import { Context, Effect, Layer, Schema } from "effect";
-import { Automation, AutomationInput } from "../domain/Automation.ts";
-import { AutomationId, RunId } from "../domain/Ids.ts";
-import { Run } from "../domain/Run.ts";
+import { Automation, type AutomationInput } from "../domain/Automation.ts";
+import { HookResponse } from "../domain/Delivery.ts";
+import type { AutomationId, RunId } from "../domain/Ids.ts";
+import { Run, RunLogPage } from "../domain/Run.ts";
 import { apiPaths } from "../routes.ts";
 
 export class ApiError extends Schema.TaggedError<ApiError>()("auto/ui/ApiError", {
@@ -61,7 +62,16 @@ export interface ApiClientService {
   ) => Effect.Effect<{ readonly ok: boolean }, ApiError>;
   readonly listRuns: (automationId?: AutomationId) => Effect.Effect<ReadonlyArray<Run>, ApiError>;
   readonly getRun: (id: RunId) => Effect.Effect<Run, ApiError>;
-  readonly trigger: (automationId: AutomationId, event: unknown) => Effect.Effect<Run, ApiError>;
+  /** Log chunks with `seq > after`. */
+  readonly getRunLogs: (id: RunId, after: number) => Effect.Effect<RunLogPage, ApiError>;
+  readonly cancelRun: (id: RunId) => Effect.Effect<Run, ApiError>;
+  /** A new run with the same event. */
+  readonly retryRun: (id: RunId) => Effect.Effect<Run, ApiError>;
+  /** Fires the hook: the delivery it recorded and the run it queued, if any. */
+  readonly trigger: (
+    automationId: AutomationId,
+    event: unknown,
+  ) => Effect.Effect<HookResponse, ApiError>;
 }
 
 export class ApiClient extends Context.Service<ApiClient, ApiClientService>()("auto/ui/ApiClient") {
@@ -92,14 +102,26 @@ export class ApiClient extends Context.Service<ApiClient, ApiClientService>()("a
           Effect.flatMap((response) => decodeJson(OkResponse, response)),
         ),
       listRuns: (automationId) =>
-        request(apiPaths.runs(automationId)).pipe(
+        request(apiPaths.runs(automationId === undefined ? {} : { automationId })).pipe(
           Effect.flatMap((response) => decodeJson(Schema.Array(Run), response)),
         ),
       getRun: (id) =>
         request(apiPaths.run(id)).pipe(Effect.flatMap((response) => decodeJson(Run, response))),
+      getRunLogs: (id, after) =>
+        request(apiPaths.runLogs(id, { after })).pipe(
+          Effect.flatMap((response) => decodeJson(RunLogPage, response)),
+        ),
+      cancelRun: (id) =>
+        request(apiPaths.runCancel(id), { method: "POST" }).pipe(
+          Effect.flatMap((response) => decodeJson(Run, response)),
+        ),
+      retryRun: (id) =>
+        request(apiPaths.runRetry(id), { method: "POST" }).pipe(
+          Effect.flatMap((response) => decodeJson(Run, response)),
+        ),
       trigger: (automationId, event) =>
         request(apiPaths.hook(automationId), jsonInit("POST", event)).pipe(
-          Effect.flatMap((response) => decodeJson(Run, response)),
+          Effect.flatMap((response) => decodeJson(HookResponse, response)),
         ),
     });
     return Layer.succeed(ApiClient, client);
