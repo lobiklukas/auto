@@ -36,13 +36,42 @@ repository's mirror read-only. A run container is on Docker's default bridge, wh
   pass its own paths to the daemon unchanged. Do not remap these directories in `compose.yml`.
 - **The Docker socket is root on the VM.** The worker needs it (`group_add: DOCKER_GID`), and so do a
   run with `docker: true`, which gets the socket and its group, and every `process` run, which inherits
-  the worker's groups: such a workflow, and anyone who can change its repository, can do anything root
-  can on the VM. Keep `process` and `docker: true` to trusted repositories on a VM that runs nothing
-  else, and give their tokens the narrowest scopes.
+  the worker's groups: such a workflow can do anything root can on the VM, and so can anyone who can
+  change its repository or steer it through its input (an event payload, such as a Sentry issue's text,
+  that the workflow hands to an agent). Keep `process` and `docker: true` to trusted repositories on a
+  VM that runs nothing else, and give their tokens the narrowest scopes.
+- **The network is not isolated.** Every container, a run's or the worker's, has unrestricted egress and
+  can reach the ports of other runs' containers. On a cloud VM it can also reach the metadata server
+  (`169.254.169.254`), which on GCP hands any caller a token of the VM's service account. Create the VM
+  without a service account (`gcloud compute instances create … --no-service-account --no-scopes`), and
+  block the metadata server for containers (the `DOCKER-USER` chain filters container traffic only):
+
+  ```sh
+  sudo tee /etc/systemd/system/auto-block-metadata.service >/dev/null <<'UNIT'
+  [Unit]
+  Description=Block the cloud metadata server for containers
+  After=docker.service
+  Requires=docker.service
+
+  [Service]
+  Type=oneshot
+  RemainAfterExit=yes
+  ExecStart=/bin/sh -c 'iptables -C DOCKER-USER -d 169.254.169.254 -j DROP 2>/dev/null || iptables -I DOCKER-USER -d 169.254.169.254 -j DROP'
+
+  [Install]
+  WantedBy=multi-user.target
+  UNIT
+  sudo systemctl enable --now auto-block-metadata
+  ```
+
+- **One worker per `AUTO_WORKER_ID`.** The janitor takes a container labelled with its own worker id but
+  not held by it for an orphan and removes it, so two live workers with one id remove each other's
+  running containers. Do not scale the `worker` service; a second worker needs a service of its own with
+  another `AUTO_WORKER_ID`.
 - **Cleanup.** When an attempt ends (finished, cancelled, timed out or its lease lost), the worker removes
   the run's containers and every compose project named `auto-<runId>` or `auto-<runId>-<suffix>`, with
   their volumes and networks. At start and every hour, it removes the containers of runs it no longer
-  holds (labels `auto.run` and `auto.worker`, hence the fixed `AUTO_WORKER_ID`). Anything else a
+  holds (labels `auto.run` and `auto.worker`, hence the fixed, unique `AUTO_WORKER_ID`). Anything else a
   `docker: true` workflow starts is its own to remove. A run's state dir, checkout and kept config are
   pruned `AUTO_STATE_RETENTION` (default 7 days) after the run ends. Named cache volumes
   (`auto-cache-<automationId>-<name>`) are kept; remove them with `docker volume rm` when unused. Images
@@ -52,8 +81,9 @@ repository's mirror read-only. A run container is on Docker's default bridge, wh
 
 ## First deploy
 
-On the VM (Docker Engine with the compose plugin, ports 80 and 443 open, `AUTO_DOMAIN` resolving to the VM;
-with no DNS record, `<the VM's IP with dashes>.sslip.io` resolves to the IP, e.g. `35-210-199-209.sslip.io`):
+On the VM (Docker Engine with the compose plugin, the metadata server blocked as above, ports 80 and 443
+open, `AUTO_DOMAIN` resolving to the VM; with no DNS record, `<the VM's IP with dashes>.sslip.io` resolves
+to the IP, e.g. `35-210-199-209.sslip.io`):
 
 ```sh
 git clone <this repository> /opt/auto && cd /opt/auto/deploy/vm

@@ -83,7 +83,11 @@ export default defineConfig({
   them to its own bind mounts. A checkout's git mirror is mounted read-only at its host path too.
 - The container is on Docker's default bridge network: it reaches the host as `host.docker.internal`,
   but not a host name such as the VM deploy's `AUTO_URL` (`http://server:8080`), which only the compose
-  network resolves.
+  network resolves. Its egress is not restricted: the isolation is of files and processes, not of the
+  network (the VM runbook blocks the cloud metadata server).
+- The image needs `sh` (the steps run as `sh -c`) and `tail` (the container idles on `tail -f /dev/null`);
+  with `docker: true` also `stat`, and with `cache` entries `chown`. A distroless or `scratch` image has
+  none of these. The container runs with `no-new-privileges`, so a setuid binary (`sudo`) does not work.
 - When the attempt ends (finish, cancel, timeout, lost lease) the worker removes the run's containers and
   every compose project named `auto-$AUTO_RUN_ID` or `auto-$AUTO_RUN_ID-<suffix>`, with their volumes and
   networks. Name your compose projects that way (`docker compose -p "auto-$AUTO_RUN_ID"`). Containers,

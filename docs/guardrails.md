@@ -16,6 +16,14 @@
   `process` run on that worker (a child process keeps the worker's groups): on a socket-holding worker
   (the VM deploy) only `container` runs without `docker: true` are isolated. A container run's cleanup is
   by label and compose project name, so it never touches another run's resources.
+- That isolation is of files and processes, not of the network. A run container is on Docker's default
+  bridge with unrestricted egress: it reaches the internet, the ports of other runs' containers, and the
+  cloud metadata server (`169.254.169.254`), which on a VM with a service account hands out that
+  account's token. The VM runbook blocks the metadata server for every container; a workflow that must
+  not reach something gets that from the host's firewall, not from auto.
+- Who controls a run is whoever controls its repository and whoever controls its input: an event payload
+  (a Sentry issue's text, a webhook body) that a workflow hands to an agent is untrusted input acting with
+  that run's reach.
 - Nothing a `container` run can write reaches code the worker runs on its host: the git mirror is mounted
   read-only (a checkout is a clone with its own config and hooks), and a run's `auto.config` runs on the
   host only on its first attempt, from the fresh checkout; resumed attempts reuse the decoded copy kept

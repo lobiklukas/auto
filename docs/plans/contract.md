@@ -199,7 +199,8 @@ The `container` runtime runs each attempt in one container (`auto-<runId>-<attem
 `auto.worker=<workerId>`) and `docker exec`s `setup` and `run` into it. Its env starts from `HOME=/tmp` only (not the
 worker's env), then the plain env, the secret bindings and the `AUTO_*` contract, and reaches the container through a
 `0600` `--env-file` in a worker-private temp dir (deleted once the container starts), never argv; a value with a line
-break fails the run. It runs as the worker's `uid:gid` on Docker's default bridge network, with the workspace and
+break fails the run. It runs as the worker's `uid:gid` with `no-new-privileges` on Docker's default bridge network (egress
+not restricted), with the workspace and
 `AUTO_STATE_DIR` bind-mounted read-write and a checkout's mirror read-only, all at their host paths (so `AUTO_WORKDIR`
 and `AUTO_STATE_DIR` hold inside and out). `docker: true` adds the host's Docker socket and its group (asked of the
 daemon once per worker). When the attempt ends for any reason, the worker removes the run's containers and every compose
@@ -308,7 +309,8 @@ The shapes are exclusive: a container config has exactly one of `image` and `doc
 A `dockerfile` (a path inside the repository) is built with its own directory as the context, tagged
 `auto-image:<hash of that directory and the Dockerfile's name>`, and not rebuilt while the directory is unchanged; an
 `image` is pulled when the host lacks it. A `cache` entry is `name:/absolute/path` (the name a letter or digit, then
-letters, digits, `_`, `.` or `-`); the schema refuses anything else.
+letters, digits, `_`, `.` or `-`); the schema refuses anything else. A container's image needs `sh` and `tail` (steps
+run as `sh -c`, the container idles on `tail -f /dev/null`), plus `stat` with `docker: true` and `chown` with `cache`.
 
 `@auto/sdk` also exports `runContext({ event?, env? })`: the `AUTO_*` variables and the event (decoded with an optional
 Schema) as a typed `RunContext`, throwing `RunContextError` when they are missing or malformed. It has no dependency

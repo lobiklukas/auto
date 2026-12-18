@@ -92,7 +92,9 @@ requests, gives in-flight ones 20 s (`REQUEST_DRAIN` in `main.ts`) and backgroun
 - **Isolation is the container, durability the dirs**: a `container` run sees only its checkout and its
   state dir, read-write, and its mirror, read-only, at their host paths (so a workflow driving the host's
   Docker can bind-mount them); both dirs outlive the attempt, so a resumed attempt continues where the
-  last one stopped. The isolation holds only without `docker: true`, and `process` runs have none.
+  last one stopped. The isolation holds only without `docker: true`, and `process` runs have none. It
+  covers files and processes, not the network: a run container has unrestricted egress on Docker's
+  default bridge.
 - **Pull, not push**: the server never calls a worker, so a Worker-hosted API needs no route to the
   executor and a lost worker costs only its lease.
 - **Leases are settled lazily** on every claim, and on a timer on the self-hosted server; the attempt

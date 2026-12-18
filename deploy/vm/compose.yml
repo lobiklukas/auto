@@ -36,7 +36,8 @@ services:
     environment:
       AUTO_URL: http://server:8080
       AUTO_EXECUTOR_TOKEN: ${AUTO_EXECUTOR_TOKEN:?set AUTO_EXECUTOR_TOKEN in .env}
-      # Stable, so the worker's start-up janitor finds the containers of its previous life.
+      # Stable, so the worker's start-up janitor finds the containers of its
+      # previous life, and unique: do not scale this service (see README.md).
       AUTO_WORKER_ID: vm-worker
       AUTO_WORKER_SLOTS: "2"
       AUTO_STATE_RETENTION: ${AUTO_STATE_RETENTION:-7 days}
