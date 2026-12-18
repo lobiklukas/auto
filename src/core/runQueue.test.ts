@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import { Effect } from "effect";
+import { Effect, Redacted } from "effect";
 import { TestClock } from "effect/testing";
 import type { AutomationInput } from "../domain/Automation.ts";
 import { Automations } from "./automations.ts";
@@ -189,7 +189,7 @@ describe("RunQueue", () => {
   it.effect("hands the claimed run its decrypted secrets", () =>
     Effect.gen(function* () {
       const secrets = yield* Secrets;
-      yield* secrets.create({ name: "GH_TOKEN", value: "ghp_secret_value" });
+      yield* secrets.create({ name: "GH_TOKEN", value: Redacted.make("ghp_secret_value") });
       const bound = yield* enqueue({ secrets: [{ secret: "GH_TOKEN", env: "GITHUB_TOKEN" }] });
       expect(yield* claim("w1", 0)).toEqual([]);
 
@@ -197,10 +197,12 @@ describe("RunQueue", () => {
       expect(claimed).toMatchObject({
         run: { status: "running", attempt: 1, workerId: "w1" },
         automation: bound.automation,
-        secrets: [{ env: "GITHUB_TOKEN", value: "ghp_secret_value" }],
         resume: false,
         leaseMs: LEASE_MS,
       });
+      expect(claimed?.secrets.map((secret) => [secret.env, Redacted.value(secret.value)])).toEqual([
+        ["GITHUB_TOKEN", "ghp_secret_value"],
+      ]);
       const listed = yield* secrets.list();
       expect(listed[0]?.lastUsedAt).not.toBeNull();
       expect(listed[0]?.usedBy).toEqual([bound.automation.id]);
@@ -210,7 +212,10 @@ describe("RunQueue", () => {
   it.effect("fails a claimed run whose bound secret no longer exists", () =>
     Effect.gen(function* () {
       const secrets = yield* Secrets;
-      const secret = yield* secrets.create({ name: "GH_TOKEN", value: "ghp_secret_value" });
+      const secret = yield* secrets.create({
+        name: "GH_TOKEN",
+        value: Redacted.make("ghp_secret_value"),
+      });
       const { runs } = yield* enqueue({ secrets: [{ secret: "GH_TOKEN" }] });
       // Bypasses the SecretInUse check, as a concurrent delete could.
       yield* (yield* SecretStore).remove(secret.id);
@@ -233,7 +238,10 @@ describe("RunQueue", () => {
   it.effect("fails only the claimed run that cannot be prepared; the others start", () =>
     Effect.gen(function* () {
       const secrets = yield* Secrets;
-      const secret = yield* secrets.create({ name: "GH_TOKEN", value: "ghp_secret_value" });
+      const secret = yield* secrets.create({
+        name: "GH_TOKEN",
+        value: Redacted.make("ghp_secret_value"),
+      });
       const broken = yield* enqueue({ secrets: [{ secret: "GH_TOKEN" }] });
       const healthy = yield* enqueue();
       // A ciphertext that no longer decrypts makes preparing that run fail.

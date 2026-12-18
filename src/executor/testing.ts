@@ -3,7 +3,7 @@
  * an in-memory `ExecutorClient` that records what the worker reports.
  */
 import { NodeServices } from "@effect/platform-node";
-import { Duration, Effect, FileSystem, Layer, Option, Path, Ref, Schema } from "effect";
+import { Duration, Effect, FileSystem, Layer, Option, Path, Redacted, Ref, Schema } from "effect";
 import { Automation } from "../domain/Automation.ts";
 import type { ClaimedRun, LogChunkInput } from "../domain/Executor.ts";
 import { AutomationId, RunId } from "../domain/Ids.ts";
@@ -82,7 +82,10 @@ export const claimedRun = (options: {
   return {
     run,
     automation,
-    secrets: options.secrets ?? [],
+    secrets: (options.secrets ?? []).map(({ env, value }) => ({
+      env,
+      value: Redacted.make(value),
+    })),
     resume: attempt > 1,
     leaseMs: options.leaseMs ?? 60_000,
   };

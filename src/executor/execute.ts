@@ -4,7 +4,17 @@
  * server. A heartbeat keeps the lease; a requested cancel or a lost lease
  * stops the process (closing its scope kills the process group).
  */
-import { Deferred, Duration, Effect, FileSystem, Option, Path, Schedule, Stream } from "effect";
+import {
+  Deferred,
+  Duration,
+  Effect,
+  FileSystem,
+  Option,
+  Path,
+  Redacted,
+  Schedule,
+  Stream,
+} from "effect";
 import type { ClaimedRun } from "../domain/Executor.ts";
 import { loadAutoConfig } from "./autoConfig.ts";
 import { ExecutorClient, ExecutorClientError, type Outcome } from "./client.ts";
@@ -100,7 +110,7 @@ export const executeRun = Effect.fn("executor.executeRun")(function* (
   const path = yield* Path.Path;
   const { run } = claimed;
 
-  const secrets = claimed.secrets.map((secret) => secret.value);
+  const secrets = claimed.secrets.map((secret) => Redacted.value(secret.value));
   const shipper = yield* makeLogShipper({
     send: (chunks) => client.appendLogs(run, chunks),
     secrets,

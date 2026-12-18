@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import { Effect } from "effect";
+import { Effect, Redacted } from "effect";
 import type { AutomationInput } from "../domain/Automation.ts";
 import { Automations } from "./automations.ts";
 import { Runs } from "./runs.ts";
@@ -36,8 +36,8 @@ describe("Automations", () => {
 
   it.effect("validates secret bindings against the secrets and the plain env", () =>
     Effect.gen(function* () {
-      yield* (yield* Secrets).create({ name: "GH_TOKEN", value: "v" });
-      yield* (yield* Secrets).create({ name: "OTHER", value: "v" });
+      yield* (yield* Secrets).create({ name: "GH_TOKEN", value: Redacted.make("v") });
+      yield* (yield* Secrets).create({ name: "OTHER", value: Redacted.make("v") });
 
       expect(yield* invalid({ ...base, secrets: [{ secret: "NOPE" }] })).toBe(
         "unknown secret: NOPE",
@@ -104,7 +104,7 @@ describe("Automations", () => {
         enabled: false,
       });
       // The patched env alone is fine; with the kept bindings it is not.
-      yield* (yield* Secrets).create({ name: "B", value: "v" });
+      yield* (yield* Secrets).create({ name: "B", value: Redacted.make("v") });
       const bound = yield* automations.patch(created.id, { secrets: [{ secret: "B", env: "C" }] });
       expect(bound.secrets).toEqual([{ secret: "B", env: "C" }]);
       const clash = yield* Effect.flip(

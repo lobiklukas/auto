@@ -15,6 +15,7 @@ import type {
 } from "../domain/Executor.ts";
 import type { RunId } from "../domain/Ids.ts";
 import { LeaseLost, type Run, RunNotFound, type RunStorageError } from "../domain/Run.ts";
+import type { SecretValue } from "../domain/Secret.ts";
 import { Secrets } from "./secrets.ts";
 import { type ClaimedRow, type ExpiredLeases, RunLogStore, RunStore } from "./stores.ts";
 import { isoAfter, nowIso } from "./time.ts";
@@ -49,7 +50,7 @@ export class RunQueue extends Context.Service<RunQueue, RunQueueShape>()("auto/R
 /** The env and value of every binding, or the secret names that have no value. */
 const bindSecrets = (
   bindings: ReadonlyArray<SecretBinding>,
-  values: ReadonlyMap<string, string>,
+  values: ReadonlyMap<string, SecretValue>,
 ): Result.Result<ReadonlyArray<ResolvedSecret>, ReadonlyArray<string>> => {
   const bound: ResolvedSecret[] = [];
   const missing = new Set<string>();

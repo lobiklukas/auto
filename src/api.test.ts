@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import { Effect, Layer, Schema } from "effect";
+import { Effect, Layer, Redacted, Schema } from "effect";
 import { testCore } from "./core/testing.ts";
 import { Automation } from "./domain/Automation.ts";
 import { Delivery, HookResponse } from "./domain/Delivery.ts";
@@ -392,7 +392,11 @@ describe("auto API", () => {
             body: { workerId: "w1", slots: 1 },
           },
         );
-        expect(claimed.runs[0]?.secrets).toEqual([{ env: "GH_TOKEN", value }]);
+        const revealed = claimed.runs[0]?.secrets.map((secret) => ({
+          env: secret.env,
+          value: Redacted.value(secret.value),
+        }));
+        expect(revealed).toEqual([{ env: "GH_TOKEN", value }]);
       }).pipe(Effect.provide(withAuth({ admin: ADMIN, executor: EXECUTOR }))),
   );
 

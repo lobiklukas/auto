@@ -14,6 +14,7 @@ import {
   SecretNotFound,
   SecretStorageError,
   type SecretUpdate,
+  type SecretValue,
 } from "../domain/Secret.ts";
 import { triggerSecretNames } from "../domain/Trigger.ts";
 import { mintSecretId } from "./ids.ts";
@@ -38,7 +39,7 @@ export type SecretsShape = {
   /** Decrypts the named secrets. Unknown names are absent from the result. */
   readonly reveal: (
     names: ReadonlyArray<string>,
-  ) => Effect.Effect<ReadonlyMap<string, string>, SecretStorageError>;
+  ) => Effect.Effect<ReadonlyMap<string, SecretValue>, SecretStorageError>;
   /**
    * Sets the secrets' `lastUsedAt`, once they were actually used: handed to a
    * claimed run, or matched by a hook request.
@@ -140,11 +141,11 @@ const make = Effect.gen(function* () {
   });
 
   const reveal = Effect.fn("Secrets.reveal")(function* (names: ReadonlyArray<string>) {
-    if (names.length === 0) return new Map<string, string>();
+    if (names.length === 0) return new Map<string, SecretValue>();
     const stored = yield* store.getByNames(names);
     const values = yield* Effect.forEach(stored, (secret) =>
       cipher.decrypt(secret).pipe(
-        Effect.map((value): [string, string] => [secret.name, value]),
+        Effect.map((value): [string, SecretValue] => [secret.name, value]),
         Effect.mapError(
           (error) => new SecretStorageError({ message: `secret ${secret.name}: ${error.message}` }),
         ),

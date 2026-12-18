@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import { Effect, Layer } from "effect";
+import { Effect, Layer, Redacted } from "effect";
 import { coreLive, memoryInfrastructure } from "./app.ts";
 import { Automations } from "./automations.ts";
 import { Secrets } from "./secrets.ts";
@@ -14,7 +14,7 @@ describe("Secrets", () => {
       const secrets = yield* Secrets;
       const created = yield* secrets.create({
         name: "API_KEY",
-        value: VALUE,
+        value: Redacted.make(VALUE),
         description: " key ",
       });
       expect(created).toMatchObject({
@@ -30,7 +30,9 @@ describe("Secrets", () => {
       expect(JSON.stringify(stored)).not.toContain(VALUE);
 
       const revealed = yield* secrets.reveal(["API_KEY", "MISSING"]);
-      expect([...revealed]).toEqual([["API_KEY", VALUE]]);
+      expect([...revealed].map(([name, value]) => [name, Redacted.value(value)])).toEqual([
+        ["API_KEY", VALUE],
+      ]);
       expect((yield* secrets.get(created.id)).lastUsedAt).toBeNull();
       yield* secrets.markUsed(["API_KEY"]);
       expect((yield* secrets.get(created.id)).lastUsedAt).not.toBeNull();
@@ -40,17 +42,18 @@ describe("Secrets", () => {
   it.effect("rotates a value, keeps its last use and keeps names unique", () =>
     Effect.gen(function* () {
       const secrets = yield* Secrets;
-      const created = yield* secrets.create({ name: "API_KEY", value: VALUE });
+      const created = yield* secrets.create({ name: "API_KEY", value: Redacted.make(VALUE) });
       yield* secrets.markUsed(["API_KEY"]);
       const used = (yield* secrets.get(created.id)).lastUsedAt;
       expect(used).not.toBeNull();
-      const rotated = yield* secrets.update(created.id, { value: "rotated-value" });
+      const rotated = yield* secrets.update(created.id, { value: Redacted.make("rotated-value") });
       expect(rotated).toMatchObject({ name: "API_KEY", lastUsedAt: used });
-      expect((yield* secrets.reveal(["API_KEY"])).get("API_KEY")).toBe("rotated-value");
+      const revealed = (yield* secrets.reveal(["API_KEY"])).get("API_KEY");
+      expect(revealed === undefined ? undefined : Redacted.value(revealed)).toBe("rotated-value");
 
-      expect((yield* Effect.flip(secrets.create({ name: "API_KEY", value: "x" })))._tag).toBe(
-        "SecretNameTaken",
-      );
+      expect(
+        (yield* Effect.flip(secrets.create({ name: "API_KEY", value: Redacted.make("x") })))._tag,
+      ).toBe("SecretNameTaken");
     }).pipe(Effect.provide(testCore())),
   );
 
@@ -58,8 +61,8 @@ describe("Secrets", () => {
     Effect.gen(function* () {
       const secrets = yield* Secrets;
       const automations = yield* Automations;
-      const bound = yield* secrets.create({ name: "BOUND", value: VALUE });
-      const token = yield* secrets.create({ name: "HOOK_TOKEN", value: "t0ken" });
+      const bound = yield* secrets.create({ name: "BOUND", value: Redacted.make(VALUE) });
+      const token = yield* secrets.create({ name: "HOOK_TOKEN", value: Redacted.make("t0ken") });
       const automation = yield* automations.create({
         name: "uses secrets",
         repo: "examples/hello-auto",
@@ -80,7 +83,9 @@ describe("Secrets", () => {
 
   it.effect("fails clearly when the server has no AUTO_SECRET_KEY", () =>
     Effect.gen(function* () {
-      const error = yield* Effect.flip((yield* Secrets).create({ name: "X", value: "y" }));
+      const error = yield* Effect.flip(
+        (yield* Secrets).create({ name: "X", value: Redacted.make("y") }),
+      );
       expect(error).toMatchObject({
         _tag: "SecretStorageError",
         message: "AUTO_SECRET_KEY is not set on the server",

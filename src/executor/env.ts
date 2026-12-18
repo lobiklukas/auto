@@ -1,5 +1,6 @@
 /** The environment of a workflow process: base env, plain env, secrets, then the `AUTO_*` contract. */
 import type { Runtime } from "@auto/sdk";
+import { Redacted } from "effect";
 import type { ClaimedRun } from "../domain/Executor.ts";
 
 export type WorkflowEnvInput = {
@@ -20,7 +21,7 @@ export const workflowEnv = (input: WorkflowEnvInput): Record<string, string> => 
   const { run, automation, secrets } = input.claimed;
   const env: Record<string, string> = { ...input.baseEnv };
   for (const variable of automation.env) env[variable.key] = variable.value;
-  for (const secret of secrets) env[secret.env] = secret.value;
+  for (const secret of secrets) env[secret.env] = Redacted.value(secret.value);
   return {
     ...env,
     AUTO_EVENT: eventJson(run.event),

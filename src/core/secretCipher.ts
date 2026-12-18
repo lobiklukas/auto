@@ -14,9 +14,14 @@ export class SecretCipherError extends Schema.TaggedError<SecretCipherError>()(
 /** Ciphertext and IV, both base64. */
 export type SealedValue = { readonly ciphertext: string; readonly iv: string };
 
+/** Plaintext is `Redacted` on both sides; only the cipher reads or makes the raw value. */
 export type SecretCipherShape = {
-  readonly encrypt: (plaintext: string) => Effect.Effect<SealedValue, SecretCipherError>;
-  readonly decrypt: (sealed: SealedValue) => Effect.Effect<string, SecretCipherError>;
+  readonly encrypt: (
+    plaintext: Redacted.Redacted<string>,
+  ) => Effect.Effect<SealedValue, SecretCipherError>;
+  readonly decrypt: (
+    sealed: SealedValue,
+  ) => Effect.Effect<Redacted.Redacted<string>, SecretCipherError>;
 };
 
 export class SecretCipher extends Context.Service<SecretCipher, SecretCipherShape>()(
@@ -62,7 +67,9 @@ export const webCryptoSecretCipher = (
           new SecretCipherError({ message: `invalid AUTO_SECRET_KEY: ${messageOf(cause)}` }),
       });
 
-      const encrypt = Effect.fn("SecretCipher.encrypt")(function* (plaintext: string) {
+      const encrypt = Effect.fn("SecretCipher.encrypt")(function* (
+        plaintext: Redacted.Redacted<string>,
+      ) {
         // The IV must come from a CSPRNG, which Effect's Random is not.
         const iv = globalThis.crypto.getRandomValues(new Uint8Array(new ArrayBuffer(IV_BYTES)));
         const sealed = yield* Effect.tryPromise({
@@ -70,7 +77,7 @@ export const webCryptoSecretCipher = (
             globalThis.crypto.subtle.encrypt(
               { name: "AES-GCM", iv },
               key,
-              toBuffer(new TextEncoder().encode(plaintext)),
+              toBuffer(new TextEncoder().encode(Redacted.value(plaintext))),
             ),
           catch: (cause) =>
             new SecretCipherError({ message: `encryption failed: ${messageOf(cause)}` }),
@@ -93,7 +100,7 @@ export const webCryptoSecretCipher = (
               message: "decryption failed (wrong AUTO_SECRET_KEY or corrupted value)",
             }),
         });
-        return new TextDecoder().decode(plain);
+        return Redacted.make(new TextDecoder().decode(plain));
       });
 
       return SecretCipher.of({ encrypt, decrypt });

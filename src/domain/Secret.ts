@@ -11,9 +11,12 @@ export const SecretName = Schema.String.pipe(Schema.check(Schema.isPattern(SECRE
 export type SecretName = typeof SecretName.Type;
 
 const MAX_SECRET_VALUE_CHARS = 65_536;
-const SecretValue = Schema.String.pipe(
-  Schema.check(Schema.isBetweenLength(1, MAX_SECRET_VALUE_CHARS)),
+
+/** A secret's value: a string on the wire, `Redacted` once decoded, so it never shows in logs or errors. */
+export const SecretValue = Schema.RedactedFromValue(
+  Schema.String.pipe(Schema.check(Schema.isBetweenLength(1, MAX_SECRET_VALUE_CHARS))),
 );
+export type SecretValue = typeof SecretValue.Type;
 
 export const Secret = Schema.Struct({
   id: SecretId,

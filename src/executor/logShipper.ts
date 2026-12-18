@@ -3,7 +3,7 @@
  * batches (every `interval` and when its scope closes). Flushes never
  * overlap, so the server numbers the chunks in output order.
  */
-import { type Duration, Effect, Ref, Schedule, type Scope, Semaphore } from "effect";
+import { type Duration, Effect, Ref, Result, Schedule, type Scope, Semaphore } from "effect";
 import { type LogChunkInput, MAX_LOG_CHUNKS_PER_REQUEST } from "../domain/Executor.ts";
 
 export const MASK = "***";
@@ -55,7 +55,7 @@ export const makeLogShipper = (options: {
         for (let start = 0; start < pending.length; start += MAX_LOG_CHUNKS_PER_REQUEST) {
           const batch = pending.slice(start, start + MAX_LOG_CHUNKS_PER_REQUEST);
           const sent = yield* Effect.result(options.send(batch));
-          if (sent._tag === "Failure") {
+          if (Result.isFailure(sent)) {
             yield* Ref.update(buffer, (later) => [...pending.slice(start), ...later]);
             yield* Effect.logWarning("could not ship run logs; will retry", sent.failure);
             return;

@@ -28,8 +28,9 @@ SecretUpdate = { value?: string, description?: string }  // rotate and/or descri
 Errors: SecretNotFound(id) 404, SecretNameTaken(name) 409, SecretInUse(id, usedBy) 409, SecretStorageError 500
 ```
 
-The name and value rules live in the schemas (`SecretName`, the value length), so a body that breaks one is
-`400 InvalidRequest`.
+The name and value rules live in the schemas (`SecretName`, `SecretValue`), so a body that breaks one is
+`400 InvalidRequest`. `SecretValue` is a string on the wire and `Redacted` once decoded (in `SecretInput`,
+`SecretUpdate` and a claim's secrets); only the cipher, the token check and the worker's env and masking unwrap it.
 
 Stored as `secrets(id, name UNIQUE, description, ciphertext, iv, created_at, updated_at, last_used_at)`. The
 encryption is AES-256-GCM with the key from `AUTO_SECRET_KEY` (base64, 32 bytes), behind a `SecretCipher` service

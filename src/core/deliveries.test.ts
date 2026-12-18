@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import { Effect, Layer } from "effect";
+import { Effect, Layer, Redacted } from "effect";
 import type { AutomationInput } from "../domain/Automation.ts";
 import { RunStorageError } from "../domain/Run.ts";
 import { Automations } from "./automations.ts";
@@ -113,7 +113,7 @@ describe("Deliveries", () => {
   it.effect("checks the http token and records a rejected delivery without its body", () =>
     Effect.gen(function* () {
       const secrets = yield* Secrets;
-      const secret = yield* secrets.create({ name: "HOOK_TOKEN", value: "letmein" });
+      const secret = yield* secrets.create({ name: "HOOK_TOKEN", value: Redacted.make("letmein") });
       const { deliveries, receive } = yield* setup({
         trigger: { kind: "http", tokenSecret: "HOOK_TOKEN" },
       });
@@ -188,8 +188,8 @@ describe("Deliveries", () => {
   it.effect("rejects sentry deliveries until the sentry trigger is implemented", () =>
     Effect.gen(function* () {
       const secrets = yield* Secrets;
-      yield* secrets.create({ name: "SENTRY_CLIENT_SECRET", value: "c" });
-      yield* secrets.create({ name: "SENTRY_AUTH_TOKEN", value: "t" });
+      yield* secrets.create({ name: "SENTRY_CLIENT_SECRET", value: Redacted.make("c") });
+      yield* secrets.create({ name: "SENTRY_AUTH_TOKEN", value: Redacted.make("t") });
       const { receive } = yield* setup({
         trigger: {
           kind: "sentry",

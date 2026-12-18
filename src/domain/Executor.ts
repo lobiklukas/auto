@@ -7,6 +7,7 @@ import { Schema } from "effect";
 import { Automation } from "./Automation.ts";
 import { Timestamp } from "./Ids.ts";
 import { FinishStatus, LogStream, Run } from "./Run.ts";
+import { SecretValue } from "./Secret.ts";
 
 export const WorkerId = Schema.String.pipe(Schema.check(Schema.isBetweenLength(1, 200)));
 
@@ -30,7 +31,7 @@ export type ClaimRequest = typeof ClaimRequest.Type;
 /** A secret binding resolved and decrypted at claim time; never stored by the worker. */
 export const ResolvedSecret = Schema.Struct({
   env: Schema.String,
-  value: Schema.String,
+  value: SecretValue,
 });
 export type ResolvedSecret = typeof ResolvedSecret.Type;
 

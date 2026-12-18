@@ -3,7 +3,7 @@
  * response. With `tokenSecret` set, the request must carry that secret's value
  * as `?token=` or the `X-Auto-Token` header.
  */
-import { Effect } from "effect";
+import { Effect, Redacted } from "effect";
 import { HookRejected, TriggerFailed } from "../../domain/Delivery.ts";
 import type { HttpTrigger } from "../../domain/Trigger.ts";
 import { constantTimeEqual } from "../constantTime.ts";
@@ -33,7 +33,7 @@ export const makeHttpTriggerHandler = Effect.gen(function* () {
     }
     const presented = request.query["token"] ?? request.headers[TOKEN_HEADER];
     if (presented === undefined) return yield* new HookRejected({ message: "token required" });
-    if (!constantTimeEqual(presented, expected)) {
+    if (!constantTimeEqual(presented, Redacted.value(expected))) {
       return yield* new HookRejected({ message: "invalid token" });
     }
     yield* secrets
