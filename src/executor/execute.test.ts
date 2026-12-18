@@ -141,6 +141,23 @@ describe("executeRun", () => {
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
+  it.live("masks secret values in the error it finishes with", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "auto-missing-" });
+      const calls = yield* execute(
+        claimedRun({
+          repo: `${root}/clone-of-tok-secret-1`,
+          secrets: [{ env: "TOKEN", value: "tok-secret-1" }],
+        }),
+      );
+      const [finish] = finishes(calls);
+      expect(finish?.outcome.status).toBe("failed");
+      expect(finish?.outcome.error).toContain("clone-of-***");
+      expect(finish?.outcome.error).not.toContain("tok-secret-1");
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
   it.live("reports a non-zero exit and a failed setup as failed runs", () =>
     Effect.gen(function* () {
       const failing = yield* workflowRepo({ run: "echo bad; exit 4" });

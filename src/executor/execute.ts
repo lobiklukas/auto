@@ -11,7 +11,7 @@ import type { FinishStatus } from "../domain/Run.ts";
 import { loadAutoConfig } from "./autoConfig.ts";
 import { ExecutorClient } from "./client.ts";
 import { workflowEnv } from "./env.ts";
-import { type LogShipper, makeLogShipper } from "./logShipper.ts";
+import { type LogShipper, makeLogShipper, maskSecrets } from "./logShipper.ts";
 import { type ProcessSpec, type RuntimeAdapter, Runtimes } from "./runtime.ts";
 import { ExecutorSettings, PORTS_PER_SLOT } from "./settings.ts";
 import { Workspaces } from "./workspace.ts";
@@ -121,9 +121,10 @@ export const executeRun = Effect.fn("executor.executeRun")(function* (
 
   yield* Effect.scoped(
     Effect.gen(function* () {
+      const secrets = claimed.secrets.map((secret) => secret.value);
       const shipper = yield* makeLogShipper({
         send: (chunks) => client.appendLogs(run.id, chunks),
-        secrets: claimed.secrets.map((secret) => secret.value),
+        secrets,
         intervalMs: settings.logFlushMs,
       });
       const stop = yield* Deferred.make<"cancelled" | "lost">();
@@ -168,7 +169,9 @@ export const executeRun = Effect.fn("executor.executeRun")(function* (
         return;
       }
       const outcome: Outcome =
-        result === "cancelled" ? { status: "cancelled", exitCode: null, error: null } : result;
+        result === "cancelled"
+          ? { status: "cancelled", exitCode: null, error: null }
+          : { ...result, error: result.error === null ? null : maskSecrets(result.error, secrets) };
       if (result === "cancelled") yield* systemLine(shipper, "cancelled on request");
       yield* shipper.flush;
       yield* client.finish(run.id, outcome).pipe(
