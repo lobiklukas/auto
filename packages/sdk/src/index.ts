@@ -57,6 +57,19 @@ export const ContainerResources = Schema.Struct({
 export type ContainerResources = typeof ContainerResources.Type;
 
 /**
+ * A named cache volume, `"name:/absolute/path"`: the name a letter or digit
+ * then letters, digits, `_`, `.` or `-`; the path without `:` or `,` (docker's
+ * mount syntax).
+ */
+export const CacheEntry = Schema.String.pipe(
+  Schema.check(
+    Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9_.-]*:\/[^:,]*$/, {
+      message: 'a cache entry is "name:/absolute/path"',
+    }),
+  ),
+);
+
+/**
  * The typed contract of `.auto/auto.config.ts`.
  *
  * - `runtime`    the tier the author requires (required, never inferred)
@@ -78,7 +91,7 @@ export const AutoConfig = Schema.Struct({
   dockerfile: Schema.optional(Schema.String),
   resources: Schema.optional(ContainerResources),
   docker: Schema.optional(Schema.Boolean),
-  cache: Schema.optional(Schema.Array(Schema.String)),
+  cache: Schema.optional(Schema.Array(CacheEntry)),
 }).pipe(
   Schema.check(
     Schema.makeFilter((config: { runtime: Runtime; image?: unknown; dockerfile?: unknown }) =>

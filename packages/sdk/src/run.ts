@@ -3,6 +3,7 @@
  * object, for a workflow that wants them decoded. Optional: the env contract
  * works without the SDK.
  */
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { Runtime } from "./runtime.ts";
 
@@ -76,22 +77,18 @@ export function runContext(
     readonly env?: Readonly<Record<string, string | undefined>>;
   } = {},
 ): RunContext {
-  const decode = <A>(what: string, run: () => A): A => {
-    try {
-      return run();
-    } catch (error) {
-      throw new RunContextError({
-        message: `invalid ${what}: ${error instanceof Error ? error.message : String(error)}`,
-      });
+  const decode = <S extends EventSchema>(what: string, schema: S, input: unknown): S["Type"] => {
+    const result = Schema.decodeUnknownResult(schema, { errors: "all" })(input);
+    if (Result.isFailure(result)) {
+      throw new RunContextError({ message: `invalid ${what}: ${result.failure.message}` });
     }
+    return result.success;
   };
-  const env = decode("run env", () =>
-    Schema.decodeUnknownSync(RunEnv)(options.env ?? process.env, { errors: "all" }),
-  );
-  const event = decode("AUTO_EVENT", () =>
-    Schema.decodeUnknownSync(Schema.fromJsonString(options.event ?? Schema.Unknown))(
-      env.AUTO_EVENT,
-    ),
+  const env = decode("run env", RunEnv, options.env ?? process.env);
+  const event = decode(
+    "AUTO_EVENT",
+    Schema.fromJsonString(options.event ?? Schema.Unknown),
+    env.AUTO_EVENT,
   );
   return {
     runId: env.AUTO_RUN_ID,
