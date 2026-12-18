@@ -25,9 +25,8 @@ export const runStateDir = (path: Path.Path, stateRoot: string, runId: RunId): s
 export const runCheckoutDir = (path: Path.Path, stateRoot: string, runId: RunId): string =>
   path.join(stateRoot, CHECKOUTS_DIR, runId);
 
-/** A checkout being made, renamed to the run's checkout dir once complete. */
-export const runPartialCheckoutDir = (path: Path.Path, stateRoot: string, runId: RunId): string =>
-  `${runCheckoutDir(path, stateRoot, runId)}${PARTIAL_SUFFIX}`;
+/** Where `dir` is made before it is renamed into place, so `dir` exists only once complete. */
+export const partialDirOf = (dir: string): string => `${dir}${PARTIAL_SUFFIX}`;
 
 /** The run a dir under the state root belongs to by its name: `<runId>` or `<runId>.partial`. */
 export const runOfDirName = (name: string): string =>

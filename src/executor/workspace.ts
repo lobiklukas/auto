@@ -10,7 +10,7 @@ import type { Automation } from "../domain/Automation.ts";
 import type { ClaimedRun } from "../domain/Executor.ts";
 import type { Run } from "../domain/Run.ts";
 import { type MirrorError, Mirrors } from "./mirrors.ts";
-import { runCheckoutDir, runPartialCheckoutDir } from "./runDirs.ts";
+import { runCheckoutDir } from "./runDirs.ts";
 import { ExecutorSettings } from "./settings.ts";
 
 export class WorkspaceError extends Schema.TaggedError<WorkspaceError>()("WorkspaceError", {
@@ -79,7 +79,6 @@ export const WorkspacesLive: Layer.Layer<
         repo: automation.repo,
         ref: automation.ref,
         dir,
-        partialDir: runPartialCheckoutDir(path, settings.stateRoot, run.id),
         token: gitTokenOf(secrets),
       });
       return { dir, mirrorDir };

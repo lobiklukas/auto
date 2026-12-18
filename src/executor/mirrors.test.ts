@@ -60,7 +60,6 @@ describe("Mirrors", { timeout: 30_000 }, () => {
               repo: server.url,
               ref: null,
               dir: `${root}/state/checkouts/run_0000000000000000000000000a`,
-              partialDir: `${root}/state/checkouts/run_0000000000000000000000000a.partial`,
               token: Redacted.make("tok-secret-1"),
             })
             .pipe(Effect.flip);
@@ -101,7 +100,6 @@ describe("Mirrors", { timeout: 30_000 }, () => {
             repo: repo.url,
             ref: null,
             dir,
-            partialDir: `${dir}.partial`,
             token: undefined,
           })
           .pipe(Effect.andThen(Deferred.succeed(done, undefined)), Effect.forkScoped);
@@ -135,7 +133,6 @@ describe("Mirrors", { timeout: 30_000 }, () => {
                 repo: repo.url,
                 ref: "v1",
                 dir,
-                partialDir: `${dir}.partial`,
                 token: undefined,
               }),
             { concurrency: "unbounded" },
@@ -164,7 +161,6 @@ describe("Mirrors", { timeout: 30_000 }, () => {
             repo: repo.url,
             ref: null,
             dir: first,
-            partialDir: `${first}.partial`,
             token: undefined,
           });
           // The remote's default branch checked out, and a branch of the run's own with a commit.
@@ -179,7 +175,6 @@ describe("Mirrors", { timeout: 30_000 }, () => {
             repo: repo.url,
             ref: "main",
             dir: second,
-            partialDir: `${second}.partial`,
             token: undefined,
           });
           expect((yield* fs.readFileString(`${second}/version`)).trim()).toBe("3");
@@ -187,5 +182,24 @@ describe("Mirrors", { timeout: 30_000 }, () => {
           expect((yield* fs.readFileString(`${first}/version`)).trim()).toBe("fix");
         }),
       ).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("never lets a mirror gc, even one a crash left right after its init", () =>
+    withMirrors((mirrors, root) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const repo = yield* gitRepo;
+        const mirrorDir = mirrors.mirrorDirOf(repo.url);
+        yield* fs.makeDirectory(`${root}/mirrors`, { recursive: true });
+        yield* sh(`${root}/mirrors`, `git init --bare --quiet ${mirrorDir}`);
+        yield* mirrors.checkout({
+          repo: repo.url,
+          ref: null,
+          dir: `${root}/state/checkouts/run_0000000000000000000000000a`,
+          token: undefined,
+        });
+        expect(yield* sh(mirrorDir, "git config gc.auto")).toBe("0");
+      }),
+    ).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });

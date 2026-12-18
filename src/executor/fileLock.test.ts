@@ -1,10 +1,9 @@
 import { NodeServices } from "@effect/platform-node";
 import { describe, expect, it } from "@effect/vitest";
-import { Deferred, Duration, Effect, Exit, Fiber, FileSystem, Option } from "effect";
+import { Clock, Deferred, Duration, Effect, Exit, Fiber, FileSystem, Option } from "effect";
 import { TestClock } from "effect/testing";
-import { type LockHolder, withFileLock } from "./fileLock.ts";
+import { withFileLock } from "./fileLock.ts";
 
-const ME: LockHolder = { workerId: "vm-worker", process: "this-process" };
 const STALE_AFTER = Duration.minutes(2);
 /** A plausible wall clock, so lock files written now are not taken for older than the test clock. */
 const NOW = Date.UTC(2026, 0, 10);
@@ -13,21 +12,22 @@ const lockDir = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   yield* TestClock.setTime(NOW);
   const dir = yield* fs.makeTempDirectoryScoped({ prefix: "auto-lock-" });
-  return { fs, path: `${dir}/mirror.lock` };
+  return { fs, dir, path: `${dir}/mirror.lock` };
 });
 
-/** A lock file held by `holder`, last refreshed at `at`. */
-const heldBy = (fs: FileSystem.FileSystem, path: string, holder: LockHolder, at: number) =>
+/** A lock file another holder made, last refreshed at `at`. */
+const heldElsewhere = (fs: FileSystem.FileSystem, path: string, at: number) =>
   fs
-    .writeFileString(path, `${holder.workerId}\n${holder.process}\n`)
+    .writeFileString(path, "elsewhere\n")
     .pipe(Effect.andThen(fs.utimes(path, new Date(at), new Date(at))));
+
+const WAIT_AT_MOST = Duration.minutes(30);
 
 const locked = <A, E, R>(path: string, effect: Effect.Effect<A, E, R>) =>
   withFileLock({
     path,
-    holder: ME,
     staleAfter: STALE_AFTER,
-    waitAtMost: Duration.minutes(30),
+    waitAtMost: WAIT_AT_MOST,
     onFailure: (reason) => new Error(reason),
     effect,
   });
@@ -47,39 +47,47 @@ describe("withFileLock", () => {
   it.effect("waits for a live holder, and the wait can be interrupted", () =>
     Effect.gen(function* () {
       const { fs, path } = yield* lockDir;
-      yield* heldBy(fs, path, { workerId: "other", process: "p" }, NOW);
+      yield* heldElsewhere(fs, path, NOW);
       const fiber = yield* locked(path, Effect.void).pipe(Effect.forkScoped);
       yield* advance(Duration.seconds(10));
       expect(fiber.pollUnsafe()).toBeUndefined();
       const exit = yield* Fiber.interrupt(fiber).pipe(Effect.andThen(Fiber.await(fiber)));
       expect(Exit.hasInterrupts(exit)).toBe(true);
-      expect(yield* fs.readFileString(path)).toBe("other\np\n");
+      expect(yield* fs.readFileString(path)).toBe("elsewhere\n");
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
   it.effect("takes over a lock its holder stopped refreshing", () =>
     Effect.gen(function* () {
-      const { fs, path } = yield* lockDir;
-      yield* heldBy(
-        fs,
-        path,
-        { workerId: "other", process: "p" },
-        NOW - Duration.toMillis(STALE_AFTER) - 1,
-      );
+      const { fs, dir, path } = yield* lockDir;
+      yield* heldElsewhere(fs, path, NOW - Duration.toMillis(STALE_AFTER) - 1);
       const fiber = yield* locked(path, fs.readFileString(path)).pipe(Effect.forkScoped);
       yield* advance(Duration.seconds(1));
-      expect(yield* Fiber.join(fiber)).toBe("vm-worker\nthis-process\n");
+      expect(yield* Fiber.join(fiber)).not.toBe("elsewhere\n");
       expect(yield* fs.exists(path)).toBe(false);
+      expect(yield* fs.readDirectory(dir)).toEqual([]);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
-  it.effect("takes over at once a lock of this worker's earlier process", () =>
+  it.effect("gives up on a live holder after waitAtMost", () =>
     Effect.gen(function* () {
       const { fs, path } = yield* lockDir;
-      yield* heldBy(fs, path, { workerId: ME.workerId, process: "before-the-restart" }, NOW);
-      const fiber = yield* locked(path, Effect.succeed("held")).pipe(Effect.forkScoped);
-      yield* advance(Duration.seconds(1));
-      expect(yield* Fiber.join(fiber)).toBe("held");
+      yield* heldElsewhere(fs, path, NOW);
+      const fiber = yield* locked(path, Effect.void).pipe(Effect.flip, Effect.forkScoped);
+      // The holder keeps refreshing its lock.
+      yield* Effect.forEach(
+        Array.from({ length: 31 }),
+        () =>
+          Clock.currentTimeMillis.pipe(
+            Effect.flatMap((now) => fs.utimes(path, new Date(now), new Date(now))),
+            Effect.andThen(advance(Duration.minutes(1))),
+          ),
+        { discard: true },
+      );
+      expect((yield* Fiber.join(fiber)).message).toBe(
+        `${path} is still locked after ${Duration.format(WAIT_AT_MOST)}`,
+      );
+      expect(yield* fs.readFileString(path)).toBe("elsewhere\n");
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
@@ -100,10 +108,10 @@ describe("withFileLock", () => {
       );
 
       // Another worker took it over meanwhile (this one looked dead): its lock stays.
-      yield* fs.writeFileString(path, "other\np\n");
+      yield* fs.writeFileString(path, "elsewhere\n");
       yield* Deferred.succeed(release, undefined);
       yield* Fiber.join(fiber);
-      expect(yield* fs.readFileString(path)).toBe("other\np\n");
+      expect(yield* fs.readFileString(path)).toBe("elsewhere\n");
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });
