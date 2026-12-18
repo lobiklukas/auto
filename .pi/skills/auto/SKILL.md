@@ -58,10 +58,33 @@ repeat the step.
 6. **Fire**: `auto trigger <automation> --event <file>` posts the body byte for byte and prints the
    delivery and the queued run. When the trigger has a secret, add `--secret-env VAR` with its value in
    `$VAR`: an `http` trigger's `tokenSecret` is sent as `X-Auto-Token`; a Sentry trigger's client secret
-   signs the body as Sentry does. Until the server's Sentry trigger lands, every Sentry hook is answered
-   401 and its delivery is `rejected`, however correct the signature: do not debug the signature then. To re-evaluate a body already received: `auto deliveries replay <dlv_…>`.
+   signs the body as Sentry does (as an `issue` webhook). A Sentry hook answers `pending` with no run: it
+   is evaluated after the answer, so read the outcome with `auto deliveries get <dlv_…>`. To re-evaluate
+   a body already received: `auto deliveries replay <dlv_…>`.
 7. **Watch**: `auto runs wait <run_…>` (exit code = outcome), then `auto runs logs <run_…>`; or
    `auto runs logs <run_…> -f` to stream until the run ends. Done when `runs wait` exits 0.
+
+## A Sentry automation
+
+1. `auto init <repo> --auto-dir .auto/sentry-fix --template sentry-fix`, then edit its `automation.json`:
+   `trigger.filters` (`on`, `projects` globs, `environments`, `tags`, `levels`, `unhandledOnly`,
+   `minEvents`; a filter left out matches everything) and `trigger.baseUrl` (default `https://sentry.io`;
+   a region such as `https://de.sentry.io`, or a stand-in server when testing).
+2. In Sentry: Settings → Developer Settings → Custom Integrations → Create New Integration → Internal
+   Integration. Webhook URL `https://<server>/hooks/<automation id>`; under Webhooks check `issue`;
+   permissions Issue & Event: Read & Write. Save, then copy the Client Secret and create a token.
+3. `printf %s "$CLIENT_SECRET" | auto secrets set SENTRY_CLIENT_SECRET` and
+   `printf %s "$TOKEN" | auto secrets set SENTRY_AUTH_TOKEN` (the names the spec's trigger uses), then
+   `auto automations apply -f …/automation.json`. Get the id for the webhook URL from its output.
+4. Test without Sentry: `SENTRY_CLIENT_SECRET=… auto trigger <automation> --event …/sentry-webhook.json
+   --secret-env SENTRY_CLIENT_SECRET` (the sample's issue id must exist in your Sentry), then
+   `auto deliveries list --automation <automation>`: `accepted` with a `runId`, or `ignored` with the
+   filter that said no (`levels: warning is not one of error, fatal`), or `failed` with Sentry's answer
+   (a 401 or 404 there means the token or the issue id; fix it and `auto deliveries replay <dlv_…>`).
+   Repeated webhooks for one issue share one run (`dedupeKey` `sentry:<issueId>`).
+
+The run's `AUTO_EVENT` is `{ source: "sentry", issueId, shortId, project, url, environment, release, tags,
+title, culprit, level }`.
 
 ## When a step fails
 

@@ -126,6 +126,36 @@ queued ──claim──▶ running ──finish──▶ succeeded | failed | c
 - `GET /api/runs/:id/logs?after=<seq>` reads logs while the run is going; `POST /api/runs/:id/cancel`
   and `POST /api/runs/:id/retry` cancel and retry.
 
+## Sentry trigger
+
+An automation with a `sentry` trigger starts one run per Sentry issue. Sentry signs each webhook with
+the integration's client secret; the hook checks `Sentry-Hook-Signature`, answers `202` with a `pending`
+delivery at once (Sentry waits about a second), then reads the issue and its latest event from Sentry's
+API, applies the trigger's filters and queues a run (`dedupeKey` `sentry:<issueId>`, so repeated webhooks
+for an issue share it) or records why it did not. It acts on `issue` webhooks (`created`, and `unresolved`
+as a regression) and on `event_alert` (an alert rule's notification); every other webhook is recorded as
+`ignored` with the reason.
+
+To set it up (the CLI way is in [`.pi/skills/auto/SKILL.md`](.pi/skills/auto/SKILL.md)):
+
+1. Create the automation (UI: **New automation** → Trigger: Sentry; or `auto automations apply`) and note
+   its id. Its filters: `on` (new issues, regressions), `projects` (globs such as `pat-*`),
+   `environments`, `tags` (every key must match, any of its values), `levels`, `unhandledOnly`,
+   `minEvents`. `baseUrl` is `https://sentry.io` unless set (a region, or a self-hosted Sentry).
+2. In Sentry, **Settings → Developer Settings → Custom Integrations → Create New Integration → Internal
+   Integration**: Webhook URL `https://<your server>/hooks/<automation id>`, under **Webhooks** check
+   `issue`, and permissions **Issue & Event: Read & Write** (write lets a workflow comment back). Save.
+3. Store the integration's **Client Secret** and a token it issues as auto secrets (UI **Secrets**, or
+   `auto secrets set`), named as the trigger's `clientSecret` and `authToken` (e.g.
+   `SENTRY_CLIENT_SECRET`, `SENTRY_AUTH_TOKEN`). Bind the token to the automation too if the workflow
+   calls Sentry itself.
+4. The **Deliveries** page (or `auto deliveries list`) shows each webhook: `accepted` with its run,
+   `ignored` with the filter that said no (`levels: warning is not one of error, fatal`), `rejected` for
+   a bad signature, `failed` when Sentry's API could not be read (replay it once fixed).
+
+The run's `AUTO_EVENT` is `{ source: "sentry", issueId, shortId, project, url, environment, release,
+tags, title, culprit, level }`.
+
 ## The `auto` CLI
 
 `src/cli/` is a command-line client of the same API (for coding agents and people), plus a local runner
@@ -197,7 +227,7 @@ Fields the spec leaves out get their defaults, so a spec describes the whole aut
 | `src/platform/bun/`        | Self-hosted Bun server: API + built UI, SQLite, background fibers, lease-expiry timer                   |
 | `src/client/`              | `AutoClient`: the typed API client over `effect/http` `HttpClient`, shared by the UI and the CLI        |
 | `src/cli/`                 | The `auto` CLI (Effect CLI): commands in `commands/`, local runs on the executor's modules              |
-| `src/ui/`                  | Effect UI app: automations, runs with live logs, cancel and retry                                       |
+| `src/ui/`                  | Effect UI app: automations and their form, runs with live logs, secrets, deliveries, login              |
 | `packages/sdk/`            | `@auto/sdk` — `defineConfig`, the config schema and `runContext()`                                      |
 | `packages/sandbox*`        | Kept sandbox runtime seam (`SandboxRuntime`, in-process and Kubernetes implementations)                 |
 | `migrations/`              | SQL migrations (applied by Alchemy to D1, and by the Bun server to SQLite at boot)                      |
