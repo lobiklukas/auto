@@ -35,18 +35,19 @@ export const makeSentryTriggerHandler = Effect.gen(function* () {
     return value;
   });
 
-  const markUsed = (name: string) =>
+  const markUsed = Effect.fn("SentryTrigger.markUsed")((name: string) =>
     secrets
       .markUsed([name])
-      .pipe(Effect.mapError((error) => new TriggerFailed({ message: error.message })));
+      .pipe(Effect.mapError((error) => new TriggerFailed({ message: error.message }))),
+  );
 
   const verify: TriggerHandler<SentryTrigger>["verify"] = Effect.fn("SentryTrigger.verify")(
     function* ({ trigger, request }) {
-      const clientSecret = yield* reveal(trigger.clientSecret);
       const signature = request.headers[SENTRY_SIGNATURE_HEADER];
       if (signature === undefined) {
         return yield* new HookRejected({ message: "Sentry-Hook-Signature required" });
       }
+      const clientSecret = yield* reveal(trigger.clientSecret);
       const valid = yield* verifySentrySignature(
         Redacted.value(clientSecret),
         request.rawBody,
@@ -92,6 +93,5 @@ export const makeSentryTriggerHandler = Effect.gen(function* () {
     },
   );
 
-  const handler: TriggerHandler<SentryTrigger> = { evaluation: "async", verify, evaluate };
-  return handler;
+  return { evaluation: "async", verify, evaluate } satisfies TriggerHandler<SentryTrigger>;
 });

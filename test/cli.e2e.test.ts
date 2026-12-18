@@ -24,6 +24,7 @@ import { createServer, type ServerResponse } from "node:http";
 import { fileURLToPath } from "node:url";
 import { apiRoutes } from "../src/api.ts";
 import { ErrorOutput, jsonLinesOf, jsonOf, type CliResult } from "../src/cli/testing.ts";
+import { fetchSentryApi } from "../src/core/sentryApi.ts";
 import { testCore } from "../src/core/testing.ts";
 import { Automation } from "../src/domain/Automation.ts";
 import { Delivery, HookResponse } from "../src/domain/Delivery.ts";
@@ -50,7 +51,10 @@ const serverLayer = HttpRouter.serve(apiRoutes, {
 }).pipe(
   Layer.provideMerge(NodeHttpServer.layer(createServer, { port: 0, host: "127.0.0.1" })),
   Layer.provide(
-    Layer.mergeAll(testCore(), apiAuthLayer({ admin: ADMIN_TOKEN, executor: EXECUTOR_TOKEN })),
+    Layer.mergeAll(
+      testCore({ sentryApi: fetchSentryApi }),
+      apiAuthLayer({ admin: ADMIN_TOKEN, executor: EXECUTOR_TOKEN }),
+    ),
   ),
 );
 

@@ -133,7 +133,7 @@ the integration's client secret; the hook checks `Sentry-Hook-Signature`, answer
 delivery at once (Sentry waits about a second), then reads the issue and its latest event from Sentry's
 API, applies the trigger's filters and queues a run (`dedupeKey` `sentry:<issueId>`, so repeated webhooks
 for an issue share it) or records why it did not. It acts on `issue` webhooks (`created`, and `unresolved`
-as a regression) and on `event_alert` (an alert rule's notification); every other webhook is recorded as
+of a regressed issue as a regression; an issue unresolved by hand is ignored) and on `event_alert` (an alert rule's notification); every other webhook is recorded as
 `ignored` with the reason.
 
 To set it up (the CLI way is in [`.pi/skills/auto/SKILL.md`](.pi/skills/auto/SKILL.md)):

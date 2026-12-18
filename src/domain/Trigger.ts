@@ -25,7 +25,7 @@ export const SentryLevel = Schema.Literals(["debug", "info", "warning", "error",
 export type SentryLevel = typeof SentryLevel.Type;
 
 export const SentryFilters = Schema.Struct({
-  /** `regression` = `issue.unresolved` for a regressed issue. */
+  /** `regression` = `issue.unresolved` of a regressed issue (substatus `regressed`). */
   on: Schema.Array(SentryIssueEvent).pipe(
     Schema.withDecodingDefaultKey(Effect.succeed<ReadonlyArray<SentryIssueEvent>>(["created"])),
   ),
@@ -42,6 +42,18 @@ export type SentryFilters = typeof SentryFilters.Type;
 
 export const DEFAULT_SENTRY_BASE_URL = "https://sentry.io";
 
+/** An http(s) origin, with an optional path: `http:` is allowed for a self-hosted Sentry on a private network. */
+const SENTRY_BASE_URL_PATTERN = /^https?:\/\/[^\s/?#]+(\/[^\s?#]*)?$/;
+
+/** Where Sentry's API is, e.g. `https://de.sentry.io` or a self-hosted Sentry. */
+export const SentryBaseUrl = Schema.Trim.pipe(
+  Schema.check(
+    Schema.isPattern(SENTRY_BASE_URL_PATTERN, {
+      message: "baseUrl must be an http(s) URL, e.g. https://sentry.io",
+    }),
+  ),
+);
+
 export const SentryTrigger = Schema.Struct({
   kind: Schema.Literal("sentry"),
   /** The Internal Integration's client secret: verifies `Sentry-Hook-Signature`. */
@@ -49,7 +61,7 @@ export const SentryTrigger = Schema.Struct({
   /** A Sentry API token: reads the latest event for the filters. */
   authToken: SecretName,
   /** Default `https://sentry.io`. */
-  baseUrl: Schema.optional(Schema.String),
+  baseUrl: Schema.optional(SentryBaseUrl),
   filters: SentryFilters,
 });
 export type SentryTrigger = typeof SentryTrigger.Type;

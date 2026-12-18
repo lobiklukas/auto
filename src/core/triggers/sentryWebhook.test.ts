@@ -4,14 +4,32 @@ import issueCreated from "./fixtures/sentry-webhook-issue-created.json" with { t
 import { classifySentryWebhook, SentryWebhook } from "./sentryWebhook.ts";
 
 const withAction = (action: string) => ({ ...issueCreated, action });
+const unresolved = (substatus?: string) => ({
+  ...issueCreated,
+  action: "unresolved",
+  data: { issue: { ...issueCreated.data.issue, substatus } },
+});
 
 describe("classifySentryWebhook", () => {
-  it("reads issue.created as created and issue.unresolved as a regression", () => {
+  it("reads issue.created as created, and issue.unresolved of a regressed issue as a regression", () => {
     expect(classifySentryWebhook("issue", issueCreated)).toEqual(
       SentryWebhook.Issue({ issueId: "7904415565", on: "created" }),
     );
-    expect(classifySentryWebhook("issue", withAction("unresolved"))).toEqual(
+    expect(classifySentryWebhook("issue", unresolved("regressed"))).toEqual(
       SentryWebhook.Issue({ issueId: "7904415565", on: "regression" }),
+    );
+  });
+
+  it("skips an issue someone unresolved by hand", () => {
+    expect(classifySentryWebhook("issue", unresolved("ongoing"))).toEqual(
+      SentryWebhook.Skipped({
+        reason: "issue unresolved with substatus ongoing is not a regression",
+      }),
+    );
+    expect(classifySentryWebhook("issue", unresolved())).toEqual(
+      SentryWebhook.Skipped({
+        reason: "issue unresolved with substatus (none) is not a regression",
+      }),
     );
   });
 

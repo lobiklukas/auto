@@ -4,7 +4,7 @@
  * of its entries does, so an empty list matches nothing.
  */
 import type { SentryEvent, SentryFilters, SentryIssueEvent } from "../../domain/Trigger.ts";
-import type { SentryEventFacts, SentryIssue } from "../sentryApi.ts";
+import type { SentryEventFacts, SentryIssue } from "./sentryEvent.ts";
 
 const ISSUE_ACTION: Record<SentryIssueEvent, string> = {
   created: "issue created",

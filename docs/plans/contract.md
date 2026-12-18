@@ -46,11 +46,11 @@ SentryTrigger = {
   kind: "sentry",
   clientSecret: SecretName,          // the Internal Integration's client secret: verifies Sentry-Hook-Signature
   authToken: SecretName,             // a Sentry API token: reads the latest event for the filters
-  baseUrl?: string,                  // default "https://sentry.io"
+  baseUrl?: string,                  // an http(s) URL (400 InvalidRequest otherwise); default "https://sentry.io"
   filters: SentryFilters,
 }
 SentryFilters = {
-  on: ("created" | "regression")[],  // default ["created"]; regression = issue.unresolved for a regressed issue
+  on: ("created" | "regression")[],  // default ["created"]; regression = issue.unresolved with substatus "regressed"
   projects?: string[],               // glob, e.g. "pat-*"
   environments?: string[],
   tags?: Record<string, string[]>,   // e.g. { branch: ["MOB-00000-new-pat"] }; all keys must match, any value per key
@@ -69,7 +69,8 @@ and the delivery is `rejected`. A verified hook is stored `pending` and answered
 (Sentry waits about a second); it is evaluated after the response (`Background`):
 
 1. The `Sentry-Hook-Resource` header and the body say what it is. `issue` with action `created` is on `created`;
-   `issue` with action `unresolved` is on `regression`; `event_alert` (an alert rule's notification) carries its event
+   `issue` with action `unresolved` and the issue's `substatus` `regressed` is on `regression` (an issue someone
+   unresolved by hand, substatus `ongoing`, is ignored); `event_alert` (an alert rule's notification) carries its event
    inline and is not subject to `on` (the alert rule decides when it fires). Anything else (another resource such as
    `installation`, another issue action, a body that is not such a webhook) is `ignored` with the reason, never an error.
 2. `on` must list the issue webhook's kind.

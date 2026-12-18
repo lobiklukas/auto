@@ -5,10 +5,15 @@
  */
 import { Data, Option, Schema } from "effect";
 import type { SentryIssueEvent } from "../../domain/Trigger.ts";
-import { type SentryEventFacts, sentryEventFacts } from "../sentryApi.ts";
+import {
+  ExceptionValues,
+  OptionalText,
+  type SentryEventFacts,
+  sentryEventFacts,
+} from "./sentryEvent.ts";
 
 export type SentryWebhook = Data.TaggedEnum<{
-  /** `issue.created` (on `created`) or `issue.unresolved` (on `regression`). */
+  /** `issue.created` (on `created`) or `issue.unresolved` of a regressed issue (on `regression`). */
   Issue: { readonly issueId: string; readonly on: SentryIssueEvent };
   /** An alert rule fired for this event of the issue. */
   EventAlert: { readonly issueId: string; readonly event: SentryEventFacts };
@@ -16,17 +21,12 @@ export type SentryWebhook = Data.TaggedEnum<{
 }>;
 export const SentryWebhook = Data.taggedEnum<SentryWebhook>();
 
-const ISSUE_ACTIONS: ReadonlyMap<string, SentryIssueEvent> = new Map([
-  ["created", "created"],
-  ["unresolved", "regression"],
-]);
-
 const IssueId = Schema.Union([Schema.String, Schema.Int]);
-const OptionalText = Schema.optional(Schema.NullOr(Schema.String));
 
+/** `substatus` tells a regression (`regressed`) from an issue someone unresolved by hand (`ongoing`). */
 const IssueBody = Schema.Struct({
   action: Schema.String,
-  data: Schema.Struct({ issue: Schema.Struct({ id: IssueId }) }),
+  data: Schema.Struct({ issue: Schema.Struct({ id: IssueId, substatus: OptionalText }) }),
 });
 
 const EventAlertBody = Schema.Struct({
@@ -39,25 +39,7 @@ const EventAlertBody = Schema.Struct({
       environment: OptionalText,
       release: OptionalText,
       level: OptionalText,
-      exception: Schema.optional(
-        Schema.NullOr(
-          Schema.Struct({
-            values: Schema.optional(
-              Schema.NullOr(
-                Schema.Array(
-                  Schema.Struct({
-                    mechanism: Schema.optional(
-                      Schema.NullOr(
-                        Schema.Struct({ handled: Schema.optional(Schema.NullOr(Schema.Boolean)) }),
-                      ),
-                    ),
-                  }),
-                ),
-              ),
-            ),
-          }),
-        ),
-      ),
+      exception: Schema.optional(Schema.NullOr(Schema.Struct({ values: ExceptionValues }))),
     }),
   }),
 });
@@ -73,14 +55,21 @@ const skipped = (reason: string) => SentryWebhook.Skipped({ reason });
 const classifyIssue = (body: unknown): SentryWebhook =>
   Option.match(Schema.decodeUnknownOption(IssueBody)(body), {
     onNone: () => skipped("the body is not a Sentry issue webhook"),
-    onSome: ({ action, data }) => {
-      const on = ISSUE_ACTIONS.get(action);
-      if (on === undefined) {
-        return skipped(`issue action "${action}" is not handled (only created and unresolved)`);
+    onSome: ({ action, data: { issue } }) => {
+      const issueId = issueIdOf(issue.id);
+      if (issueId === null) return skipped(`issue id "${issue.id}" is not a Sentry issue id`);
+      switch (action) {
+        case "created":
+          return SentryWebhook.Issue({ issueId, on: "created" });
+        case "unresolved":
+          return issue.substatus === "regressed"
+            ? SentryWebhook.Issue({ issueId, on: "regression" })
+            : skipped(
+                `issue unresolved with substatus ${issue.substatus ?? "(none)"} is not a regression`,
+              );
+        default:
+          return skipped(`issue action "${action}" is not handled (only created and unresolved)`);
       }
-      const issueId = issueIdOf(data.issue.id);
-      if (issueId === null) return skipped(`issue id "${data.issue.id}" is not a Sentry issue id`);
-      return SentryWebhook.Issue({ issueId, on });
     },
   });
 
@@ -97,7 +86,7 @@ const classifyEventAlert = (body: unknown): SentryWebhook =>
           environment: event.environment,
           release: event.release,
           level: event.level,
-          handled: (event.exception?.values ?? []).map((value) => value.mechanism?.handled),
+          exceptions: event.exception?.values ?? [],
         }),
       });
     },

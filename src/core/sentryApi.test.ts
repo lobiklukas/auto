@@ -151,4 +151,34 @@ describe("SentryApi", () => {
       ),
     ),
   );
+
+  it.effect("tries a passing rate limit or outage again before failing", () => {
+    const statuses = [429, 503];
+    return Effect.gen(function* () {
+      const api = yield* SentryApi;
+      const fiber = yield* Effect.forkChild(api.getIssue(request));
+      yield* TestClock.adjust("1 second");
+      expect((yield* Fiber.join(fiber)).shortId).toBe("PAT-CM-C");
+    }).pipe(
+      Effect.provide(
+        SentryApiLive.pipe(
+          Layer.provide(
+            Layer.succeed(
+              HttpClient.HttpClient,
+              HttpClient.make((request) => {
+                const status = statuses.shift() ?? 200;
+                const body = status === 200 ? issueFixture : { detail: "try again" };
+                return Effect.succeed(
+                  HttpClientResponse.fromWeb(
+                    request,
+                    new Response(JSON.stringify(body), { status }),
+                  ),
+                );
+              }),
+            ),
+          ),
+        ),
+      ),
+    );
+  });
 });

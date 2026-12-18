@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import type { SentryFilters } from "../../domain/Trigger.ts";
-import type { SentryEventFacts, SentryIssue } from "../sentryApi.ts";
+import type { SentryEventFacts, SentryIssue } from "./sentryEvent.ts";
 import { globMatches, onFilterReason, sentryEvent, sentryFilterReason } from "./sentryFilters.ts";
 
 const issue: SentryIssue = {

@@ -6,17 +6,13 @@ import { Automations } from "../automations.ts";
 import { Deliveries } from "../deliveries.ts";
 import { Runs } from "../runs.ts";
 import { Secrets } from "../secrets.ts";
-import {
-  SentryApi,
-  SentryApiError,
-  type SentryEventFacts,
-  type SentryIssue,
-  type SentryRequest,
-} from "../sentryApi.ts";
+import { SentryApi, SentryApiError, type SentryRequest } from "../sentryApi.ts";
+import { SecretStore } from "../stores.ts";
 import { testCore } from "../testing.ts";
 import eventAlert from "./fixtures/sentry-webhook-event-alert.json" with { type: "json" };
 import issueCreated from "./fixtures/sentry-webhook-issue-created.json" with { type: "json" };
 import type { HookRequest } from "./handler.ts";
+import type { SentryEventFacts, SentryIssue } from "./sentryEvent.ts";
 import { signSentryBody } from "./sentrySignature.ts";
 
 const CLIENT_SECRET = "sentry-client-secret";
@@ -65,6 +61,13 @@ const fakeSentry = () => {
   return { calls, state, layer };
 };
 
+/** An `issue.unresolved` webhook of the fixture's issue, with this substatus. */
+const unresolved = (substatus: string) => ({
+  ...issueCreated,
+  action: "unresolved",
+  data: { issue: { ...issueCreated.data.issue, substatus } },
+});
+
 const signed = (resource: string, body: unknown, secret = CLIENT_SECRET) =>
   Effect.gen(function* () {
     const rawBody = JSON.stringify(body);
@@ -83,8 +86,14 @@ const signed = (resource: string, body: unknown, secret = CLIENT_SECRET) =>
 const setup = (filters: Partial<SentryFilters> = {}, input: Partial<AutomationInput> = {}) =>
   Effect.gen(function* () {
     const secrets = yield* Secrets;
-    yield* secrets.create({ name: "SENTRY_CLIENT_SECRET", value: Redacted.make(CLIENT_SECRET) });
-    yield* secrets.create({ name: "SENTRY_AUTH_TOKEN", value: Redacted.make("sntrys_token") });
+    const clientSecret = yield* secrets.create({
+      name: "SENTRY_CLIENT_SECRET",
+      value: Redacted.make(CLIENT_SECRET),
+    });
+    const authToken = yield* secrets.create({
+      name: "SENTRY_AUTH_TOKEN",
+      value: Redacted.make("sntrys_token"),
+    });
     const automation = yield* (yield* Automations).create({
       name: "sentry-fix",
       repo: "examples/hello-auto",
@@ -99,7 +108,11 @@ const setup = (filters: Partial<SentryFilters> = {}, input: Partial<AutomationIn
     const deliveries = yield* Deliveries;
     const receive = (request: HookRequest) =>
       deliveries.receive({ automationId: automation.id, request });
-    return { automation, deliveries, receive, secrets };
+    // Deleting a bound secret is refused, so a test removes it from the store, as a race would.
+    const store = yield* SecretStore;
+    const removeSecret = (which: "clientSecret" | "authToken") =>
+      store.remove((which === "clientSecret" ? clientSecret : authToken).id);
+    return { automation, deliveries, receive, secrets, removeSecret };
   });
 
 describe("the sentry trigger", () => {
@@ -185,13 +198,15 @@ describe("the sentry trigger", () => {
         const requests = [
           yield* signed("installation", { action: "created", data: { installation: {} } }),
           yield* signed("issue", { ...issueCreated, action: "resolved" }),
-          yield* signed("issue", { ...issueCreated, action: "unresolved" }),
+          yield* signed("issue", unresolved("ongoing")),
+          yield* signed("issue", unresolved("regressed")),
         ];
         for (const request of requests) yield* receive(request);
         const ignored = yield* deliveries.list({ status: "ignored" });
         expect(ignored.map((delivery) => delivery.reason).sort()).toEqual([
           'Sentry "installation" webhooks are not handled (only issue and event_alert)',
           'issue action "resolved" is not handled (only created and unresolved)',
+          "issue unresolved with substatus ongoing is not a regression",
           "on: issue unresolved (regression) is not one of created",
         ]);
         expect(sentry.calls).toEqual([]);
@@ -207,9 +222,7 @@ describe("the sentry trigger", () => {
         projects: ["pat-*"],
         levels: ["fatal"],
       });
-      const { delivery } = yield* receive(
-        yield* signed("issue", { ...issueCreated, action: "unresolved" }),
-      );
+      const { delivery } = yield* receive(yield* signed("issue", unresolved("regressed")));
       expect(yield* deliveries.get(delivery.id)).toMatchObject({
         status: "ignored",
         reason: "levels: error is not one of fatal",
@@ -224,9 +237,7 @@ describe("the sentry trigger", () => {
     return Effect.gen(function* () {
       const { deliveries, receive } = yield* setup({ on: ["created", "regression"] });
       const first = yield* receive(yield* signed("issue", issueCreated));
-      const again = yield* receive(
-        yield* signed("issue", { ...issueCreated, action: "unresolved" }),
-      );
+      const again = yield* receive(yield* signed("issue", unresolved("regressed")));
       const runs = yield* (yield* Runs).list({});
       expect(runs).toHaveLength(1);
       expect(yield* deliveries.get(first.delivery.id)).toMatchObject({
@@ -289,4 +300,68 @@ describe("the sentry trigger", () => {
       }).pipe(Effect.provide(testCore({ sentryApi: sentry.layer })));
     },
   );
+
+  it.effect("refuses an unsigned hook before reading the client secret", () => {
+    const sentry = fakeSentry();
+    return Effect.gen(function* () {
+      const { receive, removeSecret } = yield* setup();
+      yield* removeSecret("clientSecret");
+      const request = yield* signed("issue", issueCreated);
+      const { "sentry-hook-signature": _, ...headers } = request.headers;
+      expect(yield* Effect.flip(receive({ ...request, headers }))).toMatchObject({
+        _tag: "HookRejected",
+      });
+    }).pipe(Effect.provide(testCore({ sentryApi: sentry.layer })));
+  });
+
+  it.effect(
+    "rejects a signed hook whose client secret no longer exists, as a server failure",
+    () => {
+      const sentry = fakeSentry();
+      return Effect.gen(function* () {
+        const { deliveries, receive, removeSecret } = yield* setup();
+        yield* removeSecret("clientSecret");
+        const failure = yield* Effect.flip(receive(yield* signed("issue", issueCreated)));
+        expect(failure).toMatchObject({
+          _tag: "TriggerFailed",
+          message: "secret SENTRY_CLIENT_SECRET does not exist",
+        });
+        const [rejected] = yield* deliveries.list({});
+        expect(rejected).toMatchObject({ status: "rejected", body: null });
+        expect(rejected?.reason).toMatch(
+          /^verification failed: secret SENTRY_CLIENT_SECRET does not exist \(body of \d+ bytes not stored\)$/,
+        );
+        expect(sentry.calls).toEqual([]);
+      }).pipe(Effect.provide(testCore({ sentryApi: sentry.layer })));
+    },
+  );
+
+  it.effect("fails a delivery whose API token no longer exists, without asking Sentry", () => {
+    const sentry = fakeSentry();
+    return Effect.gen(function* () {
+      const { deliveries, receive, removeSecret } = yield* setup();
+      yield* removeSecret("authToken");
+      const { delivery } = yield* receive(yield* signed("issue", issueCreated));
+      expect(yield* deliveries.get(delivery.id)).toMatchObject({
+        status: "failed",
+        reason: "secret SENTRY_AUTH_TOKEN does not exist",
+      });
+      expect(sentry.calls).toEqual([]);
+    }).pipe(Effect.provide(testCore({ sentryApi: sentry.layer })));
+  });
+
+  it.effect("ignores a verified hook of a disabled automation", () => {
+    const sentry = fakeSentry();
+    return Effect.gen(function* () {
+      const { receive } = yield* setup({}, { enabled: false });
+      const response = yield* receive(yield* signed("issue", issueCreated));
+      expect(response).toMatchObject({
+        delivery: { status: "ignored", reason: "automation is disabled" },
+        run: null,
+      });
+      const wrong = yield* Effect.flip(receive(yield* signed("issue", issueCreated, "other")));
+      expect(wrong._tag).toBe("HookRejected");
+      expect(sentry.calls).toEqual([]);
+    }).pipe(Effect.provide(testCore({ sentryApi: sentry.layer })));
+  });
 });

@@ -3,62 +3,24 @@
  * event, decoded down to the fields the filters and the run's event need.
  * One implementation over `HttpClient` serves both hosts (`fetchSentryApi`).
  */
-import { Context, Duration, Effect, flow, Layer, type Redacted, Schema } from "effect";
+import { Context, Duration, Effect, Layer, type Redacted, Schedule, Schema } from "effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import type * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import {
+  ExceptionValues,
+  OptionalText,
+  type SentryEventFacts,
+  sentryEventFacts,
+  type SentryIssue,
+} from "./triggers/sentryEvent.ts";
 
 /** Sentry could not be reached, refused the request, or answered something unexpected. */
 export class SentryApiError extends Schema.TaggedError<SentryApiError>()("SentryApiError", {
   message: Schema.String,
 }) {}
-
-/** What the trigger needs of an issue. */
-export type SentryIssue = {
-  readonly id: string;
-  readonly shortId: string;
-  readonly title: string;
-  readonly culprit: string | null;
-  readonly permalink: string | null;
-  readonly level: string;
-  /** The project's slug. */
-  readonly project: string;
-  /** How many events the issue has seen. */
-  readonly count: number;
-};
-
-/** What the trigger needs of one event of an issue. */
-export type SentryEventFacts = {
-  readonly environment: string | null;
-  readonly release: string | null;
-  readonly level: string | null;
-  readonly tags: Readonly<Record<string, string>>;
-  /** An exception's mechanism says `handled: false`, or the `handled` tag says `no`. */
-  readonly unhandled: boolean;
-};
-
-/**
- * An event's facts from its parts. Sentry's API leaves `environment` and
- * `level` out of a stored event and has them only as tags, so the tags fill in.
- */
-export const sentryEventFacts = (input: {
-  readonly tags: ReadonlyArray<readonly [string, string]>;
-  readonly environment?: string | null | undefined;
-  readonly release?: string | null | undefined;
-  readonly level?: string | null | undefined;
-  readonly handled: ReadonlyArray<boolean | null | undefined>;
-}): SentryEventFacts => {
-  const tags = Object.fromEntries(input.tags);
-  return {
-    environment: input.environment ?? tags["environment"] ?? null,
-    release: input.release ?? tags["release"] ?? null,
-    level: input.level ?? tags["level"] ?? null,
-    tags,
-    unhandled: input.handled.some((handled) => handled === false) || tags["handled"] === "no",
-  };
-};
 
 export type SentryRequest = {
   /** e.g. `https://sentry.io`. */
@@ -80,8 +42,6 @@ export class SentryApi extends Context.Service<SentryApi, SentryApiShape>()("aut
 /** The longest one Sentry API call may take (the evaluation runs after the hook answered). */
 export const SENTRY_API_TIMEOUT = Duration.seconds(10);
 
-const OptionalText = Schema.optional(Schema.NullOr(Schema.String));
-
 /** `GET /api/0/issues/:id/`; `count` is a string in Sentry's answers. */
 const IssueResponse = Schema.Struct({
   id: Schema.String,
@@ -94,18 +54,10 @@ const IssueResponse = Schema.Struct({
   project: Schema.Struct({ slug: Schema.String }),
 });
 
-const Mechanism = Schema.Struct({ handled: Schema.optional(Schema.NullOr(Schema.Boolean)) });
-
 /** An `exception` entry; every other entry type is skipped. */
 const ExceptionEntry = Schema.Struct({
   type: Schema.Literal("exception"),
-  data: Schema.Struct({
-    values: Schema.optional(
-      Schema.NullOr(
-        Schema.Array(Schema.Struct({ mechanism: Schema.optional(Schema.NullOr(Mechanism)) })),
-      ),
-    ),
-  }),
+  data: Schema.Struct({ values: ExceptionValues }),
 });
 const OtherEntry = Schema.Struct({ type: Schema.String });
 
@@ -133,8 +85,8 @@ const eventOf = (response: typeof EventResponse.Type): SentryEventFacts =>
     tags: response.tags.map(({ key, value }) => [key, value]),
     environment: response.environment,
     release: response.release?.version,
-    handled: response.entries.flatMap((entry) =>
-      "data" in entry ? (entry.data.values ?? []).map((value) => value.mechanism?.handled) : [],
+    exceptions: response.entries.flatMap((entry) =>
+      "data" in entry ? (entry.data.values ?? []) : [],
     ),
   });
 
@@ -155,8 +107,15 @@ const describeFailure =
     });
   };
 
+/** Both reads are GETs, so a rate limit (429) or a passing 5xx is tried again, within the timeout. */
+const RETRY_SCHEDULE = Schedule.exponential("200 millis");
+const RETRIES = 2;
+
 const make = Effect.gen(function* () {
-  const http = (yield* HttpClient.HttpClient).pipe(HttpClient.filterStatusOk);
+  const http = (yield* HttpClient.HttpClient).pipe(
+    HttpClient.retryTransient({ schedule: RETRY_SCHEDULE, times: RETRIES }),
+    HttpClient.filterStatusOk,
+  );
 
   const getJson = <A>(
     request: SentryRequest,
@@ -166,7 +125,8 @@ const make = Effect.gen(function* () {
     http
       .execute(
         HttpClientRequest.get(`${request.baseUrl.replace(/\/+$/, "")}/api/0${path}`).pipe(
-          flow(HttpClientRequest.acceptJson, HttpClientRequest.bearerToken(request.token)),
+          HttpClientRequest.acceptJson,
+          HttpClientRequest.bearerToken(request.token),
         ),
       )
       .pipe(
@@ -206,4 +166,13 @@ export const SentryApiLive: Layer.Layer<SentryApi, never, HttpClient.HttpClient>
 /** Over the platform's `fetch`: what both hosts use. */
 export const fetchSentryApi: Layer.Layer<SentryApi> = SentryApiLive.pipe(
   Layer.provide(FetchHttpClient.layer),
+);
+
+const unavailable = () =>
+  Effect.fail(new SentryApiError({ message: "no Sentry API in this environment" }));
+
+/** For tests that never reach Sentry: every call fails, so none reaches the real one by accident. */
+export const unavailableSentryApi: Layer.Layer<SentryApi> = Layer.succeed(
+  SentryApi,
+  SentryApi.of({ getIssue: unavailable, getLatestEvent: unavailable }),
 );
