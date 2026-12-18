@@ -36,10 +36,20 @@ services:
     environment:
       AUTO_URL: http://server:8080
       AUTO_EXECUTOR_TOKEN: ${AUTO_EXECUTOR_TOKEN:?set AUTO_EXECUTOR_TOKEN in .env}
+      # Stable, so the worker's start-up janitor finds the containers of its previous life.
       AUTO_WORKER_ID: vm-worker
       AUTO_WORKER_SLOTS: "2"
+      AUTO_STATE_RETENTION: ${AUTO_STATE_RETENTION:-7 days}
+    # The host's Docker socket gives the worker (and every `docker: true` run)
+    # root on the VM; see README.md.
+    group_add:
+      - ${DOCKER_GID:?set DOCKER_GID in .env}
+    # Same paths inside and out: run containers are started through the host's
+    # daemon, which resolves their bind mounts on the host.
     volumes:
       - /srv/auto/state:/srv/auto/state
+      - /srv/auto/mirrors:/srv/auto/mirrors
+      - /var/run/docker.sock:/var/run/docker.sock
     healthcheck:
       disable: true
     stop_grace_period: 60s

@@ -12,13 +12,35 @@ The server is reachable only through Caddy, which does not expose `/api/executor
 the server directly. Both app containers run the image built from the repository's
 `Dockerfile` (Bun 1.4.5, user `bun`, uid 1000). Host directories:
 
-| Path              | Mounted in | Holds                                                          |
-| ----------------- | ---------- | -------------------------------------------------------------- |
-| `/srv/auto/data`  | server     | `auto.db` (+ `-wal`/`-shm` while running): all of auto's state |
-| `/srv/auto/state` | worker     | Each run's `AUTO_STATE_DIR`, kept across attempts              |
+| Path                   | Mounted in | Holds                                                                         |
+| ---------------------- | ---------- | ----------------------------------------------------------------------------- |
+| `/srv/auto/data`       | server     | `auto.db` (+ `-wal`/`-shm` while running): all of auto's state                |
+| `/srv/auto/state`      | worker     | Each run's `AUTO_STATE_DIR` and git worktree, kept for `AUTO_STATE_RETENTION` |
+| `/srv/auto/mirrors`    | worker     | One bare git mirror per automation repository URL                             |
+| `/var/run/docker.sock` | worker     | The host's Docker daemon, for `runtime: "container"`                          |
 
 The worker runs `process` workflows as its own child processes, so a workflow can read what the worker
-container can: its state directory and `AUTO_EXECUTOR_TOKEN`.
+container can: its state directory and `AUTO_EXECUTOR_TOKEN`. Use `runtime: "container"` for anything
+else: each attempt runs in a container of its own (`auto-<runId>-<attempt>`), started through the host's
+daemon as uid 1000 with only the run's worktree, its state dir and its repository's mirror mounted.
+
+### Container runs: same paths, and the socket is root
+
+- **Same-path mounts.** The worker starts run containers through the host's daemon, which resolves every
+  bind mount on the host. So `/srv/auto/state` and `/srv/auto/mirrors` are mounted into the worker at
+  the same paths as on the host, and a run sees its worktree and state dir at those host paths too. A
+  workflow that drives Docker itself (`docker: true`, e.g. `docker compose` with bind mounts) can then
+  pass its own paths to the daemon unchanged. Do not remap these directories in `compose.yml`.
+- **The Docker socket is root on the VM.** The worker needs it (`group_add: DOCKER_GID`), and so does a
+  run with `docker: true`, which gets the socket and its group: such a workflow, and anyone who can
+  change its repository, can do anything root can on the VM. Keep `docker: true` to trusted
+  repositories on a VM that runs nothing else, and give its tokens the narrowest scopes.
+- **Cleanup.** When an attempt ends (finished, cancelled, timed out or its lease lost), the worker removes
+  the run's containers and every compose project named `auto-<runId>` or `auto-<runId>-<suffix>`, with
+  their volumes and networks. On start, it removes the containers of runs it no longer holds (labels
+  `auto.run` and `auto.worker`, hence the fixed `AUTO_WORKER_ID`). A run's state dir and worktree are
+  pruned `AUTO_STATE_RETENTION` (default 7 days) after the run ends. Named cache volumes
+  (`auto-cache-<automationId>-<name>`) are kept; remove them with `docker volume rm` when unused.
 
 ## First deploy
 
@@ -27,10 +49,11 @@ with no DNS record, `<the VM's IP with dashes>.sslip.io` resolves to the IP, e.g
 
 ```sh
 git clone <this repository> /opt/auto && cd /opt/auto/deploy/vm
-sudo install -d -o 1000 -g 1000 -m 700 /srv/auto/data /srv/auto/state
+sudo install -d -o 1000 -g 1000 -m 700 /srv/auto/data /srv/auto/state /srv/auto/mirrors
 
 cp .env.example .env && chmod 600 .env
 # Fill in .env: AUTO_DOMAIN, and
+#   DOCKER_GID          getent group docker | cut -d: -f3
 #   AUTO_ADMIN_TOKEN    openssl rand -hex 32
 #   AUTO_EXECUTOR_TOKEN openssl rand -hex 32
 #   AUTO_SECRET_KEY     openssl rand -base64 32

@@ -38,7 +38,7 @@ export default Alchemy.Stack(
     // A no-op on deploy: a deployed server needs executors of its own.
     yield* Command.Dev("Executor", {
       command: "bun run src/executor/main.ts",
-      env: { AUTO_URL: web.url },
+      env: { AUTO_URL: web.url, AUTO_MIRRORS_DIR: ".auto-state/mirrors" },
     });
     return { url: web.url };
   }),

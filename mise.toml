@@ -56,7 +56,7 @@ run = "bun src/platform/bun/main.ts"
 [tasks.worker]
 description = "Run an executor worker against the self-hosted server"
 run = "bun src/executor/main.ts"
-env = { AUTO_URL = "{{ get_env(name='AUTO_URL', default='http://localhost:8080') }}" }
+env = { AUTO_URL = "{{ get_env(name='AUTO_URL', default='http://localhost:8080') }}", AUTO_MIRRORS_DIR = "{{ get_env(name='AUTO_MIRRORS_DIR', default='.auto-state/mirrors') }}" }
 
 [tasks.deploy]
 run = "bun run deploy"

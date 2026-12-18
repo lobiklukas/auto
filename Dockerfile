@@ -17,18 +17,24 @@ RUN bun run build
 FROM manifests AS runtime-deps
 RUN bun install --frozen-lockfile --production
 
+# The docker CLI and buildx for the worker's container runtime (it talks to the host's daemon).
+FROM docker:29-cli AS docker-cli
+
 FROM oven/bun:${BUN_VERSION}-slim
-# git: the worker clones automation repositories.
+# git: the worker keeps mirrors of automation repositories and a worktree per run.
 RUN apt-get update \
   && apt-get install -y --no-install-recommends ca-certificates git \
   && rm -rf /var/lib/apt/lists/* \
-  && install -d -o bun -g bun /srv/auto/data /srv/auto/state
+  && install -d -o bun -g bun /srv/auto/data /srv/auto/state /srv/auto/mirrors
+COPY --from=docker-cli /usr/local/bin/docker /usr/local/bin/docker
+COPY --from=docker-cli /usr/local/libexec/docker/cli-plugins/docker-buildx /usr/local/libexec/docker/cli-plugins/docker-buildx
 WORKDIR /app
 ENV NODE_ENV=production \
   HOST=0.0.0.0 \
   PORT=8080 \
   AUTO_DB_PATH=/srv/auto/data/auto.db \
-  AUTO_STATE_ROOT=/srv/auto/state
+  AUTO_STATE_ROOT=/srv/auto/state \
+  AUTO_MIRRORS_DIR=/srv/auto/mirrors
 COPY --from=runtime-deps /app/node_modules node_modules
 COPY --from=runtime-deps /app/packages packages
 COPY package.json tsconfig.json ./
