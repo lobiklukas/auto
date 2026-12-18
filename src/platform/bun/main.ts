@@ -5,8 +5,7 @@
  * background work finish, and closes the database.
  */
 import { BunHttpServer, BunRuntime } from "@effect/platform-bun";
-import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
+import { Effect, Layer } from "effect";
 import { fileURLToPath } from "node:url";
 import { SelfHostedConfig } from "./config.ts";
 import { selfHostedServer } from "./server.ts";

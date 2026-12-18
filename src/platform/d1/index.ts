@@ -1,5 +1,5 @@
 /** Every store contract over one D1 database. */
-import * as Layer from "effect/Layer";
+import { Layer } from "effect";
 import {
   AutomationStore,
   DeliveryStore,

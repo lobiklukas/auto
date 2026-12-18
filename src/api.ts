@@ -4,7 +4,7 @@
  * the platform provides the core services and `ApiAuth`.
  */
 import * as HttpRouter from "effect/http/HttpRouter";
-import * as Layer from "effect/Layer";
+import { Layer } from "effect";
 import { automationRoutes } from "./http/automations.ts";
 import { deliveryRoutes } from "./http/deliveries.ts";
 import { executorRoutes } from "./http/executor.ts";

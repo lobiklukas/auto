@@ -1,5 +1,6 @@
 /**
- * One request to `/hooks/:automationId`, recorded whatever its outcome.
+ * One request to `/hooks/:automationId`, recorded whatever its outcome, or one
+ * manual run (`POST /api/automations/:id/runs`, source `manual`).
  *
  * - pending  stored, evaluation not finished (async trigger kinds)
  * - accepted a run was queued, or deduplicated onto an existing run (runId set)
@@ -12,6 +13,10 @@ import { Schema } from "effect";
 import { AutomationId, DeliveryId, RunId, Timestamp } from "./Ids.ts";
 import { Run } from "./Run.ts";
 import { TriggerKind } from "./Trigger.ts";
+
+/** What sent a delivery: a trigger kind's hook, or an operator's manual run. */
+export const DeliverySource = Schema.Union([TriggerKind, Schema.Literal("manual")]);
+export type DeliverySource = typeof DeliverySource.Type;
 
 export const DeliveryStatus = Schema.Literals([
   "pending",
@@ -34,7 +39,7 @@ export const DELIVERY_HEADER_ALLOWLIST = [
 export const Delivery = Schema.Struct({
   id: DeliveryId,
   automationId: AutomationId,
-  source: TriggerKind,
+  source: DeliverySource,
   status: DeliveryStatus,
   reason: Schema.NullOr(Schema.String),
   receivedAt: Timestamp,
@@ -51,6 +56,25 @@ export type Delivery = typeof Delivery.Type;
 /** The `202` answer of `POST /hooks/:id`; `run` is null until an async trigger is evaluated. */
 export const HookResponse = Schema.Struct({ delivery: Delivery, run: Schema.NullOr(Run) });
 export type HookResponse = typeof HookResponse.Type;
+
+export const MAX_DEDUPE_KEY_CHARS = 256;
+
+/** The key a manual run is deduplicated by, e.g. `sentry:<issueId>` to line up with a Sentry trigger's runs. */
+export const DedupeKey = Schema.Trim.pipe(
+  Schema.check(
+    Schema.isNonEmpty({ message: "dedupeKey must not be blank" }),
+    Schema.isMaxLength(MAX_DEDUPE_KEY_CHARS, {
+      message: `dedupeKey must be at most ${MAX_DEDUPE_KEY_CHARS} characters`,
+    }),
+  ),
+);
+
+/** The body of `POST /api/automations/:id/runs`: the run's event; without a `dedupeKey` it is never deduplicated. */
+export const ManualRunInput = Schema.Struct({
+  event: Schema.Unknown,
+  dedupeKey: Schema.optional(DedupeKey),
+});
+export type ManualRunInput = typeof ManualRunInput.Type;
 
 export const DEFAULT_DELIVERY_LIST_LIMIT = 50;
 export const MAX_DELIVERY_LIST_LIMIT = 500;

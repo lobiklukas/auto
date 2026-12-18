@@ -90,6 +90,38 @@ describe("AutoClient", () => {
     }).pipe(Effect.provide(layer));
   });
 
+  it.effect("runs an automation manually with its event and dedupe key", () => {
+    const run = testRun({ status: "queued" });
+    const response = { delivery: testDelivery(run), run };
+    const { layer, requests } = recordingClient(() => jsonResponse(response, 201));
+    return Effect.gen(function* () {
+      const client = yield* AutoClient;
+      const input = { event: { issue: "PAT-CM-C" }, dedupeKey: "sentry:1" };
+      const answered = yield* client.runAutomation(testAutomation().id, input);
+      assert.deepStrictEqual(answered.run, run);
+      assert.deepStrictEqual(
+        requests.map((request) => [request.method, request.path, jsonBody(request)]),
+        [["POST", `/api/automations/${testAutomation().id}/runs`, input]],
+      );
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("logs in with the admin token in the body, and logs out", () => {
+    const { layer, requests } = recordingClient(() => jsonResponse({ ok: true }));
+    return Effect.gen(function* () {
+      const client = yield* AutoClient;
+      yield* client.login(Redacted.make("admin-token"));
+      yield* client.logout();
+      assert.deepStrictEqual(
+        requests.map((request) => [request.method, request.path, jsonBody(request)]),
+        [
+          ["POST", "/api/session", { token: "admin-token" }],
+          ["DELETE", "/api/session", undefined],
+        ],
+      );
+    }).pipe(Effect.provide(layer));
+  });
+
   it.effect("turns an API error body into an AutoClientError with its status and code", () => {
     const { layer } = recordingClient(() =>
       jsonResponse({ error: "unknown secret NOPE", code: "InvalidAutomation" }, 400),

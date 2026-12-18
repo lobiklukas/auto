@@ -3,8 +3,7 @@
  * too, but with no worker polling a lost run would otherwise stay `running`
  * indefinitely.
  */
-import * as Effect from "effect/Effect";
-import * as Schedule from "effect/Schedule";
+import { Effect, Schedule } from "effect";
 import { RunQueue, RunQueueConfig } from "./runQueue.ts";
 
 /** Every half lease, so a lost run is settled at most one and a half leases after its last heartbeat. */

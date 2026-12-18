@@ -1,8 +1,6 @@
 /** Secret routes. Responses are `Secret` records, which never carry a value. */
-import * as Effect from "effect/Effect";
+import { Effect, Layer, Schema } from "effect";
 import * as HttpRouter from "effect/http/HttpRouter";
-import * as Layer from "effect/Layer";
-import * as Schema from "effect/Schema";
 import { Secrets } from "../core/secrets.ts";
 import { SecretId } from "../domain/Ids.ts";
 import { Secret, SecretInput, SecretUpdate } from "../domain/Secret.ts";

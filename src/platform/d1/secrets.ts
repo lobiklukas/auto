@@ -1,4 +1,4 @@
-import * as Effect from "effect/Effect";
+import { Effect } from "effect";
 import { SecretStore, type SecretStoreShape, StoredSecret } from "../../core/stores.ts";
 import { SecretStorageError } from "../../domain/Secret.ts";
 import { type D1Client, d1Query, placeholders } from "./query.ts";

@@ -5,12 +5,18 @@ hosts it. The contract every part implements is [`plans/contract.md`](plans/cont
 
 ## Flow
 
-1. The UI (`src/ui`, Effect UI) and the `auto` CLI (`src/cli`) call the portable HTTP API
+1. The UI (`src/ui`, Effect UI: one page per route in `src/ui/pages/`, the login page while the API
+   answers 401) and the `auto` CLI (`src/cli`) call the portable HTTP API
    (`src/api.ts` → `src/http/*`) through one typed client, `AutoClient` (`src/client`): automations,
-   secrets, runs, logs, deliveries, cancel, retry, and the hook.
+   secrets, runs, logs, deliveries, cancel, retry, manual runs, and the hook. The UI reads through
+   `Query` services (`src/ui/{automations,secrets,runs,deliveries}/`, one per read, tagged so a write
+   invalidates what it changed); a page's filter and selection are its route's search.
 2. `POST /hooks/:automationId` hands the raw request to `Deliveries`. The automation's trigger handler
    (`src/core/triggers/`) verifies it; the request is stored as a delivery (rejected ones without the
-   body) and evaluated — before the response for `http`, through `Background` for async kinds.
+   body) and evaluated — before the response for `http`, through `Background` for async kinds. The
+   `sentry` handler checks `Sentry-Hook-Signature`, answers `pending`, then reads the issue and its latest
+   event through `SentryApi` and applies the trigger's filters (`sentryWebhook.ts` reads the webhook,
+   `sentryFilters.ts` decides and builds the run's `SentryEvent`).
 3. An accepted delivery becomes a `queued` run through `Runs.enqueue`, which applies the automation's
    dedupe policy atomically in the `RunStore`. The hook answers `202 { delivery, run }`.
 4. An executor worker (`src/executor/main.ts`) polls `POST /api/executor/claim` with its free slots.
@@ -60,7 +66,8 @@ requests, gives in-flight ones 20 s (`REQUEST_DRAIN` in `main.ts`) and backgroun
 - `Secrets` (`src/core/secrets.ts`): AES-GCM through `SecretCipher`; values are revealed only to a claim.
 - `Runs` (`src/core/runs.ts`): enqueue with dedupe, list, logs pages, cancel, retry.
 - `RunQueue` (`src/core/runQueue.ts`): the server side of the executor protocol and lease expiry.
-- `Deliveries` (`src/core/deliveries.ts`): record, verify, evaluate and replay hook requests.
+- `Deliveries` (`src/core/deliveries.ts`): record, verify, evaluate and replay hook requests, and record
+  an operator's manual run (`POST /api/automations/:id/runs`, source `manual`, past the trigger).
 - Stores (`src/core/stores.ts`): `AutomationStore`, `SecretStore`, `RunStore`, `RunLogStore`,
   `DeliveryStore`. The operations that race are single store operations (one SQL statement or D1
   batch): `AutomationStore.remove` deletes the automation and cancels its queued runs;
@@ -72,6 +79,9 @@ requests, gives in-flight ones 20 s (`REQUEST_DRAIN` in `main.ts`) and backgroun
   Memory adapters in `src/core/memory/` (automations, runs and logs share one `Ref`), D1 adapters in
   `src/platform/d1/`. `storeContract` (`src/core/testing.ts`) runs the same cases
   against both; the D1 run uses the production SQLite driver on a WAL file with `migrations/` applied.
+- `SentryApi` (`src/core/sentryApi.ts`): reads an issue and its latest event (bearer token, 10 s per
+  call), decoded down to what the filters need. One implementation over `HttpClient`; both hosts provide
+  it over `fetch` (`fetchSentryApi`), tests a stand-in.
 - `Background` (`src/core/background.ts`): `waitUntil` on Workers, fibers in the server's scope on Bun
   (`scopedBackground`, drained on shutdown), inline in tests.
 - Executor seams (`src/executor/`): `ExecutorClient` (HTTP protocol), `Workspaces` over `Mirrors`

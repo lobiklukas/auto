@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import * as Schema from "effect/Schema";
+import { Schema } from "effect";
 import { AutoConfig } from "./index.ts";
 
 const decode = (input: unknown) => Schema.decodeUnknownExit(AutoConfig)(input);

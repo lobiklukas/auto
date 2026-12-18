@@ -3,10 +3,7 @@
  * fresh file in a temporary directory with `migrations/` applied at "boot".
  */
 import { NodeServices } from "@effect/platform-node";
-import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
-import * as Layer from "effect/Layer";
-import * as Path from "effect/Path";
+import { Effect, FileSystem, Layer, Path } from "effect";
 import type { Stores } from "../../core/stores.ts";
 import { d1Stores } from "./index.ts";
 import { openMigratedSqlite } from "./migrations.ts";

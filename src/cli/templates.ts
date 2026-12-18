@@ -47,7 +47,7 @@ console.log(\`event: \${JSON.stringify(event)}\`);
 const sentryWorkflow = `/**
  * Runs once per Sentry issue. AUTO_EVENT is the normalized issue
  * ({ source, issueId, shortId, project, url, environment, release, tags,
- * culprit, title }). Each phase records itself in AUTO_STATE_DIR when it is
+ * title, culprit, level }). Each phase records itself in AUTO_STATE_DIR when it is
  * done, so a resumed attempt (AUTO_ATTEMPT > 1) continues where the last one
  * stopped.
  */
@@ -88,8 +88,9 @@ const sentryEvent = {
   environment: "ci-v2",
   release: "0000000000000000000000000000000000000000",
   tags: { branch: "main", service: "context-manager" },
-  culprit: "handler(src/index.ts)",
   title: "TypeError: Cannot read properties of undefined",
+  culprit: "handler(src/index.ts)",
+  level: "error",
 };
 
 /** An issue webhook as Sentry posts it: the trigger normalizes it into the event above. */

@@ -1,5 +1,4 @@
-import * as Effect from "effect/Effect";
-import * as Schema from "effect/Schema";
+import { Effect, Schema } from "effect";
 import { DeliveryStore, type DeliveryStoreShape } from "../../core/stores.ts";
 import { Delivery, DeliveryStorageError } from "../../domain/Delivery.ts";
 import { type D1Client, d1Query } from "./query.ts";

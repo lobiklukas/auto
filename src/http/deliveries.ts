@@ -1,9 +1,7 @@
 /** Delivery routes and the public hook endpoint. */
-import * as Effect from "effect/Effect";
+import { Effect, Layer, Schema } from "effect";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
-import * as Layer from "effect/Layer";
-import * as Schema from "effect/Schema";
 import { Deliveries } from "../core/deliveries.ts";
 import { AutomationNotFound } from "../domain/Automation.ts";
 import { AutomationId, DeliveryId } from "../domain/Ids.ts";

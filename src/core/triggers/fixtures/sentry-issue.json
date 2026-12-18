@@ -1,0 +1,50 @@
+{
+  "id": "7904415565",
+  "shareId": null,
+  "shortId": "PAT-CM-C",
+  "title": "Error: database error; statement and values withheld",
+  "culprit": "GET /api/v2/app-map-recorder-webapp/rest/v1/recordings/:id",
+  "permalink": "https://example.sentry.io/issues/7904415565/",
+  "logger": null,
+  "level": "error",
+  "status": "unresolved",
+  "statusDetails": {},
+  "substatus": "escalating",
+  "isPublic": false,
+  "platform": "node",
+  "project": {
+    "id": "4512582307545088",
+    "name": "pat-cm",
+    "slug": "pat-cm",
+    "platform": "node-nestjs"
+  },
+  "type": "error",
+  "metadata": {
+    "value": "database error; statement and values withheld",
+    "type": "Error",
+    "synthetic": false,
+    "filename": "webpack://@pat/context-manager/./src/api/feature-flags/feature-flags.repository.ts",
+    "function": "FeatureFlagsRepository.findByKey",
+    "in_app_frame_mix": "mixed",
+    "initial_priority": 75,
+    "title": null
+  },
+  "numComments": 0,
+  "assignedTo": null,
+  "isBookmarked": false,
+  "isSubscribed": false,
+  "hasSeen": false,
+  "annotations": [],
+  "issueType": "error",
+  "issueCategory": "error",
+  "priority": "high",
+  "isUnhandled": true,
+  "count": "178",
+  "userCount": 0,
+  "firstSeen": "2026-12-17T10:08:30.835000Z",
+  "lastSeen": "2026-12-17T10:08:56Z",
+  "firstRelease": {
+    "version": "ed5e9f4a1e6847ab73f5bb02af0ca7b0241d3784",
+    "shortVersion": "ed5e9f4a1e6847ab73f5bb02af0ca7b0241d3784"
+  }
+}

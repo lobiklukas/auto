@@ -2,6 +2,7 @@ import { assert, describe, it } from "@effect/vitest";
 import { Effect, FileSystem, Path, Schema } from "effect";
 import { Automations } from "../../core/automations.ts";
 import { Automation } from "../../domain/Automation.ts";
+import { HookResponse } from "../../domain/Delivery.ts";
 import { cliTestLayer, ErrorOutput, jsonOf, runAuto } from "../testing.ts";
 
 const ApplyOutput = Schema.Struct({
@@ -156,6 +157,40 @@ describe("auto automations", () => {
       });
       assert.strictEqual(applied.exitCode, 2);
       assert.match(jsonOf(ErrorOutput, applied, "stderr").error, /apply needs a unique name/);
+    }).pipe(Effect.provide(cliTestLayer())),
+  );
+
+  it.effect("run queues a manual run with the event, deduplicated by --dedupe-key", () =>
+    Effect.gen(function* () {
+      yield* (yield* Automations).create({ name: "hello", repo: "r" });
+      const event = { issue: "PAT-CM-C" };
+      const run = (...flags: ReadonlyArray<string>) =>
+        runAuto(["automations", "run", "hello", "--event", "-", ...flags], {
+          stdin: JSON.stringify(event),
+        });
+
+      const first = jsonOf(HookResponse, yield* run("--dedupe-key", "sentry:1"));
+      assert.deepStrictEqual(
+        [first.delivery.source, first.delivery.status, first.run?.event, first.run?.dedupeKey],
+        ["manual", "accepted", event, "sentry:1"],
+      );
+      const again = jsonOf(HookResponse, yield* run("--dedupe-key", "sentry:1"));
+      assert.strictEqual(again.run?.id, first.run?.id);
+      const keyless = jsonOf(HookResponse, yield* run());
+      assert.notStrictEqual(keyless.run?.id, first.run?.id);
+
+      const human = yield* runAuto(["automations", "run", "hello", "--event", "-"], {
+        stdin: "{}",
+        tty: true,
+      });
+      assert.match(human.stdout, /^delivery: +dlv_\w+\nstatus: +accepted\n/);
+      const notJson = yield* runAuto(["automations", "run", "hello", "--event", "-"], {
+        stdin: "{",
+      });
+      assert.deepStrictEqual(
+        [notJson.exitCode, jsonOf(ErrorOutput, notJson, "stderr").code],
+        [2, "InvalidInput"],
+      );
     }).pipe(Effect.provide(cliTestLayer())),
   );
 });

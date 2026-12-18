@@ -1,13 +1,13 @@
-/** `auto automations list|get|apply|delete|secrets`. */
-import { Effect } from "effect";
+/** `auto automations list|get|apply|run|delete|secrets`. */
+import { Effect, Option } from "effect";
 import { Command, Flag } from "effect/cli";
 import { AutoClient } from "../../client/AutoClient.ts";
 import { type Automation, bindingEnv, type SecretBinding } from "../../domain/Automation.ts";
 import { applySpec, decodeSpec } from "../automationSpec.ts";
 import { withAutoClient } from "../connection.ts";
-import { readSource } from "../input.ts";
+import { parseJson, readSource } from "../input.ts";
 import { automationArgument, findAutomation } from "../lookup.ts";
-import { emit, fields, orDash, table } from "../output.ts";
+import { emit, fields, hookResponseText, orDash, table } from "../output.ts";
 
 const bindingsText = (bindings: ReadonlyArray<SecretBinding>): string =>
   bindings.length === 0
@@ -94,6 +94,49 @@ const apply = Command.make(
   withAutoClient,
 );
 
+const run = Command.make(
+  "run",
+  {
+    automation: automationArgument,
+    event: Flag.String("event").pipe(
+      Flag.withDescription("The run's event: a JSON file, or - for stdin"),
+    ),
+    dedupeKey: Flag.String("dedupe-key").pipe(
+      Flag.withDescription(
+        "Deduplicate by this key under the automation's dedupe policy (default: never)",
+      ),
+      Flag.optional,
+    ),
+  },
+  Effect.fn("cli.automations.run")(function* (input) {
+    const event = yield* readSource(input.event).pipe(
+      Effect.flatMap((text) => parseJson(text, input.event)),
+    );
+    const client = yield* AutoClient;
+    const automation = yield* findAutomation(input.automation);
+    const response = yield* client.runAutomation(automation.id, {
+      event,
+      ...Option.match(input.dedupeKey, {
+        onNone: () => ({}),
+        onSome: (dedupeKey) => ({ dedupeKey }),
+      }),
+    });
+    yield* emit(response, hookResponseText);
+  }),
+).pipe(
+  Command.withDescription(
+    "Run an automation now with an event, past its trigger's verification and filters " +
+      "(recorded as a manual delivery)",
+  ),
+  Command.withExamples([
+    {
+      command: "auto automations run sentry-fix --event issue.json --dedupe-key sentry:7904415565",
+      description: "Rerun a Sentry fix for one issue, unless a run for it is already going",
+    },
+  ]),
+  withAutoClient,
+);
+
 const remove = Command.make(
   "delete",
   { automation: automationArgument },
@@ -155,5 +198,5 @@ const secrets = Command.make(
 
 export const automations = Command.make("automations").pipe(
   Command.withDescription("Manage automations"),
-  Command.withSubcommands([list, get, apply, remove, secrets]),
+  Command.withSubcommands([list, get, apply, run, remove, secrets]),
 );

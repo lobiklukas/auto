@@ -24,8 +24,11 @@ export type SentryIssueEvent = typeof SentryIssueEvent.Type;
 export const SentryLevel = Schema.Literals(["debug", "info", "warning", "error", "fatal"]);
 export type SentryLevel = typeof SentryLevel.Type;
 
+/** A `minEvents` filter: the issue has seen at least this many events. */
+export const MinEvents = Schema.Int.pipe(Schema.check(Schema.isGreaterThanOrEqualTo(1)));
+
 export const SentryFilters = Schema.Struct({
-  /** `regression` = `issue.unresolved` for a regressed issue. */
+  /** `regression` = `issue.unresolved` of a regressed issue (substatus `regressed`). */
   on: Schema.Array(SentryIssueEvent).pipe(
     Schema.withDecodingDefaultKey(Effect.succeed<ReadonlyArray<SentryIssueEvent>>(["created"])),
   ),
@@ -36,9 +39,23 @@ export const SentryFilters = Schema.Struct({
   tags: Schema.optional(Schema.Record(Schema.String, Schema.Array(Schema.String))),
   levels: Schema.optional(Schema.Array(SentryLevel)),
   unhandledOnly: Schema.optional(Schema.Boolean),
-  minEvents: Schema.optional(Schema.Int.pipe(Schema.check(Schema.isGreaterThanOrEqualTo(1)))),
+  minEvents: Schema.optional(MinEvents),
 });
 export type SentryFilters = typeof SentryFilters.Type;
+
+export const DEFAULT_SENTRY_BASE_URL = "https://sentry.io";
+
+/** An http(s) origin, with an optional path: `http:` is allowed for a self-hosted Sentry on a private network. */
+const SENTRY_BASE_URL_PATTERN = /^https?:\/\/[^\s/?#]+(\/[^\s?#]*)?$/;
+
+/** Where Sentry's API is, e.g. `https://de.sentry.io` or a self-hosted Sentry. */
+export const SentryBaseUrl = Schema.Trim.pipe(
+  Schema.check(
+    Schema.isPattern(SENTRY_BASE_URL_PATTERN, {
+      message: "baseUrl must be an http(s) URL, e.g. https://sentry.io",
+    }),
+  ),
+);
 
 export const SentryTrigger = Schema.Struct({
   kind: Schema.Literal("sentry"),
@@ -47,10 +64,28 @@ export const SentryTrigger = Schema.Struct({
   /** A Sentry API token: reads the latest event for the filters. */
   authToken: SecretName,
   /** Default `https://sentry.io`. */
-  baseUrl: Schema.optional(Schema.String),
+  baseUrl: Schema.optional(SentryBaseUrl),
   filters: SentryFilters,
 });
 export type SentryTrigger = typeof SentryTrigger.Type;
+
+/** The event a `sentry` trigger hands to its run (`AUTO_EVENT`): one Sentry issue. */
+export const SentryEvent = Schema.Struct({
+  source: Schema.Literal("sentry"),
+  issueId: Schema.String,
+  shortId: Schema.String,
+  /** The project's slug. */
+  project: Schema.String,
+  /** The issue's page in Sentry. */
+  url: Schema.NullOr(Schema.String),
+  environment: Schema.NullOr(Schema.String),
+  release: Schema.NullOr(Schema.String),
+  tags: Schema.Record(Schema.String, Schema.String),
+  title: Schema.String,
+  culprit: Schema.NullOr(Schema.String),
+  level: Schema.String,
+});
+export type SentryEvent = typeof SentryEvent.Type;
 
 export const Trigger = Schema.Union([HttpTrigger, SentryTrigger]);
 export type Trigger = typeof Trigger.Type;

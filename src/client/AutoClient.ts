@@ -5,7 +5,7 @@
  * carrying the API's `{ error, code }` and the HTTP status when the server
  * answered with an error status.
  */
-import { Context, Duration, Effect, flow, Layer, type Redacted, Schema, SchemaIssue } from "effect";
+import { Context, Duration, Effect, flow, Layer, Redacted, Schema, SchemaIssue } from "effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import type * as HttpBody from "effect/http/HttpBody";
 import * as HttpClient from "effect/http/HttpClient";
@@ -13,10 +13,11 @@ import type * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { Automation, AutomationInput, AutomationPatch } from "../domain/Automation.ts";
-import { Delivery, type DeliveryStatus, HookResponse } from "../domain/Delivery.ts";
+import { Delivery, type DeliveryStatus, HookResponse, ManualRunInput } from "../domain/Delivery.ts";
 import type { AutomationId, DeliveryId, RunId, SecretId } from "../domain/Ids.ts";
 import { Run, RunLogPage, type RunStatus } from "../domain/Run.ts";
 import { Secret, SecretInput, SecretUpdate } from "../domain/Secret.ts";
+import { SessionLogin } from "../domain/Session.ts";
 import { apiPaths, type ListQueryParams } from "../routes.ts";
 
 export class AutoClientError extends Schema.TaggedError<AutoClientError>()("AutoClientError", {
@@ -61,6 +62,10 @@ export type HookPayload = {
 };
 
 export interface AutoClientService {
+  /** Exchanges the admin token for the HttpOnly session cookie (`POST /api/session`). */
+  readonly login: (token: Redacted.Redacted<string>) => Effect.Effect<void, AutoClientError>;
+  /** Expires the session cookie. */
+  readonly logout: () => Effect.Effect<void, AutoClientError>;
   readonly listAutomations: () => Effect.Effect<ReadonlyArray<Automation>, AutoClientError>;
   readonly getAutomation: (id: AutomationId) => Effect.Effect<Automation, AutoClientError>;
   readonly createAutomation: (input: AutomationInput) => Effect.Effect<Automation, AutoClientError>;
@@ -68,6 +73,11 @@ export interface AutoClientService {
     id: AutomationId,
     patch: AutomationPatch,
   ) => Effect.Effect<Automation, AutoClientError>;
+  /** Queues a run with this event, past the trigger: the `manual` delivery and its run (null when ignored). */
+  readonly runAutomation: (
+    id: AutomationId,
+    input: ManualRunInput,
+  ) => Effect.Effect<HookResponse, AutoClientError>;
   /** Its queued runs are cancelled. */
   readonly deleteAutomation: (
     id: AutomationId,
@@ -215,6 +225,17 @@ export const makeAutoClient = (options: AutoClientOptions) =>
     ) => sendEncoded(HttpClientRequest.schemaBodyJson(bodySchema)(request, body), schema);
 
     return AutoClient.of({
+      login: Effect.fn("AutoClient.login")((adminToken) =>
+        sendBody(
+          HttpClientRequest.post(apiPaths.session()),
+          SessionLogin,
+          { token: adminToken },
+          OkResponse,
+        ).pipe(Effect.asVoid),
+      ),
+      logout: Effect.fn("AutoClient.logout")(() =>
+        send(HttpClientRequest.delete(apiPaths.session()), OkResponse).pipe(Effect.asVoid),
+      ),
       listAutomations: Effect.fn("AutoClient.listAutomations")(() =>
         send(HttpClientRequest.get(apiPaths.automations()), AutomationList),
       ),
@@ -235,6 +256,14 @@ export const makeAutoClient = (options: AutoClientOptions) =>
           AutomationPatch,
           patch,
           Automation,
+        ),
+      ),
+      runAutomation: Effect.fn("AutoClient.runAutomation")((id, input) =>
+        sendBody(
+          HttpClientRequest.post(apiPaths.automationRuns(id)),
+          ManualRunInput,
+          input,
+          HookResponse,
         ),
       ),
       deleteAutomation: Effect.fn("AutoClient.deleteAutomation")((id) =>

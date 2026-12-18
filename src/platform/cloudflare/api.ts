@@ -5,15 +5,12 @@
  */
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import { RuntimeContext } from "alchemy/RuntimeContext";
-import * as Duration from "effect/Duration";
-import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
+import { Duration, Effect, Exit, Layer, Scope } from "effect";
 import * as HttpRouter from "effect/http/HttpRouter";
-import * as Layer from "effect/Layer";
-import * as Scope from "effect/Scope";
 import { apiRoutes } from "../../api.ts";
 import { coreLive } from "../../core/app.ts";
 import { Background } from "../../core/background.ts";
+import { fetchSentryApi } from "../../core/sentryApi.ts";
 import { ServerConfig, serverConfigLayer, warnAboutServerConfig } from "../serverConfig.ts";
 import { Database } from "./database.ts";
 import { d1Stores } from "../d1/index.ts";
@@ -45,7 +42,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
     yield* warnAboutServerConfig(config);
     const stores = Layer.unwrap(d1.raw.pipe(Effect.map(d1Stores)));
     const services = coreLive.pipe(
-      Layer.provideMerge(Layer.mergeAll(stores, serverConfigLayer(config), waitUntilBackground)),
+      Layer.provideMerge(
+        Layer.mergeAll(stores, serverConfigLayer(config), waitUntilBackground, fetchSentryApi),
+      ),
     );
     // The D1 binding and `waitUntil` can only be reached from a request, so the services are
     // built by the first one and shared by every later request of the isolate. Nothing in them

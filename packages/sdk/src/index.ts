@@ -1,8 +1,4 @@
-import * as Duration from "effect/Duration";
-import * as Effect from "effect/Effect";
-import * as Schema from "effect/Schema";
-import * as SchemaIssue from "effect/SchemaIssue";
-import * as SchemaTransformation from "effect/SchemaTransformation";
+import { Duration, Effect, Schema, SchemaIssue, SchemaTransformation } from "effect";
 import { Runtime } from "./runtime.ts";
 
 export { Runtime } from "./runtime.ts";
