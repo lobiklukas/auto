@@ -1,28 +1,36 @@
 /**
  * The workspace seam: where a run's repository is checked out. A local
- * directory is used in place; a git URL is cloned into a directory of its own
- * for the attempt and removed when the attempt's scope closes.
+ * directory is used in place. A git URL gets a worktree of the repository's
+ * shared mirror (`Mirrors`), made on the run's first attempt and kept as it
+ * is for the attempts that resume the run, since the workflow's durable
+ * state may point into it.
  */
-import { Context, Effect, FileSystem, Layer, Path, Schema, type Scope } from "effect";
-import { ChildProcessSpawner } from "effect/process";
+import { Context, Effect, FileSystem, Layer, Path, type Redacted, Schema } from "effect";
 import type { Automation } from "../domain/Automation.ts";
+import type { ClaimedRun } from "../domain/Executor.ts";
 import type { Run } from "../domain/Run.ts";
-import { runToCompletion } from "./process.ts";
+import { type MirrorError, Mirrors } from "./mirrors.ts";
+import { runWorktreeDir } from "./runDirs.ts";
 import { ExecutorSettings } from "./settings.ts";
 
 export class WorkspaceError extends Schema.TaggedError<WorkspaceError>()("WorkspaceError", {
   message: Schema.String,
 }) {}
 
-export type Workspace = { readonly dir: string };
+export type Workspace = {
+  readonly dir: string;
+  /** The mirror a worktree's git objects live in; null for a local directory. */
+  readonly mirrorDir: string | null;
+};
 
 export type WorkspacesShape = {
   readonly prepare: (input: {
     readonly run: Run;
     readonly automation: Automation;
+    readonly secrets: ClaimedRun["secrets"];
     /** A `system` log line for the run. */
     readonly log: (line: string) => Effect.Effect<void>;
-  }) => Effect.Effect<Workspace, WorkspaceError, Scope.Scope>;
+  }) => Effect.Effect<Workspace, WorkspaceError | MirrorError>;
 };
 
 export class Workspaces extends Context.Service<Workspaces, WorkspacesShape>()(
@@ -32,65 +40,48 @@ export class Workspaces extends Context.Service<Workspaces, WorkspacesShape>()(
 export const isGitRepo = (repo: string): boolean =>
   /^(https?:\/\/|git@|ssh:\/\/|file:\/\/)/.test(repo) || repo.endsWith(".git");
 
-/** `git clone --branch` takes a branch or tag; a commit needs a full clone and a checkout. */
-const isCommitSha = (ref: string): boolean => /^[0-9a-f]{7,40}$/i.test(ref);
+/** The secret that authenticates fetches of a private repository: `GIT_TOKEN`, else `GH_TOKEN`. */
+export const gitTokenOf = (secrets: ClaimedRun["secrets"]): Redacted.Redacted<string> | undefined =>
+  (
+    secrets.find((secret) => secret.env === "GIT_TOKEN") ??
+    secrets.find((secret) => secret.env === "GH_TOKEN")
+  )?.value;
 
 export const WorkspacesLive: Layer.Layer<
   Workspaces,
   never,
-  ExecutorSettings | FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner
+  ExecutorSettings | Mirrors | FileSystem.FileSystem | Path.Path
 > = Layer.effect(
   Workspaces,
   Effect.gen(function* () {
     const settings = yield* ExecutorSettings;
+    const mirrors = yield* Mirrors;
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
 
-    const git = Effect.fn("Workspaces.git")(function* (args: ReadonlyArray<string>, cwd: string) {
-      const name = `git ${args[0] ?? ""}`;
-      const outcome = yield* runToCompletion({
-        command: "git",
-        args,
-        cwd,
-        env: { ...settings.baseEnv, GIT_TERMINAL_PROMPT: "0" },
-        timeout: settings.gitTimeout,
-        onFailure: (reason) => new WorkspaceError({ message: `${name}: ${reason}` }),
-      }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
-      if (outcome.exitCode !== 0) {
-        return yield* new WorkspaceError({
-          message: `${name} failed with exit code ${outcome.exitCode}: ${`${outcome.stderr}${outcome.stdout}`.trim()}`,
-        });
-      }
-    });
-
-    const clone = Effect.fn("Workspaces.clone")(function* (
+    const worktree = Effect.fn("Workspaces.worktree")(function* (
       run: Run,
       automation: Automation,
+      secrets: ClaimedRun["secrets"],
       log: (line: string) => Effect.Effect<void>,
     ) {
-      const dir = path.join(settings.workRoot, `${run.id}-${run.attempt}`);
-      yield* Effect.acquireRelease(
-        fs
-          .makeDirectory(dir, { recursive: true })
-          .pipe(Effect.mapError((error) => new WorkspaceError({ message: error.message }))),
-        () => fs.remove(dir, { recursive: true }).pipe(Effect.ignore),
-      );
-      yield* log(
-        `cloning ${automation.repo}${automation.ref === null ? "" : ` at ${automation.ref}`}`,
-      );
-      if (automation.ref === null) {
-        yield* git(["clone", "--depth", "1", "--", automation.repo, "."], dir);
-      } else if (isCommitSha(automation.ref)) {
-        yield* git(["clone", "--", automation.repo, "."], dir);
-        yield* git(["checkout", "--detach", automation.ref], dir);
-      } else {
-        yield* git(
-          ["clone", "--depth", "1", "--branch", automation.ref, "--", automation.repo, "."],
-          dir,
-        );
+      const dir = runWorktreeDir(path, settings.stateRoot, run.id);
+      const mirrorDir = mirrors.mirrorDirOf(automation.repo);
+      const made = yield* fs.exists(path.join(dir, ".git")).pipe(Effect.orElseSucceed(() => false));
+      if (made && run.attempt > 1) {
+        yield* log(`attempt ${run.attempt}: reusing the worktree ${dir} as it is`);
+        return { dir, mirrorDir };
       }
-      return { dir };
+      yield* log(
+        `checking out ${automation.repo}${automation.ref === null ? "" : ` at ${automation.ref}`}`,
+      );
+      yield* mirrors.addWorktree({
+        repo: automation.repo,
+        ref: automation.ref,
+        dir,
+        token: gitTokenOf(secrets),
+      });
+      return { dir, mirrorDir };
     });
 
     const local = Effect.fn("Workspaces.local")(function* (
@@ -111,12 +102,14 @@ export const WorkspacesLive: Layer.Layer<
       if (automation.ref !== null) {
         yield* log(`ref ${automation.ref} is ignored: ${automation.repo} is a local directory`);
       }
-      return { dir };
+      return { dir, mirrorDir: null };
     });
 
     return Workspaces.of({
-      prepare: ({ run, automation, log }) =>
-        isGitRepo(automation.repo) ? clone(run, automation, log) : local(automation, log),
+      prepare: ({ run, automation, secrets, log }) =>
+        isGitRepo(automation.repo)
+          ? worktree(run, automation, secrets, log)
+          : local(automation, log),
     });
   }),
 );

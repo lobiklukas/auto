@@ -42,7 +42,14 @@ describe("auto validate", () => {
         'export default { runtime: "container", image: "node:24", run: "true" };\n',
       );
       const container = jsonOf(ValidateOutput, yield* runAuto(["validate", repo]));
-      assert.match(container.warnings[0] ?? "", /runtime "container" is not supported/);
+      assert.deepStrictEqual(container.warnings, []);
+
+      yield* fs.writeFileString(
+        configFile,
+        'export default { runtime: "sandbox", run: "true" };\n',
+      );
+      const sandbox = jsonOf(ValidateOutput, yield* runAuto(["validate", repo]));
+      assert.match(sandbox.warnings[0] ?? "", /runtime "sandbox" is not supported/);
     }).pipe(Effect.provide(cliTestLayer())),
   );
 });

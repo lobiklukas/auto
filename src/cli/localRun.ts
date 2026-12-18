@@ -5,15 +5,16 @@
  * of a server.
  */
 import { Clock, Duration, Effect, Layer, Option, Path, Ref } from "effect";
-import * as os from "node:os";
 import { mintAutomationId, mintRunId } from "../core/ids.ts";
 import { nowIso } from "../core/time.ts";
 import type { Automation, EnvVar } from "../domain/Automation.ts";
 import type { ClaimedRun, LogChunkInput, ResolvedSecret } from "../domain/Executor.ts";
 import type { Run } from "../domain/Run.ts";
 import { ExecutorClient, type Outcome } from "../executor/client.ts";
+import { DockerCliLive } from "../executor/docker/cli.ts";
 import { executeRun } from "../executor/execute.ts";
-import { RuntimesLive } from "../executor/runtime.ts";
+import { MirrorsLive } from "../executor/mirrors.ts";
+import { RuntimesLive } from "../executor/runtimes.ts";
 import { baseEnvOf, ExecutorSettings } from "../executor/settings.ts";
 import { WorkspacesLive } from "../executor/workspace.ts";
 
@@ -36,13 +37,20 @@ export const localSettings = (input: LocalSettingsInput) =>
     ExecutorSettings,
     Effect.gen(function* () {
       const path = yield* Path.Path;
+      const stateRoot = path.resolve(input.stateRoot);
+      const uid = process.getuid?.();
+      const gid = process.getgid?.();
       return ExecutorSettings.of({
         apiUrl: input.apiUrl,
         executorToken: Option.none(),
         workerId: LOCAL_WORKER_ID,
         slots: 1,
-        stateRoot: path.resolve(input.stateRoot),
-        workRoot: path.join(os.tmpdir(), "auto-work"),
+        stateRoot,
+        mirrorsRoot: path.join(stateRoot, "mirrors"),
+        // Unused: no janitor prunes a local run's dirs.
+        stateRetention: Duration.days(7),
+        janitorInterval: Duration.days(1),
+        containerUser: uid === undefined || gid === undefined ? null : `${uid}:${gid}`,
         repoRoot: path.resolve("."),
         portRangeStart: LOCAL_PORT_RANGE_START,
         // Unused: a local run is not polled for, and its client makes no requests.
@@ -50,6 +58,8 @@ export const localSettings = (input: LocalSettingsInput) =>
         requestTimeout: Duration.millis(LOCAL_LEASE_MS),
         logFlushInterval: Duration.millis(100),
         gitTimeout: Duration.minutes(10),
+        imageTimeout: Duration.minutes(30),
+        dockerTimeout: Duration.minutes(1),
         configTimeout: Duration.minutes(1),
         baseEnv: baseEnvOf(process.env),
       });
@@ -135,7 +145,9 @@ export const runLocally = Effect.fn("cli.runLocally")(function* <R>(input: Local
   });
   yield* executeRun(claimed, 0, claimedAt).pipe(
     Effect.provide(
-      Layer.mergeAll(WorkspacesLive, RuntimesLive, Layer.succeed(ExecutorClient, client)),
+      Layer.mergeAll(WorkspacesLive, RuntimesLive, Layer.succeed(ExecutorClient, client)).pipe(
+        Layer.provide(Layer.merge(MirrorsLive, DockerCliLive)),
+      ),
     ),
   );
   const finished = yield* Ref.get(outcome);

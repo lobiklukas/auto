@@ -1,9 +1,10 @@
 /** `auto validate`: loads and decodes `auto.config` exactly as the executor does. Runs nothing. */
 import { AutoConfig } from "@auto/sdk";
-import { Duration, Effect, Path, Schema } from "effect";
+import { Duration, Effect, Layer, Path, Schema } from "effect";
 import { Command } from "effect/cli";
 import { loadAutoConfig } from "../../executor/autoConfig.ts";
-import { Runtimes, RuntimesLive } from "../../executor/runtime.ts";
+import { DockerCliLive } from "../../executor/docker/cli.ts";
+import { Runtimes, RuntimesLive } from "../../executor/runtimes.ts";
 import { localSettings } from "../localRun.ts";
 import { emit, fields } from "../output.ts";
 import { autoDirFlag, repoDirArgument } from "../workflowDir.ts";
@@ -35,7 +36,12 @@ export const validate = Command.make(
         ]),
       );
     },
-    Effect.provide([RuntimesLive, localSettings({ apiUrl: "", stateRoot: ".auto-state" })]),
+    Effect.provide(
+      RuntimesLive.pipe(
+        Layer.provide(DockerCliLive),
+        Layer.provideMerge(localSettings({ apiUrl: "", stateRoot: ".auto-state" })),
+      ),
+    ),
   ),
 ).pipe(
   Command.withDescription(

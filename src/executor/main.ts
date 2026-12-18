@@ -7,7 +7,9 @@ import { Effect, Layer } from "effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as os from "node:os";
 import { ExecutorClientLive } from "./client.ts";
-import { RuntimesLive } from "./runtime.ts";
+import { DockerCliLive } from "./docker/cli.ts";
+import { MirrorsLive } from "./mirrors.ts";
+import { RuntimesLive } from "./runtimes.ts";
 import { executorSettingsLayer } from "./settings.ts";
 import { runWorker } from "./worker.ts";
 import { WorkspacesLive } from "./workspace.ts";
@@ -15,12 +17,14 @@ import { WorkspacesLive } from "./workspace.ts";
 const SettingsLive = executorSettingsLayer({
   hostname: os.hostname(),
   pid: process.pid,
-  tmpdir: os.tmpdir(),
   cwd: process.cwd(),
+  uid: process.getuid?.(),
+  gid: process.getgid?.(),
   env: process.env,
 });
 
 const WorkerLive = Layer.mergeAll(ExecutorClientLive, WorkspacesLive, RuntimesLive).pipe(
+  Layer.provideMerge(Layer.mergeAll(MirrorsLive, DockerCliLive)),
   Layer.provideMerge(SettingsLive),
   Layer.provideMerge(Layer.mergeAll(FetchHttpClient.layer, BunServices.layer)),
 );

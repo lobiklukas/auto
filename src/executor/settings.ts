@@ -19,10 +19,16 @@ export type ExecutorSettingsShape = {
   readonly workerId: string;
   /** Runs this worker executes at once. */
   readonly slots: number;
-  /** `AUTO_STATE_DIR` is `<stateRoot>/<runId>`, kept across attempts. */
+  /** `AUTO_STATE_DIR` is `<stateRoot>/<runId>` and a git repo's worktree `<stateRoot>/worktrees/<runId>`. */
   readonly stateRoot: string;
-  /** Where git repositories are cloned, one directory per attempt. */
-  readonly workRoot: string;
+  /** One bare mirror per git repository URL, shared by every run of it. */
+  readonly mirrorsRoot: string;
+  /** How long a run's state dir and worktree are kept after this worker let go of the run. */
+  readonly stateRetention: Duration.Duration;
+  /** How often expired state dirs and worktrees are pruned. */
+  readonly janitorInterval: Duration.Duration;
+  /** `--user` for containers: the worker's own `uid:gid`, so files in the mounts stay the worker's. */
+  readonly containerUser: string | null;
   /** Local repo paths are resolved against this directory. */
   readonly repoRoot: string;
   /** Slot `n` gets `AUTO_PORT_BASE = portRangeStart + n * 100`. */
@@ -31,8 +37,12 @@ export type ExecutorSettingsShape = {
   readonly logFlushInterval: Duration.Duration;
   /** The longest one call to the server may take; a heartbeat is also bounded by its interval. */
   readonly requestTimeout: Duration.Duration;
-  /** The longest a git clone or checkout may take. */
+  /** The longest a git fetch or worktree add may take. */
   readonly gitTimeout: Duration.Duration;
+  /** The longest pulling or building a container image may take. */
+  readonly imageTimeout: Duration.Duration;
+  /** The longest one short docker command (inspect, run -d, rm) may take. */
+  readonly dockerTimeout: Duration.Duration;
   /** The longest loading `auto.config` may take (it runs before the workflow's own timeout). */
   readonly configTimeout: Duration.Duration;
   /** The env every workflow process starts from (the worker's own, without its `AUTO_*` settings). */
@@ -49,8 +59,10 @@ export const PORTS_PER_SLOT = 100;
 export type WorkerProcess = {
   readonly hostname: string;
   readonly pid: number;
-  readonly tmpdir: string;
   readonly cwd: string;
+  /** Undefined where the platform has no POSIX ids. */
+  readonly uid: number | undefined;
+  readonly gid: number | undefined;
   readonly env: Readonly<Record<string, string | undefined>>;
 };
 
@@ -65,6 +77,23 @@ export const baseEnvOf = (env: WorkerProcess["env"]): Record<string, string> => 
 
 const intBetween = (minimum: number, maximum: number) =>
   Schema.Int.pipe(Schema.check(Schema.isBetween({ minimum, maximum })));
+
+/**
+ * A worker prunes only runs it does not hold, so a run held by another worker
+ * on the same state root must stay younger than the retention: no attempt
+ * outlives the 12 h timeout, and each attempt's start renews the run's dirs.
+ */
+export const MIN_STATE_RETENTION = Duration.days(1);
+
+const StateRetention = Schema.DurationFromString.pipe(
+  Schema.check(
+    Schema.makeFilter((retention: Duration.Duration) =>
+      Duration.isGreaterThanOrEqualTo(retention, MIN_STATE_RETENTION)
+        ? undefined
+        : `must be at least ${Duration.format(MIN_STATE_RETENTION)}`,
+    ),
+  ),
+);
 
 /** The settings from the `AUTO_*` config; a value out of range fails the worker's start. */
 export const executorSettingsLayer = (worker: WorkerProcess) =>
@@ -82,8 +111,11 @@ export const executorSettingsLayer = (worker: WorkerProcess) =>
           Config.withDefault(2),
         ),
         stateRoot: Config.String("AUTO_STATE_ROOT").pipe(Config.withDefault(".auto-state")),
-        workRoot: Config.String("AUTO_WORK_ROOT").pipe(
-          Config.withDefault(path.join(worker.tmpdir, "auto-work")),
+        mirrorsRoot: Config.String("AUTO_MIRRORS_DIR").pipe(
+          Config.withDefault("/srv/auto/mirrors"),
+        ),
+        stateRetention: Config.schema(StateRetention, "AUTO_STATE_RETENTION").pipe(
+          Config.withDefault(Duration.days(7)),
         ),
         // Every slot's block of ports stays within 1..65535, whatever the slot count.
         portRangeStart: Config.schema(
@@ -97,11 +129,18 @@ export const executorSettingsLayer = (worker: WorkerProcess) =>
       return ExecutorSettings.of({
         ...settings,
         stateRoot: path.resolve(worker.cwd, settings.stateRoot),
-        workRoot: path.resolve(worker.cwd, settings.workRoot),
+        mirrorsRoot: path.resolve(worker.cwd, settings.mirrorsRoot),
+        janitorInterval: Duration.hours(1),
+        containerUser:
+          worker.uid === undefined || worker.gid === undefined
+            ? null
+            : `${worker.uid}:${worker.gid}`,
         repoRoot: worker.cwd,
         logFlushInterval: Duration.millis(500),
         requestTimeout: Duration.seconds(10),
         gitTimeout: Duration.minutes(10),
+        imageTimeout: Duration.minutes(30),
+        dockerTimeout: Duration.minutes(1),
         configTimeout: Duration.minutes(1),
         baseEnv: baseEnvOf(worker.env),
       });

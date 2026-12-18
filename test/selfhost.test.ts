@@ -102,7 +102,7 @@ describe("self-hosted server and worker", () => {
               AUTO_EXECUTOR_TOKEN: EXECUTOR,
               AUTO_WORKER_ID: "smoke-worker",
               AUTO_STATE_ROOT: path.join(dir, "state"),
-              AUTO_WORK_ROOT: path.join(dir, "work"),
+              AUTO_MIRRORS_DIR: path.join(dir, "mirrors"),
               AUTO_POLL_INTERVAL: "200 millis",
             },
             output,
