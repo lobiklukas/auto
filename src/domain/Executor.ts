@@ -22,9 +22,12 @@ export const Attempt = Schema.Int.pipe(Schema.check(Schema.isGreaterThanOrEqualT
 export const Lease = Schema.Struct({ workerId: WorkerId, attempt: Attempt });
 export type Lease = typeof Lease.Type;
 
+/** The most runs one claim asks for (a worker's slots). */
+export const MAX_CLAIM_SLOTS = 64;
+
 export const ClaimRequest = Schema.Struct({
   workerId: WorkerId,
-  slots: Schema.Int.pipe(Schema.check(Schema.isBetween({ minimum: 0, maximum: 64 }))),
+  slots: Schema.Int.pipe(Schema.check(Schema.isBetween({ minimum: 0, maximum: MAX_CLAIM_SLOTS }))),
 });
 export type ClaimRequest = typeof ClaimRequest.Type;
 

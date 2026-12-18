@@ -178,7 +178,7 @@ ClaimedRun = {
 }
 ```
 
-The lease is 60 s by default (`AUTO_LEASE_MS`). The server expires leases lazily on every claim and on a timer in
+The lease is 60 s by default (`AUTO_LEASE_MS`, 3 s..1 h; a value out of range fails the server's start). The server expires leases lazily on every claim and on a timer in
 self-hosted mode. A worker masks every secret value in log chunks (`***`) before sending them.
 
 The worker sets this env for the workflow process (in addition to the plain env and the secret bindings):

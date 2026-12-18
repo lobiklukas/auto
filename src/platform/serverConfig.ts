@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
+import * as Schema from "effect/Schema";
 import { DEFAULT_LEASE_MS, RunQueueConfig } from "../core/runQueue.ts";
 import {
   type SecretCipher,
@@ -23,11 +24,16 @@ const optionalSecret = (name: string): Config.Config<Option.Option<Redacted.Reda
     Config.map(Option.filter((secret) => Redacted.value(secret).trim() !== "")),
   );
 
+/** 3 s to 1 h: a worker beats every third of it, so a shorter lease turns into a busy loop. */
+const LeaseMs = Schema.Int.pipe(
+  Schema.check(Schema.isBetween({ minimum: 3_000, maximum: 3_600_000 })),
+);
+
 export const ServerConfig = Config.all({
   adminToken: optionalSecret("AUTO_ADMIN_TOKEN"),
   executorToken: optionalSecret("AUTO_EXECUTOR_TOKEN"),
   secretKey: optionalSecret("AUTO_SECRET_KEY"),
-  leaseMs: Config.Int("AUTO_LEASE_MS").pipe(Config.withDefault(DEFAULT_LEASE_MS)),
+  leaseMs: Config.schema(LeaseMs, "AUTO_LEASE_MS").pipe(Config.withDefault(DEFAULT_LEASE_MS)),
 });
 export type ServerConfig = Config.Success<typeof ServerConfig>;
 

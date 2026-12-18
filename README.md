@@ -103,18 +103,18 @@ Configuration (all optional in local dev):
 | `AUTO_ADMIN_TOKEN`    | Bearer token (or `auto_session` cookie) for `/api/*`; unset = open, warned                 |
 | `AUTO_EXECUTOR_TOKEN` | Bearer token for `/api/executor/*`; unset = closed (open only with no admin token), warned |
 | `AUTO_SECRET_KEY`     | Base64 32-byte AES-GCM key for secrets; unset = secrets cannot be used                     |
-| `AUTO_LEASE_MS`       | Run lease length (default 60000); workers heartbeat every third of it                      |
+| `AUTO_LEASE_MS`       | Run lease length, 3000..3600000 (default 60000); workers heartbeat every third of it       |
 
-| Executor worker         | Meaning                                                          |
-| ----------------------- | ---------------------------------------------------------------- |
-| `AUTO_URL`              | The server to pull from (required)                               |
-| `AUTO_EXECUTOR_TOKEN`   | Sent as the bearer token                                         |
-| `AUTO_WORKER_ID`        | Default `<hostname>-<pid>`                                       |
-| `AUTO_WORKER_SLOTS`     | Runs at once (default 2)                                         |
-| `AUTO_STATE_ROOT`       | Parent of each run's `AUTO_STATE_DIR` (default `.auto-state`)    |
-| `AUTO_WORK_ROOT`        | Where git repos are cloned (default `$TMPDIR/auto-work`)         |
-| `AUTO_PORT_RANGE_START` | Slot `n` gets `AUTO_PORT_BASE = start + n × 100` (default 20000) |
-| `AUTO_POLL_INTERVAL`    | Claim interval, e.g. `500 millis` (default `1 second`)           |
+| Executor worker         | Meaning                                                                    |
+| ----------------------- | -------------------------------------------------------------------------- |
+| `AUTO_URL`              | The server to pull from (required)                                         |
+| `AUTO_EXECUTOR_TOKEN`   | Sent as the bearer token                                                   |
+| `AUTO_WORKER_ID`        | Default `<hostname>-<pid>`                                                 |
+| `AUTO_WORKER_SLOTS`     | Runs at once, 1..64 (default 2)                                            |
+| `AUTO_STATE_ROOT`       | Parent of each run's `AUTO_STATE_DIR` (default `.auto-state`)              |
+| `AUTO_WORK_ROOT`        | Where git repos are cloned (default `$TMPDIR/auto-work`)                   |
+| `AUTO_PORT_RANGE_START` | Slot `n` gets `AUTO_PORT_BASE = start + n × 100`, 1..59136 (default 20000) |
+| `AUTO_POLL_INTERVAL`    | Claim interval, e.g. `500 millis` (default `1 second`)                     |
 
 Verify:
 
