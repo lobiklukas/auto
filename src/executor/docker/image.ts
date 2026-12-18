@@ -6,7 +6,7 @@
  * of its own (`.auto/`), not at the repository's root. Work on one image or
  * tag is serialized.
  */
-import type { AutoConfig } from "@auto/sdk";
+import type { ContainerConfig } from "@auto/sdk";
 import { Effect, FileSystem, Path, type Scope, Stream } from "effect";
 import { createHash } from "node:crypto";
 import { makeKeyedMutex } from "../keyedMutex.ts";
@@ -41,7 +41,7 @@ export const dockerContextHash = Effect.fn("dockerContextHash")(function* (
 export type ImageResolver = {
   /** The image to run `config` in, pulled or built now when missing. */
   readonly resolve: (input: {
-    readonly config: AutoConfig;
+    readonly config: ContainerConfig;
     readonly workdir: string;
     readonly log: (line: string) => Effect.Effect<void>;
   }) => Effect.Effect<string, RuntimeError>;
@@ -131,12 +131,6 @@ export const makeImageResolver: Effect.Effect<
     if (config.image !== undefined) {
       yield* pull(config.image, log);
       return config.image;
-    }
-    // The config schema requires exactly one of image and dockerfile for a container run.
-    if (config.dockerfile === undefined) {
-      return yield* new RuntimeError({
-        message: 'runtime "container" needs an image or a dockerfile',
-      });
     }
     return yield* build(workdir, config.dockerfile, log);
   });

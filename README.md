@@ -57,7 +57,7 @@ prints `hola, auto!`.
 A `process` run also gets whatever the worker holds, the Docker socket included: on a worker with the
 socket (the VM deploy) it is root on the host.
 
-A container run takes these extra config fields:
+A container run takes these extra config fields (the other runtimes refuse them):
 
 ```ts
 export default defineConfig({

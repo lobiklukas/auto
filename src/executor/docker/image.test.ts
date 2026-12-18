@@ -1,14 +1,20 @@
 import { NodeServices } from "@effect/platform-node";
 import { describe, expect, it } from "@effect/vitest";
-import { type AutoConfig, AutoConfig as AutoConfigSchema } from "@auto/sdk";
-import { Effect, FileSystem, Layer, Schema } from "effect";
+import type { ContainerConfig } from "@auto/sdk";
+import { Duration, Effect, FileSystem, Layer } from "effect";
 import { ExecutorSettings } from "../settings.ts";
 import { testSettings } from "../testing.ts";
 import { BUILT_IMAGE_REPOSITORY, dockerContextHash, makeImageResolver } from "./image.ts";
 import { dockerFailure, fakeDockerCli } from "./testing.ts";
 
-const config = (fields: Record<string, unknown>): AutoConfig =>
-  Schema.decodeUnknownSync(AutoConfigSchema)({ runtime: "container", run: "true", ...fields });
+const containerConfig = (
+  source: { readonly image: string } | { readonly dockerfile: string },
+): ContainerConfig => ({
+  runtime: "container",
+  run: "true",
+  timeout: Duration.minutes(1),
+  ...source,
+});
 
 /** A repo with `.auto/Dockerfile` beside a helper file, and a file outside the context. */
 const dockerRepo = Effect.gen(function* () {
@@ -76,7 +82,7 @@ describe("makeImageResolver", () => {
       const missing = yield* resolverWith([]);
       const log: Array<string> = [];
       const resolve = missing.resolver.resolve({
-        config: config({ image: "oven/bun:1.4.5" }),
+        config: containerConfig({ image: "oven/bun:1.4.5" }),
         workdir: "/repo",
         log: (line) => Effect.sync(() => log.push(line)),
       });
@@ -97,7 +103,7 @@ describe("makeImageResolver", () => {
         const { resolver, calls } = yield* resolverWith([]);
         const log: Array<string> = [];
         const resolve = resolver.resolve({
-          config: config({ dockerfile: ".auto/Dockerfile" }),
+          config: containerConfig({ dockerfile: ".auto/Dockerfile" }),
           workdir: repo,
           log: (line) => Effect.sync(() => log.push(line)),
         });
@@ -119,7 +125,7 @@ describe("makeImageResolver", () => {
       const { resolver } = yield* resolverWith([]);
       const error = yield* resolver
         .resolve({
-          config: config({ dockerfile: "../Dockerfile" }),
+          config: containerConfig({ dockerfile: "../Dockerfile" }),
           workdir: repo,
           log: () => Effect.void,
         })

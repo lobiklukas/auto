@@ -4,7 +4,7 @@
  * setup and run commands in it; closing the session's scope stops everything
  * it started.
  */
-import type { AutoConfig, Runtime } from "@auto/sdk";
+import type { Runtime } from "@auto/sdk";
 import { Effect, Schema, type Scope, Stream } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import type { Automation } from "../../domain/Automation.ts";
@@ -30,7 +30,6 @@ export type RunningProcess = {
 export type RuntimeContext = {
   readonly run: Run;
   readonly automation: Automation;
-  readonly config: AutoConfig;
   readonly workspace: Workspace;
   readonly stateDir: string;
   /** The complete env of the workflow's commands; nothing else is inherited. */
@@ -44,6 +43,7 @@ export type RunSession = {
   readonly start: (command: string) => Effect.Effect<RunningProcess, RuntimeError, Scope.Scope>;
 };
 
+/** A runtime ready for one config: `Runtimes.forConfig` picks and binds it. */
 export type RuntimeAdapter = {
   readonly runtime: Runtime;
   /** What a workflow's env starts from, before the plain env, the secrets and `AUTO_*`. */

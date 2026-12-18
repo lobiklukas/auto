@@ -287,15 +287,23 @@ decode (including a field rule or a limit out of range) is `400` with code `Inva
 ## Workflow config (`@auto/sdk`)
 
 ```ts
-AutoConfig = {
-  runtime: "process" | "container" | "sandbox",     // "isolate" is removed (never implemented); "process" = host process
-  setup?: string, run: string, timeout?: string,    // e.g. "30s", "5m", "3h"; default 60s, max 12h (decodes to a Duration)
-  image?: string, dockerfile?: string,              // container: exactly one of them
-  resources?: { cpus?: number, memory?: string },   // container limits, e.g. { cpus: 2, memory: "12g" }
-  docker?: boolean,                                 // container: mount the Docker socket (compose, testcontainers)
-  cache?: string[],                                 // container: "name:/abs/path" → volume auto-cache-<automationId>-<name>
+Common = { setup?: string, run: string, timeout?: string }  // e.g. "30s", "5m", "3h"; default 60s, max 12h (decodes to a Duration)
+
+AutoConfig =                                        // one shape per runtime ("isolate" is removed, never implemented)
+  | { runtime: "process", ...Common }               // a host process
+  | { runtime: "sandbox", ...Common }               // refused by the executor
+  | { runtime: "container", ...Common, ...Container, image: string }
+  | { runtime: "container", ...Common, ...Container, dockerfile: string }
+
+Container = {
+  resources?: { cpus?: number, memory?: string },   // limits, e.g. { cpus: 2, memory: "12g" }
+  docker?: boolean,                                 // mount the Docker socket (compose, testcontainers)
+  cache?: string[],                                 // "name:/abs/path" → volume auto-cache-<automationId>-<name>
 }
 ```
+
+The shapes are exclusive: a container config has exactly one of `image` and `dockerfile`, and a `process` or
+`sandbox` config none of the container fields; the schema (and the `defineConfig` type) refuses anything else.
 
 A `dockerfile` (a path inside the repository) is built with its own directory as the context, tagged
 `auto-image:<hash of that directory and the Dockerfile's name>`, and not rebuilt while the directory is unchanged; an

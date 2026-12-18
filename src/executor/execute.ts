@@ -81,7 +81,6 @@ const runWorkflow = Effect.fn("executor.runWorkflow")(
     const session = yield* adapter.open({
       run,
       automation,
-      config,
       workspace,
       stateDir,
       env,

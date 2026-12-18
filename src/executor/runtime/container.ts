@@ -4,6 +4,7 @@
  * Closing the session's scope (end, cancel, timeout or a lost lease) removes
  * the run's containers and compose projects.
  */
+import type { ContainerConfig } from "@auto/sdk";
 import { Effect, FileSystem, Option, Path, Ref, Result, Schema } from "effect";
 import { DockerCli } from "../docker/cli.ts";
 import { removeRunResources } from "../docker/cleanup.ts";
@@ -59,8 +60,8 @@ export const makeContainerRuntime = Effect.gen(function* () {
   });
 
   const open = Effect.fn("ContainerRuntime.open")(
-    function* (context: RuntimeContext) {
-      const { run, automation, config, workspace, stateDir } = context;
+    function* (config: ContainerConfig, context: RuntimeContext) {
+      const { run, automation, workspace, stateDir } = context;
       const envFile = formatEnvFile(context.env);
       if (Result.isFailure(envFile)) return yield* new RuntimeError({ message: envFile.failure });
       const caches = (config.cache ?? []).map((entry) => cacheMount(automation.id, entry));
@@ -135,6 +136,9 @@ export const makeContainerRuntime = Effect.gen(function* () {
     Effect.provideService(DockerCli, docker),
   );
 
-  const adapter: RuntimeAdapter = { runtime: "container", baseEnv: CONTAINER_BASE_ENV, open };
-  return adapter;
+  return (config: ContainerConfig): RuntimeAdapter => ({
+    runtime: "container",
+    baseEnv: CONTAINER_BASE_ENV,
+    open: (context) => open(config, context),
+  });
 });

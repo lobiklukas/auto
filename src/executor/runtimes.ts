@@ -34,7 +34,7 @@ export const RuntimesLive: Layer.Layer<
         case "process":
           return processRuntime;
         case "container":
-          return containerRuntime;
+          return containerRuntime(config);
         case "sandbox":
           return yield* new RuntimeError({
             message:

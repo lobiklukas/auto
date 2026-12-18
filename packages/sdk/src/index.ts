@@ -69,8 +69,63 @@ export const CacheEntry = Schema.String.pipe(
   ),
 );
 
+/** What every runtime takes. */
+const commonFields = {
+  setup: Schema.optional(Schema.String),
+  run: Schema.String,
+  timeout: Timeout.pipe(Schema.withDecodingDefaultKey(Effect.succeed(DEFAULT_TIMEOUT))),
+};
+
+const containerFields = {
+  resources: Schema.optional(ContainerResources),
+  docker: Schema.optional(Schema.Boolean),
+  cache: Schema.optional(Schema.Array(CacheEntry)),
+};
+
+/** A field another runtime takes, refused here. */
+const refused = (message: string) => Schema.optionalKey(Schema.Never.annotate({ message }));
+
+const ONE_IMAGE_SOURCE = 'runtime "container" takes exactly one of image or dockerfile';
+const imageSource = Schema.String.pipe(Schema.annotateKey({ messageMissingKey: ONE_IMAGE_SOURCE }));
+
+const noContainerFields = {
+  image: refused('image is for runtime "container"'),
+  dockerfile: refused('dockerfile is for runtime "container"'),
+  resources: refused('resources is for runtime "container"'),
+  docker: refused('docker is for runtime "container"'),
+  cache: refused('cache is for runtime "container"'),
+};
+
+const ProcessConfig = Schema.Struct({
+  runtime: Schema.Literal("process"),
+  ...commonFields,
+  ...noContainerFields,
+});
+
+const SandboxConfig = Schema.Struct({
+  runtime: Schema.Literal("sandbox"),
+  ...commonFields,
+  ...noContainerFields,
+});
+
+const ImageContainerConfig = Schema.Struct({
+  runtime: Schema.Literal("container"),
+  ...commonFields,
+  ...containerFields,
+  image: imageSource,
+  dockerfile: refused(ONE_IMAGE_SOURCE),
+});
+
+const DockerfileContainerConfig = Schema.Struct({
+  runtime: Schema.Literal("container"),
+  ...commonFields,
+  ...containerFields,
+  dockerfile: imageSource,
+  image: refused(ONE_IMAGE_SOURCE),
+});
+
 /**
- * The typed contract of `.auto/auto.config.ts`.
+ * The typed contract of `.auto/auto.config.ts`, one shape per runtime.
  *
  * - `runtime`    the tier the author requires (required, never inferred)
  * - `setup`      a command run before every workflow run (optional)
@@ -82,28 +137,18 @@ export const CacheEntry = Schema.String.pipe(
  * - `docker`     container: mount the Docker socket (compose, testcontainers)
  * - `cache`      container: named cache volumes, e.g. `["yarn:/home/node/.yarn/berry/cache"]`
  */
-export const AutoConfig = Schema.Struct({
-  runtime: Runtime,
-  setup: Schema.optional(Schema.String),
-  run: Schema.String,
-  timeout: Timeout.pipe(Schema.withDecodingDefaultKey(Effect.succeed(DEFAULT_TIMEOUT))),
-  image: Schema.optional(Schema.String),
-  dockerfile: Schema.optional(Schema.String),
-  resources: Schema.optional(ContainerResources),
-  docker: Schema.optional(Schema.Boolean),
-  cache: Schema.optional(Schema.Array(CacheEntry)),
-}).pipe(
-  Schema.check(
-    Schema.makeFilter((config: { runtime: Runtime; image?: unknown; dockerfile?: unknown }) =>
-      config.runtime === "container" &&
-      (config.image === undefined) === (config.dockerfile === undefined)
-        ? 'runtime "container" needs exactly one of image or dockerfile'
-        : undefined,
-    ),
-  ),
-);
+export const AutoConfig = Schema.Union([
+  ProcessConfig,
+  ImageContainerConfig,
+  DockerfileContainerConfig,
+  SandboxConfig,
+]).annotate({
+  message: `expected a config whose runtime is one of ${Runtime.literals.map((runtime) => `"${runtime}"`).join(", ")}`,
+});
 /** A decoded config: `timeout` is a `Duration`, the default applied. */
 export type AutoConfig = typeof AutoConfig.Type;
+/** A decoded `runtime: "container"` config: an image or a dockerfile. */
+export type ContainerConfig = Extract<AutoConfig, { readonly runtime: "container" }>;
 /** A config as its author writes it. */
 export type AutoConfigInput = typeof AutoConfig.Encoded;
 
