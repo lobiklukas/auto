@@ -10,7 +10,7 @@ export default defineConfig({
     dedupe: ["effect"],
   },
   test: {
-    include: ["src/**/*.test.ts", "test/**/*.test.ts"],
+    include: ["src/**/*.test.ts", "test/**/*.test.ts", "packages/sdk/src/**/*.test.ts"],
     environment: "node",
   },
 });

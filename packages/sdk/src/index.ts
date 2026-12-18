@@ -3,13 +3,10 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SchemaIssue from "effect/SchemaIssue";
 import * as SchemaTransformation from "effect/SchemaTransformation";
+import { Runtime } from "./runtime.ts";
 
-/**
- * Where a workflow runs. The author always declares this: the platform never
- * guesses a tier from the repository's contents. `process` is a host process.
- */
-export const Runtime = Schema.Literals(["process", "container", "sandbox"]);
-export type Runtime = typeof Runtime.Type;
+export { Runtime } from "./runtime.ts";
+export { RunContextError, RunEnv, runContext, type RunContext } from "./run.ts";
 
 export const DEFAULT_TIMEOUT = "60s";
 export const MAX_TIMEOUT_MS = 12 * 60 * 60 * 1000;
