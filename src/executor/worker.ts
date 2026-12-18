@@ -3,7 +3,8 @@
  * claimed run in a fiber of its own, holding a slot (and its port block)
  * until the run ends.
  */
-import { Effect, FiberSet, Ref, Schedule } from "effect";
+import { Effect, FiberSet, Option, Queue, Schedule } from "effect";
+import type { ClaimedRun } from "../domain/Executor.ts";
 import { ExecutorClient } from "./client.ts";
 import { executeRun } from "./execute.ts";
 import { ExecutorSettings } from "./settings.ts";
@@ -12,33 +13,37 @@ export const runWorker = Effect.gen(function* () {
   const settings = yield* ExecutorSettings;
   const client = yield* ExecutorClient;
   const fibers = yield* FiberSet.make();
-  const busy = yield* Ref.make<ReadonlySet<number>>(new Set());
+  /** The free slot numbers; a run takes one and gives it back when it ends. */
+  const freeSlots = yield* Queue.bounded<number>(settings.slots);
+  yield* Queue.offerAll(
+    freeSlots,
+    Array.from({ length: settings.slots }, (_, slot) => slot),
+  );
 
-  const takeSlot = Ref.modify(busy, (taken): [number | undefined, ReadonlySet<number>] => {
-    for (let slot = 0; slot < settings.slots; slot += 1) {
-      if (!taken.has(slot)) return [slot, new Set(taken).add(slot)];
+  // Never waits for a slot: a run held back would run after its lease expired and another worker took it.
+  const start = Effect.fn("runWorker.start")(function* (claimed: ClaimedRun) {
+    const slot = yield* Queue.poll(freeSlots);
+    if (Option.isNone(slot)) {
+      return yield* Effect.logWarning(`no free slot for ${claimed.run.id}; its lease will expire`);
     }
-    return [undefined, taken];
+    yield* FiberSet.run(
+      fibers,
+      executeRun(claimed, slot.value).pipe(Effect.ensuring(Queue.offer(freeSlots, slot.value))),
+    );
   });
-  const releaseSlot = (slot: number) =>
-    Ref.update(busy, (taken) => new Set([...taken].filter((other) => other !== slot)));
 
-  const pass = Effect.gen(function* () {
-    const free = settings.slots - (yield* Ref.get(busy)).size;
-    if (free <= 0) return;
-    const claimed = yield* client.claim(free);
-    for (const run of claimed) {
-      const slot = yield* takeSlot;
-      if (slot === undefined) {
-        yield* Effect.logWarning(`no free slot for ${run.run.id}; its lease will expire`);
-        continue;
-      }
-      yield* FiberSet.run(fibers, executeRun(run, slot).pipe(Effect.ensuring(releaseSlot(slot))));
-    }
-  }).pipe(Effect.catch((error) => Effect.logWarning(`claim failed: ${error.message}`)));
+  const pass = Effect.fn("runWorker.pass")(
+    function* () {
+      const free = yield* Queue.size(freeSlots);
+      if (free <= 0) return;
+      const claimed = yield* client.claim(free);
+      yield* Effect.forEach(claimed, start, { discard: true });
+    },
+    Effect.catch((error) => Effect.logWarning(`claim failed: ${error.message}`)),
+  );
 
   yield* Effect.log(
     `auto executor ${settings.workerId} polling ${settings.apiUrl} with ${settings.slots} slots`,
   );
-  return yield* pass.pipe(Effect.repeat(Schedule.spaced(settings.pollIntervalMs)));
+  return yield* pass().pipe(Effect.repeat(Schedule.spaced(settings.pollInterval)));
 });

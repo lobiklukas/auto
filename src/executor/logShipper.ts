@@ -1,9 +1,9 @@
 /**
  * Buffers a run's output, masks secret values, and ships it to the server in
- * batches (every `intervalMs` and when its scope closes). Flushes never
+ * batches (every `interval` and when its scope closes). Flushes never
  * overlap, so the server numbers the chunks in output order.
  */
-import { Effect, Ref, Schedule, type Scope, Semaphore } from "effect";
+import { type Duration, Effect, Ref, Schedule, type Scope, Semaphore } from "effect";
 import { type LogChunkInput, MAX_LOG_CHUNKS_PER_REQUEST } from "../domain/Executor.ts";
 
 export const MASK = "***";
@@ -18,7 +18,10 @@ export const maskSecrets = (text: string, secrets: ReadonlyArray<string>): strin
 };
 
 /** Adjacent output of one stream is merged into one chunk up to this size. */
-const MAX_CHUNK_CHARS = 16_384;
+export const MAX_CHUNK_CHARS = 16_384;
+
+/** The last flush, when the run's scope closes, gives up after this long so a stalled server cannot hold the slot. */
+export const FINAL_FLUSH_TIMEOUT = "30 seconds";
 
 export type LogShipper = {
   readonly push: (chunk: LogChunkInput) => Effect.Effect<void>;
@@ -28,7 +31,7 @@ export type LogShipper = {
 export const makeLogShipper = (options: {
   readonly send: (chunks: ReadonlyArray<LogChunkInput>) => Effect.Effect<unknown, unknown>;
   readonly secrets: ReadonlyArray<string>;
-  readonly intervalMs: number;
+  readonly interval: Duration.Input;
 }): Effect.Effect<LogShipper, never, Scope.Scope> =>
   Effect.gen(function* () {
     const buffer = yield* Ref.make<ReadonlyArray<LogChunkInput>>([]);
@@ -61,7 +64,14 @@ export const makeLogShipper = (options: {
       }),
     );
 
-    yield* flush.pipe(Effect.repeat(Schedule.spaced(options.intervalMs)), Effect.forkScoped);
-    yield* Effect.addFinalizer(() => flush);
+    yield* flush.pipe(Effect.repeat(Schedule.spaced(options.interval)), Effect.forkScoped);
+    yield* Effect.addFinalizer(() =>
+      flush.pipe(
+        Effect.timeoutOrElse({
+          duration: FINAL_FLUSH_TIMEOUT,
+          orElse: () => Effect.logWarning("gave up shipping the last run logs"),
+        }),
+      ),
+    );
     return { push, flush };
   });

@@ -3,7 +3,17 @@
  * directory is used in place; a git URL is cloned into a directory of its own
  * for the attempt and removed when the attempt's scope closes.
  */
-import { Context, Effect, FileSystem, Layer, Path, Schema, type Scope, Stream } from "effect";
+import {
+  Context,
+  Duration,
+  Effect,
+  FileSystem,
+  Layer,
+  Path,
+  Schema,
+  type Scope,
+  Stream,
+} from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import type { Automation } from "../domain/Automation.ts";
 import type { Run } from "../domain/Run.ts";
@@ -62,7 +72,19 @@ export const WorkspacesLive: Layer.Layer<
           );
           return { output, exitCode: Number(exitCode) };
         }),
-      ).pipe(Effect.mapError((error) => new WorkspaceError({ message: `git: ${error.message}` })));
+      ).pipe(
+        Effect.mapError((error) => new WorkspaceError({ message: `git: ${error.message}` })),
+        // Closing the scope on timeout kills git, so a hung clone cannot hold the slot forever.
+        Effect.timeoutOrElse({
+          duration: settings.gitTimeout,
+          orElse: () =>
+            Effect.fail(
+              new WorkspaceError({
+                message: `git ${args[0] ?? ""} timed out after ${Duration.format(settings.gitTimeout)}`,
+              }),
+            ),
+        }),
+      );
       if (outcome.exitCode !== 0) {
         return yield* new WorkspaceError({
           message: `git ${args[0] ?? ""} failed with exit code ${outcome.exitCode}: ${outcome.output.trim()}`,

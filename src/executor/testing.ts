@@ -3,7 +3,7 @@
  * an in-memory `ExecutorClient` that records what the worker reports.
  */
 import { NodeServices } from "@effect/platform-node";
-import { Effect, FileSystem, Layer, Path, Ref, Schema } from "effect";
+import { Duration, Effect, FileSystem, Layer, Option, Path, Ref, Schema } from "effect";
 import { Automation } from "../domain/Automation.ts";
 import type { ClaimedRun, FinishRequest, LogChunkInput } from "../domain/Executor.ts";
 import { AutomationId, RunId } from "../domain/Ids.ts";
@@ -97,12 +97,13 @@ export type ClientCall =
       readonly outcome: Omit<FinishRequest, "workerId">;
     };
 
-export type HeartbeatReply = "ok" | "cancel" | "lost";
+export type HeartbeatReply = "ok" | "cancel" | "lost" | "hang";
 
 /**
  * An `ExecutorClient` over memory. `claims` are handed out one batch per
- * claim; `heartbeat` answers the n-th beat of a run (from 1) as given; the
- * first `failedFinishes` finish calls fail as a network error would.
+ * claim; `heartbeat` answers the n-th beat of a run (from 1) as given
+ * (`hang` never answers); the first `failedFinishes` finish calls fail as a
+ * network error would.
  */
 export const fakeExecutorClient = (
   options: {
@@ -138,6 +139,7 @@ export const fakeExecutorClient = (
               return [count, new Map(all).set(runId, count)];
             });
             const reply = options.heartbeat?.(beat) ?? "ok";
+            if (reply === "hang") return yield* Effect.never;
             if (reply === "lost") {
               return yield* new LeaseLost({ id: runId, workerId: "worker-test" });
             }
@@ -180,15 +182,17 @@ export const testSettings = (
   overrides: Partial<ExecutorSettingsShape> = {},
 ): ExecutorSettingsShape => ({
   apiUrl: TEST_API_URL,
-  executorToken: undefined,
+  executorToken: Option.none(),
   workerId: "worker-test",
   slots: 2,
   stateRoot: `${root}/state`,
   workRoot: `${root}/work`,
   repoRoot: root,
   portRangeStart: TEST_PORT_RANGE_START,
-  pollIntervalMs: 50,
-  logFlushMs: 50,
+  pollInterval: Duration.millis(50),
+  logFlushInterval: Duration.millis(50),
+  requestTimeout: Duration.seconds(5),
+  gitTimeout: Duration.seconds(30),
   baseEnv: { PATH: process.env["PATH"] ?? "/usr/bin:/bin" },
   ...overrides,
 });

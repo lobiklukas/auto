@@ -114,7 +114,7 @@ Configuration (all optional in local dev):
 | `AUTO_STATE_ROOT`       | Parent of each run's `AUTO_STATE_DIR` (default `.auto-state`)    |
 | `AUTO_WORK_ROOT`        | Where git repos are cloned (default `$TMPDIR/auto-work`)         |
 | `AUTO_PORT_RANGE_START` | Slot `n` gets `AUTO_PORT_BASE = start + n × 100` (default 20000) |
-| `AUTO_POLL_MS`          | Claim interval (default 1000)                                    |
+| `AUTO_POLL_INTERVAL`    | Claim interval, e.g. `500 millis` (default `1 second`)           |
 
 Verify:
 

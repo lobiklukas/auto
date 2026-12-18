@@ -3,7 +3,7 @@
  * settings from the environment and pulls runs from `AUTO_URL` until stopped.
  */
 import { BunRuntime, BunServices } from "@effect/platform-bun";
-import { Config, Effect, Layer, Option } from "effect";
+import { Config, Duration, Effect, Layer } from "effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -27,7 +27,7 @@ const SettingsLive = Layer.effect(
   Effect.gen(function* () {
     const settings = yield* Config.all({
       apiUrl: Config.String("AUTO_URL"),
-      executorToken: Config.option(Config.String("AUTO_EXECUTOR_TOKEN")),
+      executorToken: Config.option(Config.Redacted("AUTO_EXECUTOR_TOKEN")),
       workerId: Config.String("AUTO_WORKER_ID").pipe(
         Config.withDefault(`${os.hostname()}-${process.pid}`),
       ),
@@ -37,15 +37,18 @@ const SettingsLive = Layer.effect(
         Config.withDefault(path.join(os.tmpdir(), "auto-work")),
       ),
       portRangeStart: Config.Int("AUTO_PORT_RANGE_START").pipe(Config.withDefault(20_000)),
-      pollIntervalMs: Config.Int("AUTO_POLL_MS").pipe(Config.withDefault(1000)),
+      pollInterval: Config.Duration("AUTO_POLL_INTERVAL").pipe(
+        Config.withDefault(Duration.seconds(1)),
+      ),
     });
     return ExecutorSettings.of({
       ...settings,
-      executorToken: Option.getOrUndefined(settings.executorToken),
       stateRoot: path.resolve(settings.stateRoot),
       workRoot: path.resolve(settings.workRoot),
       repoRoot: process.cwd(),
-      logFlushMs: 500,
+      logFlushInterval: Duration.millis(500),
+      requestTimeout: Duration.seconds(10),
+      gitTimeout: Duration.minutes(10),
       baseEnv: baseEnv(),
     });
   }),

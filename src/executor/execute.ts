@@ -5,11 +5,11 @@
  * stops the process (closing its scope kills the process group).
  */
 import { DEFAULT_TIMEOUT_MS, parseTimeoutMs } from "@auto/sdk";
-import { Deferred, Effect, FileSystem, Option, Path, Schedule, Stream } from "effect";
+import { Deferred, Duration, Effect, FileSystem, Option, Path, Schedule, Stream } from "effect";
 import type { ClaimedRun } from "../domain/Executor.ts";
 import type { FinishStatus } from "../domain/Run.ts";
 import { loadAutoConfig } from "./autoConfig.ts";
-import { ExecutorClient } from "./client.ts";
+import { ExecutorClient, ExecutorClientError } from "./client.ts";
 import { workflowEnv } from "./env.ts";
 import { type LogShipper, makeLogShipper, maskSecrets } from "./logShipper.ts";
 import { type ProcessSpec, type RuntimeAdapter, Runtimes } from "./runtime.ts";
@@ -121,10 +121,17 @@ export const executeRun = Effect.fn("executor.executeRun")(function* (
       const shipper = yield* makeLogShipper({
         send: (chunks) => client.appendLogs(run.id, chunks),
         secrets,
-        intervalMs: settings.logFlushMs,
+        interval: settings.logFlushInterval,
       });
       const stop = yield* Deferred.make<"cancelled" | "lost">();
+      // A beat never outlasts its interval, so a stalled call cannot starve the next ones of the lease.
+      const beatEvery = Duration.millis(Math.max(1, Math.floor(claimed.leaseMs / 3)));
       const heartbeat = client.heartbeat(run.id).pipe(
+        Effect.timeoutOrElse({
+          duration: beatEvery,
+          orElse: () =>
+            Effect.fail(new ExecutorClientError({ message: "no response to the heartbeat" })),
+        }),
         Effect.flatMap((beat) =>
           beat.cancelRequested ? Deferred.succeed(stop, "cancelled") : Effect.void,
         ),
@@ -133,10 +140,7 @@ export const executeRun = Effect.fn("executor.executeRun")(function* (
           Effect.logWarning(`heartbeat for ${run.id} failed: ${error.message}`),
         ),
       );
-      yield* heartbeat.pipe(
-        Effect.repeat(Schedule.spaced(Math.max(1, Math.floor(claimed.leaseMs / 3)))),
-        Effect.forkScoped,
-      );
+      yield* heartbeat.pipe(Effect.repeat(Schedule.spaced(beatEvery)), Effect.forkScoped);
 
       const stateDir = path.join(settings.stateRoot, run.id);
       if (claimed.resume) {

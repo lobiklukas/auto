@@ -1,6 +1,6 @@
 import { NodeServices } from "@effect/platform-node";
 import { describe, expect, it } from "@effect/vitest";
-import { Effect, FileSystem, Path } from "effect";
+import { Duration, Effect, FileSystem, Path } from "effect";
 import type { ClaimedRun } from "../domain/Executor.ts";
 import { executeRun } from "./execute.ts";
 import {
@@ -190,9 +190,8 @@ describe("executeRun", () => {
   it.live("stops the workflow at its timeout", () =>
     Effect.gen(function* () {
       const repo = yield* workflowRepo({ run: "echo $$ > pid; exec sleep 30", timeout: "500ms" });
-      const started = Date.now();
-      const calls = yield* execute(claimedRun({ repo }));
-      expect(Date.now() - started).toBeLessThan(10_000);
+      const [elapsed, calls] = yield* Effect.timed(execute(claimedRun({ repo })));
+      expect(Duration.toMillis(elapsed)).toBeLessThan(10_000);
       expect(finishes(calls).map((call) => call.outcome)).toEqual([
         { status: "failed", exitCode: null, error: "workflow timed out after 500ms" },
       ]);
@@ -205,11 +204,12 @@ describe("executeRun", () => {
   it.live("kills the process and finishes cancelled when a cancel is requested", () =>
     Effect.gen(function* () {
       const repo = yield* workflowRepo({ run: "echo $$ > pid; echo started; exec sleep 30" });
-      const started = Date.now();
-      const calls = yield* execute(claimedRun({ repo, leaseMs: 300 }), {
-        heartbeat: (beat) => (beat >= 3 ? "cancel" : "ok"),
-      });
-      expect(Date.now() - started).toBeLessThan(10_000);
+      const [elapsed, calls] = yield* Effect.timed(
+        execute(claimedRun({ repo, leaseMs: 300 }), {
+          heartbeat: (beat) => (beat >= 3 ? "cancel" : "ok"),
+        }),
+      );
+      expect(Duration.toMillis(elapsed)).toBeLessThan(10_000);
       expect(finishes(calls).map((call) => call.outcome)).toEqual([
         { status: "cancelled", exitCode: null, error: null },
       ]);
@@ -218,6 +218,19 @@ describe("executeRun", () => {
       const fs = yield* FileSystem.FileSystem;
       const pid = Number((yield* fs.readFileString(`${repo}/pid`)).trim());
       expect(isAlive(pid)).toBe(false);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("gives up on a heartbeat that never answers and keeps beating", () =>
+    Effect.gen(function* () {
+      const repo = yield* workflowRepo({ run: "exec sleep 30" });
+      const [elapsed, calls] = yield* Effect.timed(
+        execute(claimedRun({ repo, leaseMs: 300 }), {
+          heartbeat: (beat) => (beat === 2 ? "hang" : beat >= 3 ? "cancel" : "ok"),
+        }),
+      );
+      expect(Duration.toMillis(elapsed)).toBeLessThan(10_000);
+      expect(finishes(calls).map((call) => call.outcome.status)).toEqual(["cancelled"]);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
