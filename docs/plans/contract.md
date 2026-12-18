@@ -125,7 +125,7 @@ env name; a secret env name equal to a plain env key; a plain env key declared t
 
 ## Delivery (`src/domain/Delivery.ts`)
 
-Every request to `/hooks/:id` is recorded.
+Every request to `/hooks/:id` is recorded, and so is every manual run (`POST /api/automations/:id/runs`).
 
 ```ts
 DeliveryStatus = "pending" | "accepted" | "ignored" | "rejected" | "failed"
@@ -134,7 +134,7 @@ DeliveryStatus = "pending" | "accepted" | "ignored" | "rejected" | "failed"
 //  ignored  - a filter or a disabled automation said no, or the automation was deleted meanwhile (reason says which)
 //  rejected - authentication failed (bad signature / token), or the body is not JSON; body is not stored, only its size
 //  failed   - evaluation crashed (reason); can be replayed
-Delivery = { id, automationId, source: "http" | "sentry", status, reason: string | null,
+Delivery = { id, automationId, source: "http" | "sentry" | "manual", status, reason: string | null,
              receivedAt, evaluatedAt: Timestamp | null,
              headers: Record<string,string>,          // allowlist only: content-type, user-agent, sentry-hook-resource, sentry-hook-timestamp, request-id
              body: unknown, event: unknown | null,    // event = the normalized event handed to the run
@@ -270,6 +270,7 @@ POST   /api/automations        AutomationInput         → 201 Automation
 GET    /api/automations/:id                            → Automation
 PATCH  /api/automations/:id    AutomationPatch         → Automation
 DELETE /api/automations/:id                            → { ok }   (its queued runs are cancelled)
+POST   /api/automations/:id/runs  { event, dedupeKey? } → 201 { delivery, run }   (a manual run; see below)
 
 GET    /api/secrets                                    → Secret[]
 POST   /api/secrets            SecretInput             → 201 Secret
@@ -298,6 +299,13 @@ POST   /hooks/:automationId                            (public; verified by the 
                         the delivery's outcome fails (the stored delivery then stays pending)
        → 404 unknown automation
 ```
+
+A manual run (`POST /api/automations/:id/runs`) is an operator's: it skips the trigger's verification and
+filters, and queues a run with `event` (any JSON) as its event. It is recorded as a delivery with source `manual`,
+no headers, `event` as its body, and `dedupeKey` (1..256 chars after trimming; absent = null, never deduplicated):
+the automation's `dedupe` policy applies to that key, so `sentry:<issueId>` lines up with the Sentry webhooks' runs.
+A disabled automation records it `ignored` ("automation is disabled") with `run: null`. Replaying a manual delivery
+queues its event again with its `dedupeKey`.
 
 Auth for every `/api/*` route except health, session and executor: `Authorization: Bearer $AUTO_ADMIN_TOKEN` or the
 session cookie. When `AUTO_ADMIN_TOKEN` is unset (local dev), auth is off and the server logs a warning at start.

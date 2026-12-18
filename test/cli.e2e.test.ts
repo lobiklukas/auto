@@ -45,6 +45,11 @@ const CLI_MAIN = fileURLToPath(new URL("../src/cli/main.ts", import.meta.url));
 
 const ApplyOutput = Schema.Struct({ action: Schema.String, automation: Automation });
 
+/** A JSON file's object, for a test to change a few fields of and write back. */
+const JsonObject = Schema.Record(Schema.String, Schema.Unknown);
+const jsonObjectOf = Schema.decodeUnknownSync(Schema.fromJsonString(JsonObject));
+const WebhookIssue = Schema.Struct({ data: Schema.Struct({ issue: JsonObject }) });
+
 const serverLayer = HttpRouter.serve(apiRoutes, {
   disableLogger: true,
   disableListenLog: true,
@@ -240,7 +245,7 @@ describe("auto CLI end to end", () => {
         // Register it with a secret; apply twice is one automation.
         const set = ok(yield* auto(["secrets", "set", "E2E_TOKEN"], { stdin: "tok-123\n" }));
         assert.notInclude(set.stdout, "tok-123");
-        const spec = JSON.parse(
+        const spec = jsonObjectOf(
           yield* fs.readFileString(path.join(repo, ".auto", "automation.json")),
         );
         const specFile = path.join(root, "automation.json");
@@ -291,23 +296,25 @@ describe("auto CLI end to end", () => {
         ok(yield* auto(["secrets", "set", "SENTRY_CLIENT_SECRET"], { stdin: "sentry-secret" }));
         ok(yield* auto(["secrets", "set", "SENTRY_AUTH_TOKEN"], { stdin: "sntrys_token" }));
         const sentryDir = path.join(repo, ".auto", "sentry-fix");
-        const sentrySpec = JSON.parse(
+        const sentrySpec = jsonObjectOf(
           yield* fs.readFileString(path.join(sentryDir, "automation.json")),
         );
         const sentrySpecFile = path.join(root, "sentry-automation.json");
+        const sentryTriggerSpec = Schema.decodeUnknownSync(JsonObject)(sentrySpec["trigger"]);
         yield* fs.writeFileString(
           sentrySpecFile,
-          JSON.stringify({ ...sentrySpec, trigger: { ...sentrySpec.trigger, baseUrl: sentryApi } }),
+          JSON.stringify({ ...sentrySpec, trigger: { ...sentryTriggerSpec, baseUrl: sentryApi } }),
         );
         ok(yield* auto(["automations", "apply", "-f", sentrySpecFile]));
         const webhook = path.join(sentryDir, "sentry-webhook.json");
         const warningWebhook = path.join(root, "sentry-webhook-warning.json");
-        const template = JSON.parse(yield* fs.readFileString(webhook));
+        const template = jsonObjectOf(yield* fs.readFileString(webhook));
+        const templateIssue = Schema.decodeUnknownSync(WebhookIssue)(template).data.issue;
         yield* fs.writeFileString(
           warningWebhook,
           JSON.stringify({
             ...template,
-            data: { issue: { ...template.data.issue, id: WARNING_ISSUE_ID } },
+            data: { issue: { ...templateIssue, id: WARNING_ISSUE_ID } },
           }),
         );
         const sentryTrigger = (event: string, secret: string) =>
@@ -342,7 +349,9 @@ describe("auto CLI end to end", () => {
           ],
         );
         const accepted = sentryDeliveries.find((delivery) => delivery.status === "accepted");
-        if (accepted?.runId == null) return assert.fail("the Sentry delivery queued no run");
+        if (accepted === undefined || accepted.runId === null) {
+          return assert.fail("the Sentry delivery queued no run");
+        }
         const sentryRun = jsonOf(Run, ok(yield* auto(["runs", "wait", accepted.runId])));
         assert.deepStrictEqual(
           [sentryRun.status, sentryRun.dedupeKey],
@@ -368,6 +377,29 @@ describe("auto CLI end to end", () => {
           .map((chunk) => chunk.text)
           .join("");
         assert.include(sentryLogs, "issue PAT-CM-1: TypeError");
+
+        // An operator reruns the fix for that issue by hand, past the signature and the filters.
+        const manual = jsonOf(
+          HookResponse,
+          ok(
+            yield* auto([
+              "automations",
+              "run",
+              "repo-sentry-fix",
+              "--event",
+              path.join(sentryDir, "event.json"),
+              "--dedupe-key",
+              `sentry:${ERROR_ISSUE_ID}`,
+            ]),
+          ),
+        );
+        if (manual.run === null) return assert.fail("the manual run queued no run");
+        assert.deepStrictEqual(
+          [manual.delivery.source, manual.delivery.status, manual.run.dedupeKey],
+          ["manual", "accepted", `sentry:${ERROR_ISSUE_ID}`],
+        );
+        const manualRun = jsonOf(Run, ok(yield* auto(["runs", "wait", manual.run.id])));
+        assert.strictEqual(manualRun.status, "succeeded");
       }).pipe(Effect.provide(Layer.merge(serverLayer, NodeServices.layer))),
     60_000,
   );

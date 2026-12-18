@@ -82,6 +82,9 @@ repeat the step.
    filter that said no (`levels: warning is not one of error, fatal`), or `failed` with Sentry's answer
    (a 401 or 404 there means the token or the issue id; fix it and `auto deliveries replay <dlv_…>`).
    Repeated webhooks for one issue share one run (`dedupeKey` `sentry:<issueId>`).
+5. Rerun the fix for one issue by hand, past the signature and the filters: `auto automations run
+   <automation> --event event.json --dedupe-key sentry:<issueId>` (the event is the run's `AUTO_EVENT`
+   as is, e.g. `{"issue":"PAT-CM-C"}`; the key makes it share a run already going for that issue).
 
 The run's `AUTO_EVENT` is `{ source: "sentry", issueId, shortId, project, url, environment, release, tags,
 title, culprit, level }`.

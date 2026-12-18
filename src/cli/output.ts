@@ -7,6 +7,7 @@
  */
 import { Effect, Option, Stdio, Stream } from "effect";
 import { Flag, GlobalFlag } from "effect/cli";
+import type { HookResponse } from "../domain/Delivery.ts";
 import type { LogStream } from "../domain/Run.ts";
 
 /** Parsed so that help lists it and the parser accepts it; `jsonOutput` decides. */
@@ -104,6 +105,15 @@ export const fields = (entries: ReadonlyArray<readonly [string, string]>): strin
 
 export const orDash = (value: string | number | null | undefined): string =>
   value === null || value === undefined ? "-" : String(value);
+
+/** A hook's or a manual run's answer: the delivery and the run it queued. */
+export const hookResponseText = (response: HookResponse): string =>
+  fields([
+    ["delivery", response.delivery.id],
+    ["status", response.delivery.status],
+    ["reason", orDash(response.delivery.reason)],
+    ["run", response.run === null ? "-" : `${response.run.id} (${response.run.status})`],
+  ]);
 
 type LogText = { readonly stream: LogStream; readonly text: string };
 

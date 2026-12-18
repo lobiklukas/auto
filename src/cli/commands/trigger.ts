@@ -15,13 +15,12 @@ import {
   signSentryBody,
 } from "../../core/triggers/sentrySignature.ts";
 import type { Automation } from "../../domain/Automation.ts";
-import type { HookResponse } from "../../domain/Delivery.ts";
 import { TOKEN_HEADER } from "../../domain/Trigger.ts";
 import { InvalidInput } from "../failures.ts";
 import { readSource, secretFromEnv } from "../input.ts";
 import { withAutoClient } from "../connection.ts";
 import { automationArgument, findAutomation } from "../lookup.ts";
-import { emit, fields, orDash } from "../output.ts";
+import { emit, hookResponseText } from "../output.ts";
 
 /** The headers Sentry sends with an issue webhook, signed with `clientSecret`. */
 export const sentryHeaders = Effect.fn("cli.sentryHeaders")(function* (
@@ -59,14 +58,6 @@ export const hookHeaders = Effect.fn("cli.hookHeaders")(function* (
   }
 });
 
-const hookText = (response: HookResponse): string =>
-  fields([
-    ["delivery", response.delivery.id],
-    ["status", response.delivery.status],
-    ["reason", orDash(response.delivery.reason)],
-    ["run", response.run === null ? "-" : `${response.run.id} (${response.run.status})`],
-  ]);
-
 export const trigger = Command.make(
   "trigger",
   {
@@ -90,7 +81,7 @@ export const trigger = Command.make(
     const client = yield* AutoClient;
     const automation = yield* findAutomation(input.automation);
     const headers = Option.isSome(secret) ? yield* hookHeaders(automation, secret.value, body) : {};
-    yield* emit(yield* client.trigger(automation.id, { body, headers }), hookText);
+    yield* emit(yield* client.trigger(automation.id, { body, headers }), hookResponseText);
   }),
 ).pipe(
   Command.withDescription(

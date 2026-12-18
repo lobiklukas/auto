@@ -64,7 +64,8 @@ requests, gives in-flight ones 20 s (`REQUEST_DRAIN` in `main.ts`) and backgroun
 - `Secrets` (`src/core/secrets.ts`): AES-GCM through `SecretCipher`; values are revealed only to a claim.
 - `Runs` (`src/core/runs.ts`): enqueue with dedupe, list, logs pages, cancel, retry.
 - `RunQueue` (`src/core/runQueue.ts`): the server side of the executor protocol and lease expiry.
-- `Deliveries` (`src/core/deliveries.ts`): record, verify, evaluate and replay hook requests.
+- `Deliveries` (`src/core/deliveries.ts`): record, verify, evaluate and replay hook requests, and record
+  an operator's manual run (`POST /api/automations/:id/runs`, source `manual`, past the trigger).
 - Stores (`src/core/stores.ts`): `AutomationStore`, `SecretStore`, `RunStore`, `RunLogStore`,
   `DeliveryStore`. The operations that race are single store operations (one SQL statement or D1
   batch): `AutomationStore.remove` deletes the automation and cancels its queued runs;

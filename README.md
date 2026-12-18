@@ -189,6 +189,7 @@ exit code means the same in every command:
 | `automations list\|get <a>\|delete <a>`                                      | `<a>` is an id or a name                                                   |
 | `automations apply -f <spec.json\|->`                                        | Creates or updates by name; `unchanged` when the spec already matches      |
 | `automations secrets <a> [--add NAME]… [--remove NAME]…`                     | Changes which secrets the automation receives                              |
+| `automations run <a> --event <file\|-> [--dedupe-key K]`                     | Runs it now past its trigger (a `manual` delivery); `K` dedupes the run    |
 | `secrets list\|set NAME [--description]\|delete NAME`                        | `set` reads the value from stdin (a hidden prompt on a terminal)           |
 | `trigger <a> --event <file\|-> [--secret-env VAR]`                           | Posts the body byte for byte; `$VAR` is its token or Sentry client secret  |
 | `deliveries list [--automation] [--status] [--limit]\|get <id>\|replay <id>` | What came in to the hooks, and why it was accepted, ignored or rejected    |

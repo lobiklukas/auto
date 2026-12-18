@@ -1,7 +1,8 @@
 /**
  * Hook requests: verify them with the automation's trigger handler, record
  * every one as a delivery, evaluate it (before or after the response) and
- * queue the run it asks for. Deliveries can be listed and replayed.
+ * queue the run it asks for. A manual run is recorded and queued the same
+ * way, past the trigger. Deliveries can be listed and replayed.
  */
 import { Context, Effect, Layer, Result, Schema } from "effect";
 import {
@@ -20,6 +21,7 @@ import {
   HookRejected,
   type HookResponse,
   InvalidHookBody,
+  type ManualRunInput,
   TriggerFailed,
 } from "../domain/Delivery.ts";
 import type { AutomationId, DeliveryId } from "../domain/Ids.ts";
@@ -36,6 +38,7 @@ import {
   TriggerHandlers,
   triggerOf,
 } from "./triggers/handler.ts";
+import { manualTrigger } from "./triggers/manual.ts";
 
 export type DeliveryListInput = {
   readonly automationId?: AutomationId | undefined;
@@ -54,13 +57,18 @@ export type DeliveriesShape = {
     HookResponse,
     AutomationNotFound | HookRejected | InvalidHookBody | TriggerFailed | StorageError
   >;
+  /** An operator's run of the automation with this event: recorded as a `manual` delivery, past the trigger. */
+  readonly runManually: (
+    automationId: AutomationId,
+    input: ManualRunInput,
+  ) => Effect.Effect<HookResponse, AutomationNotFound | StorageError>;
   readonly list: (
     input: DeliveryListInput,
   ) => Effect.Effect<ReadonlyArray<Delivery>, DeliveryStorageError>;
   readonly get: (
     id: DeliveryId,
   ) => Effect.Effect<Delivery, DeliveryNotFound | DeliveryStorageError>;
-  /** A new delivery evaluated from the stored body; skips verification. */
+  /** A new delivery evaluated from the stored body; skips verification. A manual one runs again. */
   readonly replay: (
     id: DeliveryId,
   ) => Effect.Effect<
@@ -246,6 +254,27 @@ const make = Effect.gen(function* () {
     return yield* accept(automation, trigger, { ...base, body: parsed.success });
   });
 
+  const runManually = Effect.fn("Deliveries.runManually")(function* (
+    automationId: AutomationId,
+    input: ManualRunInput,
+  ) {
+    const automation = yield* findAutomation(automationId);
+    return yield* accept(automation, manualTrigger, {
+      id: yield* mintDeliveryId,
+      automationId: automation.id,
+      source: "manual",
+      status: "pending",
+      reason: null,
+      receivedAt: yield* nowIso,
+      evaluatedAt: null,
+      headers: {},
+      body: input.event,
+      event: null,
+      dedupeKey: input.dedupeKey ?? null,
+      runId: null,
+    });
+  });
+
   const list = Effect.fn("Deliveries.list")(function* (input: DeliveryListInput) {
     return yield* store.list({
       automationId: input.automationId,
@@ -269,23 +298,25 @@ const make = Effect.gen(function* () {
       });
     }
     const automation = yield* findAutomation(source.automationId);
+    const manual = source.source === "manual";
     const pending: Delivery = {
       ...source,
       id: yield* mintDeliveryId,
-      source: automation.trigger.kind,
+      source: manual ? "manual" : automation.trigger.kind,
       status: "pending",
       reason: null,
       receivedAt: yield* nowIso,
       evaluatedAt: null,
       event: null,
-      dedupeKey: null,
+      dedupeKey: manual ? source.dedupeKey : null,
       runId: null,
     };
-    const result = yield* accept(automation, triggerOf(handlers, automation), pending);
+    const trigger = manual ? manualTrigger : triggerOf(handlers, automation);
+    const result = yield* accept(automation, trigger, pending);
     return result.delivery;
   });
 
-  return Deliveries.of({ receive, list, get, replay });
+  return Deliveries.of({ receive, runManually, list, get, replay });
 });
 
 export const DeliveriesLive = Layer.effect(Deliveries, make);

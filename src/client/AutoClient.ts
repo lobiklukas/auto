@@ -13,7 +13,7 @@ import type * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { Automation, AutomationInput, AutomationPatch } from "../domain/Automation.ts";
-import { Delivery, type DeliveryStatus, HookResponse } from "../domain/Delivery.ts";
+import { Delivery, type DeliveryStatus, HookResponse, ManualRunInput } from "../domain/Delivery.ts";
 import type { AutomationId, DeliveryId, RunId, SecretId } from "../domain/Ids.ts";
 import { Run, RunLogPage, type RunStatus } from "../domain/Run.ts";
 import { Secret, SecretInput, SecretUpdate } from "../domain/Secret.ts";
@@ -73,6 +73,11 @@ export interface AutoClientService {
     id: AutomationId,
     patch: AutomationPatch,
   ) => Effect.Effect<Automation, AutoClientError>;
+  /** Queues a run with this event, past the trigger: the `manual` delivery and its run (null when ignored). */
+  readonly runAutomation: (
+    id: AutomationId,
+    input: ManualRunInput,
+  ) => Effect.Effect<HookResponse, AutoClientError>;
   /** Its queued runs are cancelled. */
   readonly deleteAutomation: (
     id: AutomationId,
@@ -251,6 +256,14 @@ export const makeAutoClient = (options: AutoClientOptions) =>
           AutomationPatch,
           patch,
           Automation,
+        ),
+      ),
+      runAutomation: Effect.fn("AutoClient.runAutomation")((id, input) =>
+        sendBody(
+          HttpClientRequest.post(apiPaths.automationRuns(id)),
+          ManualRunInput,
+          input,
+          HookResponse,
         ),
       ),
       deleteAutomation: Effect.fn("AutoClient.deleteAutomation")((id) =>
