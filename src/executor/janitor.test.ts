@@ -1,6 +1,16 @@
 import { NodeServices } from "@effect/platform-node";
 import { describe, expect, it } from "@effect/vitest";
-import { Clock, Duration, Effect, FileSystem, Layer, Option, Queue } from "effect";
+import {
+  Clock,
+  Duration,
+  Effect,
+  FileSystem,
+  HashSet,
+  Layer,
+  Option,
+  Queue,
+  Schedule,
+} from "effect";
 import { TestClock } from "effect/testing";
 import { RunId } from "../domain/Ids.ts";
 import { fakeDockerCli } from "./docker/testing.ts";
@@ -38,7 +48,7 @@ describe("runJanitor", () => {
         const passes = yield* Queue.unbounded<number>();
         const held = Clock.currentTimeMillis.pipe(
           Effect.flatMap((now) => Queue.offer(passes, now)),
-          Effect.as(new Set([HELD])),
+          Effect.as(HashSet.make(HELD)),
         );
         yield* runJanitor(held).pipe(
           Effect.provide(
@@ -71,5 +81,39 @@ describe("runJanitor", () => {
         expect(yield* fs.exists(`${root}/state/${OLD}`)).toBe(false);
         expect(yield* fs.exists(`${root}/state/${HELD}`)).toBe(true);
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("only prunes run dirs on a worker without the docker CLI", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "auto-janitor-" });
+      yield* fs.makeDirectory(`${root}/state/${OLD}`, { recursive: true });
+      yield* fs.utimes(`${root}/state/${OLD}`, new Date(DAY), new Date(DAY));
+      yield* TestClock.setTime(10 * DAY);
+      const docker = yield* fakeDockerCli({ installed: false });
+      const passes = yield* Queue.unbounded<void>();
+      yield* runJanitor(
+        Queue.offer(passes, undefined).pipe(Effect.as(HashSet.empty<RunId>())),
+      ).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            docker.layer,
+            Layer.succeed(ExecutorSettings, testSettings(root)),
+            testWorkerSettings(),
+          ),
+        ),
+        Effect.forkScoped,
+      );
+      yield* Queue.take(passes);
+      yield* TestClock.withLive(
+        fs
+          .exists(`${root}/state/${OLD}`)
+          .pipe(
+            Effect.repeat({ schedule: Schedule.spaced("10 millis"), until: (exists) => !exists }),
+            Effect.timeout("5 seconds"),
+          ),
+      );
+      expect(yield* docker.calls).toEqual([]);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });

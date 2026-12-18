@@ -30,6 +30,7 @@ export const fakeDockerCli = (
       args: ReadonlyArray<string>,
     ) => Effect.Effect<string, RuntimeError> | undefined;
     readonly stream?: (args: ReadonlyArray<string>) => StreamReply;
+    readonly installed?: boolean;
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -57,6 +58,7 @@ export const fakeDockerCli = (
     const layer = Layer.succeed(
       DockerCli,
       DockerCli.of({
+        installed: Effect.succeed(options.installed ?? true),
         run: (args) =>
           record(args).pipe(Effect.andThen(options.answer?.(args) ?? Effect.succeed(""))),
         start: (args) =>

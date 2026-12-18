@@ -1,6 +1,6 @@
 import { NodeServices } from "@effect/platform-node";
 import { describe, expect, it } from "@effect/vitest";
-import { Duration, Effect, FileSystem, Layer } from "effect";
+import { Duration, Effect, FileSystem, HashSet, Layer } from "effect";
 import { TestClock } from "effect/testing";
 import { RunId } from "../domain/Ids.ts";
 import { pruneExpiredRuns, renewRunDirs } from "./retention.ts";
@@ -58,7 +58,7 @@ describe("pruneExpiredRuns", () => {
         const fs = yield* FileSystem.FileSystem;
         const { root, layer } = yield* retentionFixture;
 
-        const pruned = yield* pruneExpiredRuns(new Set([HELD])).pipe(Effect.provide(layer));
+        const pruned = yield* pruneExpiredRuns(HashSet.make(HELD)).pipe(Effect.provide(layer));
         expect(pruned).toEqual({
           states: [OLD],
           checkouts: expect.arrayContaining([OLD, `${OLD}.partial`]),
@@ -79,12 +79,12 @@ describe("pruneExpiredRuns", () => {
       const { root, layer } = yield* retentionFixture;
       yield* renewRunDirs(OLD).pipe(Effect.provide(layer));
       yield* TestClock.adjust(Duration.days(6));
-      yield* pruneExpiredRuns(new Set()).pipe(Effect.provide(layer));
+      yield* pruneExpiredRuns(HashSet.empty<RunId>()).pipe(Effect.provide(layer));
       expect(yield* fs.exists(`${root}/state/${OLD}`)).toBe(true);
       expect(yield* fs.exists(`${root}/state/checkouts/${OLD}`)).toBe(true);
       expect(yield* fs.exists(`${root}/state/configs/${OLD}`)).toBe(true);
       yield* TestClock.adjust(Duration.days(2));
-      yield* pruneExpiredRuns(new Set()).pipe(Effect.provide(layer));
+      yield* pruneExpiredRuns(HashSet.empty<RunId>()).pipe(Effect.provide(layer));
       expect(yield* fs.exists(`${root}/state/${OLD}`)).toBe(false);
       expect(yield* fs.exists(`${root}/state/checkouts/${OLD}`)).toBe(false);
       expect(yield* fs.exists(`${root}/state/configs/${OLD}`)).toBe(false);

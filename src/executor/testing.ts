@@ -310,6 +310,7 @@ export const testWorkerSettings = (overrides: Partial<WorkerSettingsShape> = {})
 export const idleDockerCli = Layer.succeed(
   DockerCli,
   DockerCli.of({
+    installed: Effect.succeed(true),
     run: () => Effect.succeed(""),
     start: () => Effect.die("docker is not available in this test"),
   }),

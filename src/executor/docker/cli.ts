@@ -5,12 +5,14 @@
  * fails with the runtime's error: it is the container runtime's machinery.
  */
 import { Context, type Duration, Effect, Layer, type Scope } from "effect";
-import { ChildProcessSpawner } from "effect/process";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { runToCompletion } from "../process.ts";
 import { type RunningProcess, RuntimeError, startProcess } from "../runtime/contract.ts";
 import { ExecutorSettings } from "../settings.ts";
 
 export type DockerCliShape = {
+  /** Whether the docker CLI is on this host at all (a daemon that does not answer still counts). */
+  readonly installed: Effect.Effect<boolean>;
   /** `docker <args>` to its end; a non-zero exit fails with its stderr. Answers stdout. */
   readonly run: (
     args: ReadonlyArray<string>,
@@ -58,11 +60,31 @@ export const DockerCliLive: Layer.Layer<
       return outcome.stdout;
     });
 
+    const installed: DockerCliShape["installed"] = spawner
+      .spawn(
+        ChildProcess.make("docker", ["--version"], {
+          cwd: settings.repoRoot,
+          env: settings.baseEnv,
+          extendEnv: false,
+        }),
+      )
+      .pipe(
+        Effect.flatMap((handle) => handle.exitCode),
+        Effect.scoped,
+        Effect.as(true),
+        Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(false)),
+        Effect.orElseSucceed(() => true),
+        Effect.timeoutOrElse({
+          duration: settings.dockerTimeout,
+          orElse: () => Effect.succeed(true),
+        }),
+      );
+
     const start: DockerCliShape["start"] = (args) =>
       startProcess({ command: "docker", args, cwd: settings.repoRoot, env: settings.baseEnv }).pipe(
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       );
 
-    return DockerCli.of({ run, start });
+    return DockerCli.of({ installed, run, start });
   }),
 );

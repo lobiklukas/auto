@@ -1,6 +1,6 @@
 import { NodeServices } from "@effect/platform-node";
 import { describe, expect, it } from "@effect/vitest";
-import { Effect, Ref } from "effect";
+import { Effect, HashSet, Ref } from "effect";
 import { RunId } from "../../domain/Ids.ts";
 import { removeOrphans, removeRunResources } from "./cleanup.ts";
 import { dockerFailure, fakeDockerCli } from "./testing.ts";
@@ -93,7 +93,7 @@ describe("removeOrphans", () => {
             listed,
             calls.some((call) => call.args.includes("label=auto.worker=vm-worker")),
           );
-          return new Set([other]);
+          return HashSet.make(other);
         });
         expect(yield* removeOrphans("vm-worker", held).pipe(Effect.provide(docker.layer))).toEqual([
           run,
@@ -110,7 +110,7 @@ describe("removeOrphans", () => {
           args.includes(`label=auto.run=${run}`) ? dockerFailure("daemon hiccup") : listings(args),
       });
       expect(
-        yield* removeOrphans("vm-worker", Effect.succeed(new Set())).pipe(
+        yield* removeOrphans("vm-worker", Effect.succeed(HashSet.empty<RunId>())).pipe(
           Effect.provide(docker.layer),
         ),
       ).toEqual([run, other]);

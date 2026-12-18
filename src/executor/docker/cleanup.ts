@@ -5,7 +5,7 @@
  * and networks. Each removal is best-effort, so one failure leaves no more
  * behind than it must.
  */
-import { Effect, Schema } from "effect";
+import { Effect, HashSet, Schema } from "effect";
 import { RunId } from "../../domain/Ids.ts";
 import { DockerCli } from "./cli.ts";
 import {
@@ -81,7 +81,7 @@ export const removeRunResources = Effect.fn("removeRunResources")(function* (run
  */
 export const removeOrphans = Effect.fn("removeOrphans")(function* (
   workerId: string,
-  held: Effect.Effect<ReadonlySet<RunId>>,
+  held: Effect.Effect<HashSet.HashSet<RunId>>,
 ) {
   const docker = yield* DockerCli;
   const runs = lines(
@@ -97,7 +97,7 @@ export const removeOrphans = Effect.fn("removeOrphans")(function* (
   const holding = yield* held;
   const orphans = [...new Set(runs)]
     .filter(Schema.is(RunId))
-    .filter((runId) => !holding.has(runId));
+    .filter((runId) => !HashSet.has(holding, runId));
   yield* Effect.forEach(
     orphans,
     (runId) =>

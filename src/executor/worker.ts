@@ -4,12 +4,13 @@
  * until the run ends. A janitor beside it removes what runs it no longer
  * holds left behind.
  */
-import { Clock, Effect, FiberSet, Option, Queue, Ref, Schedule } from "effect";
+import { Clock, Effect, FiberSet, HashSet, Option, Queue, Ref, Schedule } from "effect";
 import type { ClaimedRun } from "../domain/Executor.ts";
 import type { RunId } from "../domain/Ids.ts";
 import { ExecutorClient } from "./client.ts";
 import { executeRun } from "./execute.ts";
 import { runJanitor } from "./janitor.ts";
+import { makeKeyedMutex } from "./keyedMutex.ts";
 import { ExecutorSettings, WorkerSettings } from "./settings.ts";
 
 export const runWorker = Effect.gen(function* () {
@@ -17,7 +18,8 @@ export const runWorker = Effect.gen(function* () {
   const { slots, pollInterval } = yield* WorkerSettings;
   const client = yield* ExecutorClient;
   /** The runs this worker executes now; the janitor leaves their resources alone. */
-  const held = yield* Ref.make<ReadonlySet<RunId>>(new Set());
+  const held = yield* Ref.make(HashSet.empty<RunId>());
+  const oneAttemptPerRun = yield* makeKeyedMutex;
   const fibers = yield* FiberSet.make();
   /** The free slot numbers; a run takes one and gives it back when it ends. */
   const freeSlots = yield* Queue.bounded<number>(slots);
@@ -33,16 +35,21 @@ export const runWorker = Effect.gen(function* () {
       return yield* Effect.logWarning(`no free slot for ${claimed.run.id}; its lease will expire`);
     }
     const runId = claimed.run.id;
-    yield* Ref.update(held, (runs) => new Set(runs).add(runId));
+    // A run's earlier attempt that lost its lease may still be stopping here;
+    // the new one starts once it has, so neither cleanup removes the other's
+    // containers and the run stays held throughout.
+    if (HashSet.has(yield* Ref.get(held), runId)) {
+      yield* Effect.log(
+        `attempt ${claimed.run.attempt} of ${runId} waits for its last attempt to stop`,
+      );
+    }
+    const attempt = Ref.update(held, HashSet.add(runId)).pipe(
+      Effect.andThen(executeRun(claimed, slot.value, claimSentAt)),
+      Effect.ensuring(Ref.update(held, HashSet.remove(runId))),
+    );
     yield* FiberSet.run(
       fibers,
-      executeRun(claimed, slot.value, claimSentAt).pipe(
-        Effect.ensuring(
-          Ref.update(held, (runs) => new Set([...runs].filter((id) => id !== runId))).pipe(
-            Effect.andThen(Queue.offer(freeSlots, slot.value)),
-          ),
-        ),
-      ),
+      oneAttemptPerRun(runId, attempt).pipe(Effect.ensuring(Queue.offer(freeSlots, slot.value))),
     );
   });
 

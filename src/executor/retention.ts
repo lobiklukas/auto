@@ -4,7 +4,7 @@
  * them when an attempt starts and when it lets go of the run. Expired ones of
  * runs the worker does not hold are pruned.
  */
-import { Clock, Duration, Effect, FileSystem, Option, Path, Schema } from "effect";
+import { Clock, Duration, Effect, FileSystem, HashSet, Option, Path, Schema } from "effect";
 import { RunId } from "../domain/Ids.ts";
 import { CHECKOUTS_DIR, CONFIGS_DIR, runDirs, runOfDirName } from "./runDirs.ts";
 import { ExecutorSettings, WorkerSettings } from "./settings.ts";
@@ -28,7 +28,7 @@ export const renewRunDirs = Effect.fn("renewRunDirs")(function* (runId: RunId) {
 const pruneIn = Effect.fn("pruneIn")(function* (
   root: string,
   cutoff: number,
-  held: ReadonlySet<RunId>,
+  held: HashSet.HashSet<RunId>,
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -38,7 +38,7 @@ const pruneIn = Effect.fn("pruneIn")(function* (
   const expired = yield* Effect.filter(
     names.filter((name) => {
       const runId = runOfDirName(name);
-      return isRunId(runId) && !held.has(runId);
+      return isRunId(runId) && !HashSet.has(held, runId);
     }),
     (name) =>
       fs.stat(path.join(root, name)).pipe(
@@ -58,7 +58,9 @@ const pruneIn = Effect.fn("pruneIn")(function* (
   );
 });
 
-export const pruneExpiredRuns = Effect.fn("pruneExpiredRuns")(function* (held: ReadonlySet<RunId>) {
+export const pruneExpiredRuns = Effect.fn("pruneExpiredRuns")(function* (
+  held: HashSet.HashSet<RunId>,
+) {
   const settings = yield* ExecutorSettings;
   const path = yield* Path.Path;
   const { stateRetention } = yield* WorkerSettings;
