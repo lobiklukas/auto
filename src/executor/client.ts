@@ -1,5 +1,5 @@
 /** The executor protocol over HTTP: claim, heartbeat, logs, finish. */
-import { Context, Duration, Effect, Layer, Option, Schema } from "effect";
+import { Context, Duration, Effect, Layer, Option, Schema, SchemaIssue } from "effect";
 import type * as HttpBody from "effect/http/HttpBody";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
@@ -43,6 +43,7 @@ export class ExecutorClient extends Context.Service<ExecutorClient, ExecutorClie
   "auto/executor/ExecutorClient",
 ) {}
 
+const formatIssue = SchemaIssue.makeFormatterDefault();
 const ErrorBody = Schema.Struct({ error: Schema.String });
 
 type SetBody = (
@@ -75,7 +76,7 @@ export const ExecutorClientLive: Layer.Layer<
         const request = yield* setBody(authorize(HttpClientRequest.post(`${base}${path}`))).pipe(
           Effect.mapError((error) =>
             failure(
-              `${path}: could not encode the request: ${error.reason._tag === "SchemaError" ? String(error.reason.issue) : "not JSON"}`,
+              `${path}: could not encode the request: ${error.reason._tag === "SchemaError" ? formatIssue(error.reason.issue) : "not JSON"}`,
             ),
           ),
         );
