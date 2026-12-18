@@ -45,3 +45,34 @@ export type TriggerHandlersShape = {
 export class TriggerHandlers extends Context.Service<TriggerHandlers, TriggerHandlersShape>()(
   "auto/TriggerHandlers",
 ) {}
+
+/** An automation's trigger handler with its trigger applied, so a caller need not know the kind. */
+export type AutomationTrigger = {
+  readonly evaluation: "sync" | "async";
+  readonly verify: (request: HookRequest) => Effect.Effect<void, HookRejected | TriggerFailed>;
+  readonly evaluate: (delivery: Delivery) => Effect.Effect<Evaluation, TriggerFailed>;
+};
+
+const applied = <T>(
+  handler: TriggerHandler<T>,
+  automation: Automation,
+  trigger: T,
+): AutomationTrigger => ({
+  evaluation: handler.evaluation,
+  verify: (request) => handler.verify({ automation, trigger, request }),
+  evaluate: (delivery) => handler.evaluate({ automation, trigger, delivery }),
+});
+
+/** The handler of the automation's trigger kind. */
+export const triggerOf = (
+  handlers: TriggerHandlersShape,
+  automation: Automation,
+): AutomationTrigger => {
+  const trigger = automation.trigger;
+  switch (trigger.kind) {
+    case "http":
+      return applied(handlers.http, automation, trigger);
+    case "sentry":
+      return applied(handlers.sentry, automation, trigger);
+  }
+};

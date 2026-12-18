@@ -213,6 +213,7 @@ POST   /hooks/:automationId                            (public; verified by the 
                                                          (until the sentry lane lands the sentry handler is a stub:
                                                           every sentry hook is 401, recorded as rejected)
        → 401 { error } on a failed signature/token (the delivery is recorded as rejected)
+       → 500 { error } when the run cannot be queued (storage); the delivery is recorded as failed, replayable
        → 404 unknown automation
 ```
 

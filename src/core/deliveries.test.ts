@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import { Effect, Layer } from "effect";
 import type { AutomationInput } from "../domain/Automation.ts";
+import { RunStorageError } from "../domain/Run.ts";
 import { Automations } from "./automations.ts";
 import { Deliveries, DeliveriesLive } from "./deliveries.ts";
 import { Runs } from "./runs.ts";
@@ -8,6 +9,7 @@ import { Secrets } from "./secrets.ts";
 import { AutomationStore } from "./stores.ts";
 import { testCore } from "./testing.ts";
 import { Evaluation, type HookRequest, TriggerHandlers } from "./triggers/handler.ts";
+import { TriggerHandlersLive } from "./triggers/index.ts";
 import { makeSentryTriggerHandler } from "./triggers/sentry.ts";
 
 const request = (overrides: Partial<HookRequest> = {}): HookRequest => ({
@@ -48,6 +50,26 @@ const deletingDeliveries = Layer.fresh(DeliveriesLive).pipe(
 
 /** The core over shared stores (`core` is built once), with `deletingDeliveries` replacing Deliveries. */
 const deletedWhileEvaluating = Layer.merge(core, deletingDeliveries);
+
+/** The core with Deliveries over a Runs whose enqueue fails, as a storage outage would. */
+const enqueueFailing = Layer.merge(
+  core,
+  Layer.fresh(DeliveriesLive).pipe(
+    Layer.provide(
+      Layer.effect(
+        Runs,
+        Effect.map(Runs, (runs) =>
+          Runs.of({
+            ...runs,
+            enqueue: () => Effect.fail(new RunStorageError({ message: "disk full" })),
+          }),
+        ),
+      ),
+    ),
+    Layer.provide(TriggerHandlersLive),
+    Layer.provide(core),
+  ),
+);
 
 const setup = (input: Partial<AutomationInput> = {}) =>
   Effect.gen(function* () {
@@ -150,6 +172,17 @@ describe("Deliveries", () => {
       expect(yield* deliveries.get(delivery.id)).toEqual(delivery);
       expect(yield* (yield* Runs).list({})).toEqual([]);
     }).pipe(Effect.provide(deletedWhileEvaluating)),
+  );
+
+  it.effect("records a delivery failed (replayable) when its run cannot be queued", () =>
+    Effect.gen(function* () {
+      const { deliveries, receive } = yield* setup();
+      const error = yield* Effect.flip(receive());
+      expect(error).toMatchObject({ _tag: "RunStorageError", message: "disk full" });
+      const [delivery] = yield* deliveries.list({});
+      expect(delivery).toMatchObject({ status: "failed", reason: "disk full", runId: null });
+      expect(delivery?.evaluatedAt).not.toBeNull();
+    }).pipe(Effect.provide(enqueueFailing)),
   );
 
   it.effect("rejects sentry deliveries until the sentry trigger is implemented", () =>

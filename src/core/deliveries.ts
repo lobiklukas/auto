@@ -24,17 +24,17 @@ import {
 } from "../domain/Delivery.ts";
 import type { AutomationId, DeliveryId } from "../domain/Ids.ts";
 import type { RunStorageError } from "../domain/Run.ts";
-import type { Trigger } from "../domain/Trigger.ts";
 import { Background } from "./background.ts";
 import { mintDeliveryId } from "./ids.ts";
 import { Runs } from "./runs.ts";
 import { AutomationStore, DeliveryStore } from "./stores.ts";
 import { nowIso } from "./time.ts";
 import {
+  type AutomationTrigger,
   Evaluation,
   type HookRequest,
-  type TriggerHandler,
   TriggerHandlers,
+  triggerOf,
 } from "./triggers/handler.ts";
 
 export type DeliveryListInput = {
@@ -71,23 +71,6 @@ export type DeliveriesShape = {
 
 export class Deliveries extends Context.Service<Deliveries, DeliveriesShape>()("auto/Deliveries") {}
 
-/** A trigger handler with its trigger applied, so the caller need not know the kind. */
-type BoundHandler = {
-  readonly evaluation: "sync" | "async";
-  readonly verify: (request: HookRequest) => Effect.Effect<void, HookRejected | TriggerFailed>;
-  readonly evaluate: (delivery: Delivery) => Effect.Effect<Evaluation, TriggerFailed>;
-};
-
-const bound = <T>(
-  handler: TriggerHandler<T>,
-  automation: Automation,
-  trigger: T,
-): BoundHandler => ({
-  evaluation: handler.evaluation,
-  verify: (request) => handler.verify({ automation, trigger, request }),
-  evaluate: (delivery) => handler.evaluate({ automation, trigger, delivery }),
-});
-
 const ParsedBody = Schema.fromJsonString(Schema.Unknown);
 
 const pickHeaders = (headers: Readonly<Record<string, string>>): Record<string, string> => {
@@ -114,15 +97,6 @@ const make = Effect.gen(function* () {
   const runs = yield* Runs;
   const handlers = yield* TriggerHandlers;
   const background = yield* Background;
-
-  const bind = (automation: Automation, trigger: Trigger): BoundHandler => {
-    switch (trigger.kind) {
-      case "http":
-        return bound(handlers.http, automation, trigger);
-      case "sentry":
-        return bound(handlers.sentry, automation, trigger);
-    }
-  };
 
   const findAutomation = Effect.fn("Deliveries.findAutomation")(function* (id: AutomationId) {
     const automation = yield* automations.get(id);
@@ -158,20 +132,39 @@ const make = Effect.gen(function* () {
       }),
     );
 
-  const settle = Effect.fn("Deliveries.settle")(function* (
+  /** What the trigger makes of the delivery: a queued run, or why there is none. */
+  const evaluate = Effect.fn("Deliveries.evaluate")(function* (
     automation: Automation,
-    handler: BoundHandler,
-    pending: Delivery,
+    trigger: AutomationTrigger,
+    delivery: Delivery,
   ) {
-    const outcome = yield* Effect.result(handler.evaluate(pending));
-    const delivery: Delivery = { ...pending, evaluatedAt: yield* nowIso };
-    const settled: HookResponse = yield* Result.match(outcome, {
+    const outcome = yield* Effect.result(trigger.evaluate(delivery));
+    return yield* Result.match(outcome, {
       onFailure: (error) => Effect.succeed(closed(delivery, "failed", error.message)),
       onSuccess: Evaluation.$match({
         Ignore: ({ reason }) => Effect.succeed(closed(delivery, "ignored", reason)),
         Accept: ({ event, dedupeKey }) => queueRun(automation, delivery, { event, dedupeKey }),
       }),
     });
+  });
+
+  /**
+   * Evaluates a stored pending delivery and records how it ended. If queueing
+   * its run fails, it is recorded `failed` (replayable) and the error goes on.
+   */
+  const settle = Effect.fn("Deliveries.settle")(function* (
+    automation: Automation,
+    trigger: AutomationTrigger,
+    pending: Delivery,
+  ) {
+    const delivery: Delivery = { ...pending, evaluatedAt: yield* nowIso };
+    const settled = yield* evaluate(automation, trigger, delivery).pipe(
+      Effect.catch((error) =>
+        store
+          .update(closed(delivery, "failed", error.message).delivery)
+          .pipe(Effect.andThen(Effect.fail(error))),
+      ),
+    );
     yield* store.update(settled.delivery);
     return settled;
   });
@@ -179,7 +172,7 @@ const make = Effect.gen(function* () {
   /** Stores a verified delivery and evaluates it now or in the background. */
   const accept = Effect.fn("Deliveries.accept")(function* (
     automation: Automation,
-    handler: BoundHandler,
+    trigger: AutomationTrigger,
     pending: Delivery,
   ) {
     if (!automation.enabled) {
@@ -193,16 +186,9 @@ const make = Effect.gen(function* () {
       return { delivery: ignored, run: null };
     }
     yield* store.insert(pending);
-    if (handler.evaluation === "sync") return yield* settle(automation, handler, pending);
+    if (trigger.evaluation === "sync") return yield* settle(automation, trigger, pending);
     yield* background.run(
-      settle(automation, handler, pending).pipe(
-        Effect.catch((error) =>
-          nowIso.pipe(
-            Effect.flatMap((evaluatedAt) =>
-              store.update({ ...pending, status: "failed", reason: error.message, evaluatedAt }),
-            ),
-          ),
-        ),
+      settle(automation, trigger, pending).pipe(
         Effect.catchCause((cause) => Effect.logError("delivery evaluation failed", cause)),
         Effect.asVoid,
       ),
@@ -215,7 +201,7 @@ const make = Effect.gen(function* () {
     readonly request: HookRequest;
   }) {
     const automation = yield* findAutomation(input.automationId);
-    const handler = bind(automation, automation.trigger);
+    const trigger = triggerOf(handlers, automation);
     const receivedAt = yield* nowIso;
     const base: Delivery = {
       id: yield* mintDeliveryId,
@@ -235,8 +221,8 @@ const make = Effect.gen(function* () {
     const reject = (reason: string) =>
       store.insert({ ...base, status: "rejected", reason, evaluatedAt: receivedAt });
 
-    const verified = yield* Effect.result(handler.verify(input.request));
-    if (verified._tag === "Failure") {
+    const verified = yield* Effect.result(trigger.verify(input.request));
+    if (Result.isFailure(verified)) {
       const error = verified.failure;
       const reason =
         error._tag === "HookRejected"
@@ -247,11 +233,11 @@ const make = Effect.gen(function* () {
     }
     const raw = input.request.rawBody.trim() === "" ? "{}" : input.request.rawBody;
     const parsed = yield* Effect.result(Schema.decodeUnknownEffect(ParsedBody)(raw));
-    if (parsed._tag === "Failure") {
+    if (Result.isFailure(parsed)) {
       yield* reject(`body is not valid JSON (${notStored})`);
       return yield* new InvalidHookBody({ message: "the hook body must be JSON" });
     }
-    return yield* accept(automation, handler, { ...base, body: parsed.success });
+    return yield* accept(automation, trigger, { ...base, body: parsed.success });
   });
 
   const list = Effect.fn("Deliveries.list")(function* (input: DeliveryListInput) {
@@ -289,7 +275,7 @@ const make = Effect.gen(function* () {
       dedupeKey: null,
       runId: null,
     };
-    const result = yield* accept(automation, bind(automation, automation.trigger), pending);
+    const result = yield* accept(automation, triggerOf(handlers, automation), pending);
     return result.delivery;
   });
 
