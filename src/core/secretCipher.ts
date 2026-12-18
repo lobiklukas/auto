@@ -4,6 +4,7 @@
  */
 import { Context, Effect, Layer, Redacted, Result, Schema } from "effect";
 import * as Base64 from "effect/encoding/Base64";
+import { messageOf } from "./errorMessage.ts";
 
 export class SecretCipherError extends Schema.TaggedError<SecretCipherError>()(
   "SecretCipherError",
@@ -24,9 +25,6 @@ export class SecretCipher extends Context.Service<SecretCipher, SecretCipherShap
 
 const KEY_BYTES = 32;
 const IV_BYTES = 12;
-
-const messageOf = (cause: unknown): string =>
-  cause instanceof Error ? cause.message : String(cause);
 
 const decodeBase64 = (value: string, what: string): Effect.Effect<Uint8Array, SecretCipherError> =>
   Result.match(Base64.decode(value), {

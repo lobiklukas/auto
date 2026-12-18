@@ -1,9 +1,10 @@
 import { assert, describe, it } from "@effect/vitest";
-import { Effect, Layer } from "effect";
+import { Effect, Fiber, Layer } from "effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
-import { ApiClient } from "@/api";
+import { TestClock } from "effect/testing";
+import { ApiClient, REQUEST_TIMEOUT } from "@/api";
 import { automationJson, testAutomation, testDelivery, testLogChunk, testRun } from "./testing.ts";
 
 const jsonResponse = (body: unknown, status = 200): Response =>
@@ -23,7 +24,9 @@ type Request = {
  * browser resolves the API paths against the page; here they resolve against
  * a test origin.
  */
-const clientWithFetch = (answer: (path: string, init: RequestInit | undefined) => Response) => {
+const clientWithFetch = (
+  answer: (path: string, init: RequestInit | undefined) => Response | Promise<Response>,
+) => {
   const fetch: typeof globalThis.fetch = Object.assign(
     async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(input instanceof Request ? input.url : input);
@@ -154,6 +157,16 @@ describe("ApiClient", () => {
       ]);
     }).pipe(Effect.provide(layer));
   });
+
+  it.effect("fails a call the API never answers once the request timeout passes", () =>
+    Effect.gen(function* () {
+      const client = yield* ApiClient;
+      const fiber = yield* client.listAutomations().pipe(Effect.flip, Effect.forkChild);
+      yield* TestClock.adjust(REQUEST_TIMEOUT);
+      const error = yield* Fiber.join(fiber);
+      assert.strictEqual(error.message, "no response within 15s");
+    }).pipe(Effect.provide(clientWithFetch(() => new Promise<Response>(() => {})))),
+  );
 
   it.effect("rejects a malformed response with a decoding error", () =>
     Effect.gen(function* () {

@@ -5,7 +5,9 @@
  */
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import { RuntimeContext } from "alchemy/RuntimeContext";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as Layer from "effect/Layer";
 import * as Scope from "effect/Scope";
@@ -47,9 +49,12 @@ export default class Api extends Cloudflare.Worker<Api>()(
     );
     // The D1 binding and `waitUntil` can only be reached from a request, so the services are
     // built by the first one and shared by every later request of the isolate. Nothing in them
-    // needs a finalizer, so their scope stays open (workerd has no isolate teardown).
+    // needs a finalizer, so their scope stays open (workerd has no isolate teardown). Only a
+    // success is kept: a build that fails (or is interrupted) is retried by the next request.
     const buildScope = yield* Scope.make();
-    const built = yield* Effect.cached(Layer.buildWithScope(services, buildScope));
+    const built = yield* Effect.cachedWithTTL(Layer.buildWithScope(services, buildScope), (exit) =>
+      Exit.isSuccess(exit) ? Duration.infinity : Duration.zero,
+    );
     const handler = yield* HttpRouter.toHttpEffect(apiRoutes);
     return {
       fetch: built.pipe(Effect.flatMap((context) => handler.pipe(Effect.provideContext(context)))),

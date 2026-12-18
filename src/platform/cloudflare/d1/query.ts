@@ -1,6 +1,7 @@
 /** Shared D1 plumbing: run a statement as an Effect and decode its rows with Schema. */
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import { messageOf } from "../../../core/errorMessage.ts";
 
 /**
  * The part of D1's API the stores use. A Workers `D1Database` satisfies it, and
@@ -20,9 +21,6 @@ export type D1Client = {
     statements: D1Statement[],
   ): Promise<ReadonlyArray<{ readonly results: ReadonlyArray<unknown> }>>;
 };
-
-const messageOf = (error: unknown): string =>
-  error instanceof Error ? error.message : String(error);
 
 export type D1Query<E> = {
   readonly all: (statement: D1Statement) => Effect.Effect<ReadonlyArray<unknown>, E>;

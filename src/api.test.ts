@@ -22,7 +22,7 @@ type Call = {
 };
 
 const send = (fetch: Fetch, method: string, path: string, call: Call = {}) =>
-  Effect.promise(async () => {
+  Effect.tryPromise(async () => {
     const headers = new Headers();
     if (call.token !== undefined) headers.set("authorization", `Bearer ${call.token}`);
     if (call.cookie !== undefined) headers.set("cookie", call.cookie);

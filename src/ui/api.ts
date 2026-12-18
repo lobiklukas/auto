@@ -3,7 +3,7 @@
  * encoded and responses decoded with the domain Schemas; every failure becomes
  * `ApiError`, carrying the API's `{ error }` message for an error status.
  */
-import { Context, Effect, Layer, Schema, SchemaIssue } from "effect";
+import { Context, Duration, Effect, Layer, Schema, SchemaIssue } from "effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import type * as HttpBody from "effect/http/HttpBody";
 import * as HttpClient from "effect/http/HttpClient";
@@ -19,6 +19,9 @@ import { apiPaths } from "../routes.ts";
 export class ApiError extends Schema.TaggedError<ApiError>()("auto/ui/ApiError", {
   message: Schema.String,
 }) {}
+
+/** The longest one API call may take. */
+export const REQUEST_TIMEOUT = Duration.seconds(15);
 
 const formatIssue = SchemaIssue.makeFormatterDefault();
 const OkResponse = Schema.Struct({ ok: Schema.Boolean });
@@ -80,7 +83,10 @@ const toApiError = (
 const make = Effect.gen(function* () {
   const http = HttpClient.filterStatusOk(yield* HttpClient.HttpClient);
 
-  /** Sends the request and decodes its 2xx JSON body with `schema`. */
+  /**
+   * Sends the request and decodes its 2xx JSON body with `schema`, within
+   * `REQUEST_TIMEOUT`, so a stalled call never stacks under the next poll.
+   */
   const send = <A>(
     request: Effect.Effect<HttpClientRequest.HttpClientRequest, HttpBody.HttpBodyError>,
     schema: Schema.ConstraintDecoder<A>,
@@ -89,6 +95,13 @@ const make = Effect.gen(function* () {
       Effect.flatMap(http.execute),
       Effect.flatMap(HttpClientResponse.schemaBodyJson(schema)),
       Effect.catch((error) => Effect.flip(toApiError(error))),
+      Effect.timeoutOrElse({
+        duration: REQUEST_TIMEOUT,
+        orElse: () =>
+          Effect.fail(
+            new ApiError({ message: `no response within ${Duration.format(REQUEST_TIMEOUT)}` }),
+          ),
+      }),
     );
 
   const post = <S extends Schema.ConstraintCodec<unknown, unknown, never, never>>(
