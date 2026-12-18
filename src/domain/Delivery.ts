@@ -54,6 +54,11 @@ export type HookResponse = typeof HookResponse.Type;
 export const DEFAULT_DELIVERY_LIST_LIMIT = 50;
 export const MAX_DELIVERY_LIST_LIMIT = 500;
 
+/** How many deliveries one list returns. */
+export const DeliveryListLimit = Schema.Int.pipe(
+  Schema.check(Schema.isBetween({ minimum: 1, maximum: MAX_DELIVERY_LIST_LIMIT })),
+);
+
 export class DeliveryNotFound extends Schema.TaggedError<DeliveryNotFound>()("DeliveryNotFound", {
   id: Schema.String,
 }) {}

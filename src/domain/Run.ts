@@ -73,6 +73,19 @@ export const MAX_RUN_LIST_LIMIT = 500;
 export const DEFAULT_LOG_PAGE_LIMIT = 500;
 export const MAX_LOG_PAGE_LIMIT = 2000;
 
+/** How many runs one list returns. */
+export const RunListLimit = Schema.Int.pipe(
+  Schema.check(Schema.isBetween({ minimum: 1, maximum: MAX_RUN_LIST_LIMIT })),
+);
+
+/** How many log chunks one page returns. */
+export const LogPageLimit = Schema.Int.pipe(
+  Schema.check(Schema.isBetween({ minimum: 1, maximum: MAX_LOG_PAGE_LIMIT })),
+);
+
+/** The last log chunk already read; a page starts after it (0 = from the start). */
+export const LogCursor = Schema.Int.pipe(Schema.check(Schema.isGreaterThanOrEqualTo(0)));
+
 export class RunNotFound extends Schema.TaggedError<RunNotFound>()("RunNotFound", {
   id: Schema.String,
 }) {}

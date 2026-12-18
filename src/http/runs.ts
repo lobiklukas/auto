@@ -5,25 +5,23 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import { Runs } from "../core/runs.ts";
 import { AutomationId, RunId } from "../domain/Ids.ts";
-import { RunStatus } from "../domain/Run.ts";
+import { LogCursor, LogPageLimit, RunListLimit, RunStatus } from "../domain/Run.ts";
 import { PATTERNS } from "../routes.ts";
 import { adminRoute } from "./auth.ts";
 import { json } from "./respond.ts";
 
 const IdPath = Schema.Struct({ id: RunId });
 
-const Count = Schema.NumberFromString.pipe(Schema.check(Schema.isInt()));
-
 const ListQuery = Schema.Struct({
   automationId: Schema.optional(AutomationId),
   status: Schema.optional(RunStatus),
-  limit: Schema.optional(Count),
+  limit: Schema.optional(Schema.NumberFromString.pipe(Schema.decodeTo(RunListLimit))),
 });
 
 const LogsQuery = Schema.Struct({
   id: RunId,
-  after: Schema.optional(Count),
-  limit: Schema.optional(Count),
+  after: Schema.optional(Schema.NumberFromString.pipe(Schema.decodeTo(LogCursor))),
+  limit: Schema.optional(Schema.NumberFromString.pipe(Schema.decodeTo(LogPageLimit))),
 });
 
 const list = adminRoute(

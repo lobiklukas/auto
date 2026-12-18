@@ -18,7 +18,7 @@ const invalid = (input: AutomationInput) =>
 describe("Automations", () => {
   it.effect("applies the defaults of the contract", () =>
     Effect.gen(function* () {
-      const created = yield* (yield* Automations).create({ ...base, ref: " ", autoDir: " .auto " });
+      const created = yield* (yield* Automations).create({ ...base, ref: "" });
       expect(created).toMatchObject({
         ref: null,
         autoDir: ".auto",
@@ -55,16 +55,13 @@ describe("Automations", () => {
           secrets: [{ secret: "GH_TOKEN", env: "TOKEN" }],
         }),
       ).toBe('secret env name "TOKEN" is also a plain env variable');
-      expect(yield* invalid({ ...base, secrets: [{ secret: "GH_TOKEN", env: "1BAD" }] })).toBe(
-        'secret env name "1BAD" is not a valid name',
-      );
       expect(yield* invalid({ ...base, trigger: { kind: "http", tokenSecret: "MISSING" } })).toBe(
         "unknown secret: MISSING",
       );
 
       const ok = yield* (yield* Automations).create({
         ...base,
-        secrets: [{ secret: "GH_TOKEN", env: " GITHUB_TOKEN " }, { secret: "OTHER" }],
+        secrets: [{ secret: "GH_TOKEN", env: "GITHUB_TOKEN" }, { secret: "OTHER" }],
       });
       expect(ok.secrets).toEqual([
         { secret: "GH_TOKEN", env: "GITHUB_TOKEN" },
@@ -73,19 +70,8 @@ describe("Automations", () => {
     }).pipe(Effect.provide(testCore())),
   );
 
-  it.effect("rejects bad names, env, limits and folders", () =>
+  it.effect("rejects an env variable declared twice", () =>
     Effect.gen(function* () {
-      expect(yield* invalid({ ...base, name: "  " })).toBe("name is required");
-      expect(yield* invalid({ ...base, repo: "" })).toBe("repo is required");
-      expect(yield* invalid({ ...base, autoDir: "../x" })).toBe(
-        "autoDir must be a relative folder inside the repository",
-      );
-      expect(yield* invalid({ ...base, concurrency: 0 })).toBe(
-        "concurrency must be an integer from 1 to 32",
-      );
-      expect(yield* invalid({ ...base, maxAttempts: 11 })).toBe(
-        "maxAttempts must be an integer from 1 to 10",
-      );
       expect(
         yield* invalid({
           ...base,
@@ -117,10 +103,18 @@ describe("Automations", () => {
         env: [{ key: "B", value: "2" }],
         enabled: false,
       });
-      expect((yield* Effect.flip(automations.patch(created.id, { name: "" })))._tag).toBe(
-        "InvalidAutomation",
+      // The patched env alone is fine; with the kept bindings it is not.
+      yield* (yield* Secrets).create({ name: "B", value: "v" });
+      const bound = yield* automations.patch(created.id, { secrets: [{ secret: "B", env: "C" }] });
+      expect(bound.secrets).toEqual([{ secret: "B", env: "C" }]);
+      const clash = yield* Effect.flip(
+        automations.patch(created.id, { env: [{ key: "C", value: "3" }] }),
       );
-      expect(yield* automations.get(created.id)).toEqual(patched);
+      expect(clash).toMatchObject({
+        _tag: "InvalidAutomation",
+        message: 'secret env name "C" is also a plain env variable',
+      });
+      expect(yield* automations.get(created.id)).toEqual(bound);
     }).pipe(Effect.provide(testCore())),
   );
 

@@ -65,7 +65,7 @@ Automation = {
   autoDir, env: EnvVar[], secrets: SecretBinding[],
   trigger: Trigger,
   concurrency: number,                                  // max running runs of this automation (default 1, 1..32)
-  maxAttempts: number,                                  // executor restarts a lost run up to this many attempts (default 3)
+  maxAttempts: number,                                  // executor restarts a lost run up to this many attempts (default 3, 1..10)
   dedupe: "none" | "active" | "active-or-succeeded",    // default "active"; see Runs
   enabled: boolean,                                     // a disabled automation records deliveries as ignored
   createdAt, updatedAt,
@@ -74,8 +74,13 @@ AutomationInput = { name, repo, ref?, autoDir?, env?, secrets?, trigger?, concur
 AutomationPatch = Partial<AutomationInput>              // PATCH semantics; arrays replace
 ```
 
-Validation: binding to an unknown secret name is `InvalidAutomation`; two bindings to the same env name are invalid;
-a secret env name equal to a plain env key is invalid.
+Field rules live in the schemas (`AutomationName`, `RepoLocation`, `AutoDir`, `EnvName`, `Concurrency`, `MaxAttempts`),
+so a body that breaks one is `400 InvalidRequest` and the UI form checks the same schemas: text fields are trimmed,
+`name` is 1..120 chars, `repo` is non-empty, `autoDir` is relative without `..`, env names (plain and binding) match
+the env name pattern, and a blank `ref` is null.
+
+Validation across fields is `InvalidAutomation` (400): binding to an unknown secret name; two bindings to the same
+env name; a secret env name equal to a plain env key; a plain env key declared twice.
 
 ## Delivery (`src/domain/Delivery.ts`)
 
@@ -179,13 +184,13 @@ GET    /api/secrets/:id                                → Secret
 PATCH  /api/secrets/:id        SecretUpdate            → Secret
 DELETE /api/secrets/:id                                → { ok }   (409 SecretInUse while bound)
 
-GET    /api/runs?automationId=&status=&limit=          → Run[]   (newest first, limit default 50, max 500)
+GET    /api/runs?automationId=&status=&limit=          → Run[]   (newest first, limit 1..500, default 50)
 GET    /api/runs/:id                                   → Run
-GET    /api/runs/:id/logs?after=<seq>&limit=           → { chunks: RunLogChunk[], lastSeq, done: boolean }
+GET    /api/runs/:id/logs?after=<seq>&limit=           → { chunks: RunLogChunk[], lastSeq, done: boolean }  (after ≥ 0, limit 1..2000, default 500)
 POST   /api/runs/:id/cancel                            → Run
 POST   /api/runs/:id/retry                             → 201 Run   (a new run with the same event, dedupe skipped)
 
-GET    /api/deliveries?automationId=&status=&limit=    → Delivery[]
+GET    /api/deliveries?automationId=&status=&limit=    → Delivery[]   (newest first, limit 1..500, default 50)
 GET    /api/deliveries/:id                             → Delivery
 POST   /api/deliveries/:id/replay                      → Delivery (a new delivery evaluated from the stored body; skips signature)
 
@@ -203,7 +208,8 @@ The executor routes take `Authorization: Bearer $AUTO_EXECUTOR_TOKEN`. They fail
 unset they are open only while `AUTO_ADMIN_TOKEN` is unset too (local dev); with an admin token but no executor token
 every executor call is `401 Unauthorized` (a claim carries decrypted secrets), and the server warns at start.
 
-Errors are `{ error: string, code: string }` with `code` = the tagged error's tag.
+Errors are `{ error: string, code: string }` with `code` = the tagged error's tag. A body, path or query parameter that does not
+decode (including a field rule or a limit out of range) is `400` with code `InvalidRequest`.
 
 ## Core services (portable: `src/core/`)
 

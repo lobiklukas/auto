@@ -20,7 +20,6 @@ import {
   HookRejected,
   type HookResponse,
   InvalidHookBody,
-  MAX_DELIVERY_LIST_LIMIT,
   TriggerFailed,
 } from "../domain/Delivery.ts";
 import type { AutomationId, DeliveryId } from "../domain/Ids.ts";
@@ -36,6 +35,7 @@ import { type Evaluation, type HookRequest, TriggerHandlers } from "./triggers/h
 export type DeliveryListInput = {
   readonly automationId?: AutomationId | undefined;
   readonly status?: DeliveryStatus | undefined;
+  /** A `DeliveryListLimit`; default `DEFAULT_DELIVERY_LIST_LIMIT`. */
   readonly limit?: number | undefined;
 };
 
@@ -226,11 +226,11 @@ const make = Effect.gen(function* () {
   });
 
   const list = Effect.fn("Deliveries.list")(function* (input: DeliveryListInput) {
-    const limit =
-      input.limit === undefined
-        ? DEFAULT_DELIVERY_LIST_LIMIT
-        : Math.min(Math.max(Math.trunc(input.limit), 1), MAX_DELIVERY_LIST_LIMIT);
-    return yield* store.list({ automationId: input.automationId, status: input.status, limit });
+    return yield* store.list({
+      automationId: input.automationId,
+      status: input.status,
+      limit: input.limit ?? DEFAULT_DELIVERY_LIST_LIMIT,
+    });
   });
 
   const get = Effect.fn("Deliveries.get")(function* (id: DeliveryId) {

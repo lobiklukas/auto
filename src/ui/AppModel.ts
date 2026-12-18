@@ -2,20 +2,25 @@
  * The root component's Schemas: its messages, its Model, and the create-form
  * validation (kept next to the Model because both are its state).
  */
-import { Schema } from "effect";
+import { Option, Schema } from "effect";
 import { UiSchema, Validation } from "effect/ui";
 import {
-  AUTO_DIR_PATTERN,
+  AutoDir,
   Automation,
   type AutomationInput,
+  AutomationName,
+  Concurrency,
   DEFAULT_CONCURRENCY,
   DEFAULT_DEDUPE,
   DEFAULT_MAX_ATTEMPTS,
   DedupePolicy,
+  EnvName,
   type EnvVar,
   MAX_ATTEMPTS_LIMIT,
   MAX_AUTOMATION_NAME_CHARS,
   MAX_CONCURRENCY,
+  MaxAttempts,
+  RepoLocation,
 } from "../domain/Automation.ts";
 import { HookResponse } from "../domain/Delivery.ts";
 import { AutomationId, RunId } from "../domain/Ids.ts";
@@ -23,43 +28,43 @@ import { Run, RunLogChunk, RunLogPage } from "../domain/Run.ts";
 
 // FORM
 
-const countBetween = (maximum: number) =>
-  Schema.NumberFromString.pipe(
-    Schema.check(Schema.isInt(), Schema.isBetween({ minimum: 1, maximum })),
-  );
-
-const Concurrency = countBetween(MAX_CONCURRENCY);
-const MaxAttempts = countBetween(MAX_ATTEMPTS_LIMIT);
+// The rules are the domain Schemas the API decodes with; numbers come from text inputs.
+const ConcurrencyText = Schema.NumberFromString.pipe(Schema.decodeTo(Concurrency));
+const MaxAttemptsText = Schema.NumberFromString.pipe(Schema.decodeTo(MaxAttempts));
 
 export const AutomationValidation = Validation.make({
   name: {
     required: "Name is required",
     rules: [
-      Validation.Rule.pattern(/\S/, "Name is required"),
-      Validation.Rule.maxLength(
-        MAX_AUTOMATION_NAME_CHARS,
-        `Name must be ${MAX_AUTOMATION_NAME_CHARS} characters or fewer`,
+      Validation.Rule.fromSchema(AutomationName, (name) =>
+        name.trim() === ""
+          ? "Name is required"
+          : `Name must be ${MAX_AUTOMATION_NAME_CHARS} characters or fewer`,
       ),
     ],
   },
   repo: {
     required: "Repository is required",
-    rules: [Validation.Rule.pattern(/\S/, "Repository is required")],
+    rules: [Validation.Rule.fromSchema(RepoLocation, "Repository is required")],
   },
   ref: { rules: [] },
   autoDir: {
-    rules: [
-      Validation.Rule.pattern(AUTO_DIR_PATTERN, "Use a relative folder inside the repository"),
-    ],
+    rules: [Validation.Rule.fromSchema(AutoDir, "Use a relative folder inside the repository")],
   },
   concurrency: {
     rules: [
-      Validation.Rule.fromSchema(Concurrency, `Use a whole number from 1 to ${MAX_CONCURRENCY}`),
+      Validation.Rule.fromSchema(
+        ConcurrencyText,
+        `Use a whole number from 1 to ${MAX_CONCURRENCY}`,
+      ),
     ],
   },
   maxAttempts: {
     rules: [
-      Validation.Rule.fromSchema(MaxAttempts, `Use a whole number from 1 to ${MAX_ATTEMPTS_LIMIT}`),
+      Validation.Rule.fromSchema(
+        MaxAttemptsText,
+        `Use a whole number from 1 to ${MAX_ATTEMPTS_LIMIT}`,
+      ),
     ],
   },
   dedupe: { rules: [Validation.Rule.oneOf(DedupePolicy.literals)] },
@@ -97,8 +102,8 @@ export const automationInput = (
 ): AutomationInput => {
   const ref = values.ref.trim();
   const autoDir = values.autoDir.trim();
-  const concurrency = Schema.decodeOption(Concurrency)(values.concurrency.trim());
-  const maxAttempts = Schema.decodeOption(MaxAttempts)(values.maxAttempts.trim());
+  const concurrency = Schema.decodeOption(ConcurrencyText)(values.concurrency.trim());
+  const maxAttempts = Schema.decodeOption(MaxAttemptsText)(values.maxAttempts.trim());
   const dedupe = Schema.decodeUnknownOption(DedupePolicy)(values.dedupe);
   return {
     name: values.name.trim(),
@@ -210,6 +215,13 @@ export const validateEnvRows = (
     .filter((row) => row.key !== "" || row.value !== "");
   if (trimmed.some((row) => row.key === "")) {
     return { rows: trimmed, error: "Every environment variable needs a key." };
+  }
+  if (trimmed.some((row) => Option.isNone(Schema.decodeOption(EnvName)(row.key)))) {
+    return {
+      rows: trimmed,
+      error:
+        "Environment variable keys are letters, digits and underscores, not starting with a digit.",
+    };
   }
   const keys = new Set(trimmed.map((row) => row.key));
   if (keys.size !== trimmed.length) {

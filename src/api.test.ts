@@ -175,7 +175,15 @@ describe("auto API", () => {
         ...admin,
         body: { name: "x", repo: "  " },
       });
-      expect(invalid).toEqual({ error: "repo is required", code: "InvalidAutomation" });
+      expect(invalid).toEqual({
+        error: 'repo is required\n  at ["body"]["repo"]',
+        code: "InvalidRequest",
+      });
+      const unbound = yield* expectJson(fetch, "POST", "/api/automations", 400, ErrorBody, {
+        ...admin,
+        body: { name: "x", repo: "r", secrets: [{ secret: "NOPE" }] },
+      });
+      expect(unbound).toEqual({ error: "unknown secret: NOPE", code: "InvalidAutomation" });
       for (const call of [
         { raw: "{not-json" },
         { body: { repo: "r" } },
@@ -240,7 +248,12 @@ describe("auto API", () => {
         admin,
       );
       expect(listed.map((entry) => entry.id)).toContain(run.id);
-      yield* expectJson(fetch, "GET", "/api/runs?status=bogus", 400, ErrorBody, admin);
+      for (const query of ["status=bogus", "limit=0", "limit=501", "limit=1.5"]) {
+        yield* expectJson(fetch, "GET", `/api/runs?${query}`, 400, ErrorBody, admin);
+      }
+      yield* expectJson(fetch, "GET", "/api/runs?limit=500", 200, Schema.Array(Run), admin);
+      yield* expectJson(fetch, "GET", `/api/runs/${run.id}/logs?after=-1`, 400, ErrorBody, admin);
+      yield* expectJson(fetch, "GET", "/api/deliveries?limit=501", 400, ErrorBody, admin);
       yield* expectJson(fetch, "POST", `/api/runs/${run.id}/retry`, 409, ErrorBody, admin);
 
       const claimed = yield* expectJson(fetch, "POST", "/api/executor/claim", 200, ClaimResponse, {

@@ -15,8 +15,6 @@ import {
   DEFAULT_RUN_LIST_LIMIT,
   InvalidRunState,
   isFinished,
-  MAX_LOG_PAGE_LIMIT,
-  MAX_RUN_LIST_LIMIT,
   type Run,
   type RunLogPage,
   RunNotFound,
@@ -38,11 +36,14 @@ export type EnqueueInput = {
 export type RunListInput = {
   readonly automationId?: AutomationId | undefined;
   readonly status?: RunStatus | undefined;
+  /** A `RunListLimit`; default `DEFAULT_RUN_LIST_LIMIT`. */
   readonly limit?: number | undefined;
 };
 
 export type LogPageInput = {
+  /** A `LogCursor`; default 0. */
   readonly after?: number | undefined;
+  /** A `LogPageLimit`; default `DEFAULT_LOG_PAGE_LIMIT`. */
   readonly limit?: number | undefined;
 };
 
@@ -72,9 +73,6 @@ const DEDUPE_STATUSES: Record<DedupePolicy, ReadonlyArray<RunStatus>> = {
   active: ["queued", "running"],
   "active-or-succeeded": ["queued", "running", "succeeded"],
 };
-
-const clamp = (value: number | undefined, fallback: number, max: number): number =>
-  value === undefined ? fallback : Math.min(Math.max(Math.trunc(value), 1), max);
 
 const make = Effect.gen(function* () {
   const store = yield* RunStore;
@@ -112,7 +110,7 @@ const make = Effect.gen(function* () {
     return yield* store.list({
       automationId: input.automationId,
       status: input.status,
-      limit: clamp(input.limit, DEFAULT_RUN_LIST_LIMIT, MAX_RUN_LIST_LIMIT),
+      limit: input.limit ?? DEFAULT_RUN_LIST_LIMIT,
     });
   });
 
@@ -124,8 +122,8 @@ const make = Effect.gen(function* () {
 
   const logs = Effect.fn("Runs.logs")(function* (id: RunId, page: LogPageInput) {
     const run = yield* get(id);
-    const after = Math.max(0, Math.trunc(page.after ?? 0));
-    const limit = clamp(page.limit, DEFAULT_LOG_PAGE_LIMIT, MAX_LOG_PAGE_LIMIT);
+    const after = page.after ?? 0;
+    const limit = page.limit ?? DEFAULT_LOG_PAGE_LIMIT;
     const [chunks, lastSeq] = yield* Effect.all([
       logStore.list(id, { after, limit }),
       logStore.lastSeq(id),

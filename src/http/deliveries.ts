@@ -7,7 +7,7 @@ import * as Schema from "effect/Schema";
 import { Deliveries } from "../core/deliveries.ts";
 import { AutomationNotFound } from "../domain/Automation.ts";
 import { AutomationId, DeliveryId } from "../domain/Ids.ts";
-import { DeliveryStatus } from "../domain/Delivery.ts";
+import { DeliveryListLimit, DeliveryStatus } from "../domain/Delivery.ts";
 import { PATTERNS } from "../routes.ts";
 import { adminRoute, publicRoute } from "./auth.ts";
 import { json } from "./respond.ts";
@@ -17,7 +17,7 @@ const IdPath = Schema.Struct({ id: DeliveryId });
 const ListQuery = Schema.Struct({
   automationId: Schema.optional(AutomationId),
   status: Schema.optional(DeliveryStatus),
-  limit: Schema.optional(Schema.NumberFromString.pipe(Schema.check(Schema.isInt()))),
+  limit: Schema.optional(Schema.NumberFromString.pipe(Schema.decodeTo(DeliveryListLimit))),
 });
 
 const list = adminRoute(
