@@ -3,8 +3,7 @@
  * byte. `--secret-env` names the env variable holding the trigger's secret,
  * and the automation's trigger decides what it is: an `http` trigger's token,
  * sent as `X-Auto-Token`, or a `sentry` trigger's client secret, which signs
- * the body sent with the headers Sentry sends (until the server's Sentry
- * trigger lands, the contract answers every Sentry hook 401).
+ * the body sent with the headers Sentry sends for an issue webhook.
  */
 import { Clock, Effect, Option, Redacted } from "effect";
 import { Command, Flag } from "effect/cli";

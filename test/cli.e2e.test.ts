@@ -20,13 +20,14 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServer from "effect/http/HttpServer";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
-import { createServer } from "node:http";
+import { createServer, type ServerResponse } from "node:http";
 import { fileURLToPath } from "node:url";
 import { apiRoutes } from "../src/api.ts";
 import { ErrorOutput, jsonLinesOf, jsonOf, type CliResult } from "../src/cli/testing.ts";
 import { testCore } from "../src/core/testing.ts";
 import { Automation } from "../src/domain/Automation.ts";
 import { Delivery, HookResponse } from "../src/domain/Delivery.ts";
+import { SentryEvent } from "../src/domain/Trigger.ts";
 import { Run, RunLogChunk } from "../src/domain/Run.ts";
 import { ExecutorClientLive } from "../src/executor/client.ts";
 import { MirrorsLive } from "../src/executor/mirrors.ts";
@@ -82,6 +83,72 @@ const startWorker = Effect.fn("test.startWorker")(function* (url: string, root: 
     Effect.forkScoped,
   );
 });
+
+/** The issue of the `sentry-fix` template's webhook (an error), and a second one (a warning). */
+const ERROR_ISSUE_ID = "4500000001";
+const WARNING_ISSUE_ID = "4500000002";
+
+const sentryIssue = (id: string, level: string) => ({
+  id,
+  shortId: id === ERROR_ISSUE_ID ? "PAT-CM-1" : "PAT-CM-2",
+  title: "TypeError: Cannot read properties of undefined",
+  culprit: "handler(src/index.ts)",
+  permalink: `https://example.sentry.io/issues/${id}/`,
+  level,
+  count: "1",
+  project: { id: "1", name: "pat-cm", slug: "pat-cm", platform: "node" },
+});
+
+const sentryLatestEvent = (level: string) => ({
+  release: { version: "0000000" },
+  tags: [
+    { key: "environment", value: "ci-v2" },
+    { key: "level", value: level },
+  ],
+  entries: [{ type: "exception", data: { values: [{ mechanism: { handled: false } }] } }],
+});
+
+const SENTRY_ANSWERS = new Map<string, unknown>([
+  [`/api/0/issues/${ERROR_ISSUE_ID}/`, sentryIssue(ERROR_ISSUE_ID, "error")],
+  [`/api/0/issues/${ERROR_ISSUE_ID}/events/latest/`, sentryLatestEvent("error")],
+  [`/api/0/issues/${WARNING_ISSUE_ID}/`, sentryIssue(WARNING_ISSUE_ID, "warning")],
+  [`/api/0/issues/${WARNING_ISSUE_ID}/events/latest/`, sentryLatestEvent("warning")],
+]);
+
+const answer = (response: ServerResponse, status: number, body: unknown): void => {
+  response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
+};
+
+/** A stand-in for Sentry's API on a free port, closed with the scope; its base URL. */
+const stubSentryApi = Effect.acquireRelease(
+  Effect.callback<ReturnType<typeof createServer>>((resume) => {
+    const server = createServer((request, response) => {
+      const body =
+        request.headers.authorization === "Bearer sntrys_token"
+          ? SENTRY_ANSWERS.get(request.url ?? "")
+          : undefined;
+      if (body === undefined) {
+        answer(response, 404, { detail: "The requested resource does not exist" });
+      } else {
+        answer(response, 200, body);
+      }
+    });
+    server.listen(0, "127.0.0.1", () => {
+      resume(Effect.succeed(server));
+    });
+  }),
+  (server) =>
+    Effect.callback<void>((resume) => {
+      server.close(() => resume(Effect.void));
+    }),
+).pipe(
+  Effect.flatMap((server) => {
+    const address = server.address();
+    return typeof address === "object" && address !== null
+      ? Effect.succeed(`http://127.0.0.1:${address.port}`)
+      : Effect.die(new Error("the stub Sentry API has no port"));
+  }),
+);
 
 /** The longest one `auto` process may take; a hung one fails the test with its command. */
 const CLI_TIMEOUT = Duration.seconds(30);
@@ -211,39 +278,92 @@ describe("auto CLI end to end", () => {
           [["accepted", runId]],
         );
 
-        // A Sentry automation: a signed and a badly signed issue webhook.
+        // A Sentry automation reading a stand-in for Sentry's API: a signed issue webhook is
+        // 202 pending, then accepted (and runs) or ignored by a filter; a bad signature is 401.
+        const sentryApi = yield* stubSentryApi;
         ok(
           yield* auto(["init", repo, "--auto-dir", ".auto/sentry-fix", "--template", "sentry-fix"]),
         );
         ok(yield* auto(["secrets", "set", "SENTRY_CLIENT_SECRET"], { stdin: "sentry-secret" }));
         ok(yield* auto(["secrets", "set", "SENTRY_AUTH_TOKEN"], { stdin: "sntrys_token" }));
         const sentryDir = path.join(repo, ".auto", "sentry-fix");
-        ok(yield* auto(["automations", "apply", "-f", path.join(sentryDir, "automation.json")]));
+        const sentrySpec = JSON.parse(
+          yield* fs.readFileString(path.join(sentryDir, "automation.json")),
+        );
+        const sentrySpecFile = path.join(root, "sentry-automation.json");
+        yield* fs.writeFileString(
+          sentrySpecFile,
+          JSON.stringify({ ...sentrySpec, trigger: { ...sentrySpec.trigger, baseUrl: sentryApi } }),
+        );
+        ok(yield* auto(["automations", "apply", "-f", sentrySpecFile]));
         const webhook = path.join(sentryDir, "sentry-webhook.json");
-        const sentryTrigger = (secret: string) =>
-          auto(
-            ["trigger", "repo-sentry-fix", "--event", webhook, "--secret-env", "SENTRY_SECRET"],
-            { env: { SENTRY_SECRET: secret } },
-          );
-        // The contract: until the Sentry trigger lands, every Sentry hook is 401 and recorded as rejected.
-        for (const secret of ["sentry-secret", "not-the-secret"]) {
-          const rejected = yield* sentryTrigger(secret);
+        const warningWebhook = path.join(root, "sentry-webhook-warning.json");
+        const template = JSON.parse(yield* fs.readFileString(webhook));
+        yield* fs.writeFileString(
+          warningWebhook,
+          JSON.stringify({
+            ...template,
+            data: { issue: { ...template.data.issue, id: WARNING_ISSUE_ID } },
+          }),
+        );
+        const sentryTrigger = (event: string, secret: string) =>
+          auto(["trigger", "repo-sentry-fix", "--event", event, "--secret-env", "SENTRY_SECRET"], {
+            env: { SENTRY_SECRET: secret },
+          });
+        for (const event of [webhook, warningWebhook]) {
+          const pending = jsonOf(HookResponse, ok(yield* sentryTrigger(event, "sentry-secret")));
           assert.deepStrictEqual(
-            [rejected.exitCode, jsonOf(ErrorOutput, rejected, "stderr").code],
-            [4, "HookRejected"],
+            [pending.delivery.source, pending.delivery.status, pending.run],
+            ["sentry", "pending", null],
           );
         }
+        const rejected = yield* sentryTrigger(webhook, "not-the-secret");
+        assert.deepStrictEqual(
+          [rejected.exitCode, jsonOf(ErrorOutput, rejected, "stderr").code],
+          [4, "HookRejected"],
+        );
         const sentryDeliveries = jsonOf(
           Schema.Array(Delivery),
           ok(yield* auto(["deliveries", "list", "--automation", "repo-sentry-fix"])),
         );
-        assert.deepStrictEqual(
-          sentryDeliveries.map((delivery) => [delivery.source, delivery.status, delivery.runId]),
+        assert.sameDeepMembers(
+          sentryDeliveries.map((delivery) => [
+            delivery.status,
+            delivery.reason?.replace(/ \(body of \d+ bytes not stored\)$/, "") ?? null,
+          ]),
           [
-            ["sentry", "rejected", null],
-            ["sentry", "rejected", null],
+            ["accepted", null],
+            ["ignored", "levels: warning is not one of error, fatal"],
+            ["rejected", "invalid Sentry-Hook-Signature"],
           ],
         );
+        const accepted = sentryDeliveries.find((delivery) => delivery.status === "accepted");
+        if (accepted?.runId == null) return assert.fail("the Sentry delivery queued no run");
+        const sentryRun = jsonOf(Run, ok(yield* auto(["runs", "wait", accepted.runId])));
+        assert.deepStrictEqual(
+          [sentryRun.status, sentryRun.dedupeKey],
+          ["succeeded", `sentry:${ERROR_ISSUE_ID}`],
+        );
+        assert.deepStrictEqual(Schema.decodeUnknownSync(SentryEvent)(sentryRun.event), {
+          source: "sentry",
+          issueId: ERROR_ISSUE_ID,
+          shortId: "PAT-CM-1",
+          project: "pat-cm",
+          url: `https://example.sentry.io/issues/${ERROR_ISSUE_ID}/`,
+          environment: "ci-v2",
+          release: "0000000",
+          tags: { environment: "ci-v2", level: "error" },
+          title: "TypeError: Cannot read properties of undefined",
+          culprit: "handler(src/index.ts)",
+          level: "error",
+        });
+        const sentryLogs = jsonLinesOf(
+          RunLogChunk,
+          ok(yield* auto(["runs", "logs", accepted.runId])),
+        )
+          .map((chunk) => chunk.text)
+          .join("");
+        assert.include(sentryLogs, "issue PAT-CM-1: TypeError");
       }).pipe(Effect.provide(Layer.merge(serverLayer, NodeServices.layer))),
     60_000,
   );
