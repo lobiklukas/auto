@@ -3,18 +3,16 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Alchemy from "alchemy";
 import * as Command from "alchemy/Command";
 import * as Effect from "effect/Effect";
-import * as FetchHttpClient from "effect/http/FetchHttpClient";
-import * as HttpClient from "effect/http/HttpClient";
-import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Layer from "effect/Layer";
-import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import { expect } from "vitest";
 import Stack from "../alchemy.run.ts";
 import { Automation } from "../src/domain/Automation.ts";
 import { HookResponse } from "../src/domain/Delivery.ts";
-import { isFinished, Run, RunLogPage } from "../src/domain/Run.ts";
+import { Run, RunLogPage } from "../src/domain/Run.ts";
+import { ErrorBody } from "../src/http/respond.ts";
 import { apiPaths } from "../src/routes.ts";
+import { awaitFinishedRun, get, post, postJson, requestJson } from "./support.ts";
 
 const { test, deploy, destroy, beforeAll, afterAll } = Test.make({
   providers: Layer.mergeAll(Cloudflare.providers(), Command.providers()),
@@ -26,40 +24,12 @@ const stackOutputs = beforeAll(deploy(Stack), 180_000);
 
 afterAll.skipIf(process.env.NO_DESTROY === "1")(destroy(Stack), 180_000);
 
-const ErrorBody = Schema.Struct({ error: Schema.String, code: Schema.String });
-
 const baseUrl = Effect.gen(function* () {
   const outputs = yield* stackOutputs;
   const url = outputs.url;
   if (url === undefined) return yield* Effect.die(new Error("stack did not expose a Web URL"));
   return url.replace(/\/$/, "");
 });
-
-/** No single request to the stack takes longer than this. */
-const REQUEST_TIMEOUT = "15 seconds";
-
-const get = (url: string) => HttpClientRequest.get(url);
-
-const post = (url: string, body: string) =>
-  HttpClientRequest.post(url).pipe(HttpClientRequest.bodyText(body, "application/json"));
-
-const postJson = (url: string, body: unknown) => post(url, JSON.stringify(body));
-
-/** Sends `request` and decodes its JSON body with `schema`, whatever the status. */
-const requestJson = <S extends Schema.ConstraintDecoder<unknown>>(
-  request: HttpClientRequest.HttpClientRequest,
-  schema: S,
-) =>
-  Effect.gen(function* () {
-    const response = yield* (yield* HttpClient.HttpClient).execute(request);
-    const text = yield* response.text;
-    const unexpected = (detail: string) =>
-      new Error(`${request.url} answered ${response.status} ${text}: ${detail}`);
-    const body: S["Type"] = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(schema))(
-      text,
-    ).pipe(Effect.mapError((issue) => unexpected(issue.message)));
-    return { status: response.status, body };
-  }).pipe(Effect.timeout(REQUEST_TIMEOUT), Effect.provide(FetchHttpClient.layer));
 
 const RUN_FINISH_TIMEOUT_MS = 60_000;
 
@@ -92,12 +62,7 @@ test(
     expect(queued.status).toBe("queued");
     expect(triggered.body.delivery.runId).toBe(queued.id);
 
-    const run = yield* requestJson(get(`${base}${apiPaths.run(queued.id)}`), Run).pipe(
-      Effect.map((response) => response.body),
-      Effect.repeat({
-        schedule: Schedule.spaced("250 millis"),
-        until: (current) => isFinished(current.status),
-      }),
+    const run = yield* awaitFinishedRun(get(`${base}${apiPaths.run(queued.id)}`)).pipe(
       Effect.timeout(RUN_FINISH_TIMEOUT_MS),
     );
     expect(run.status).toBe("succeeded");
