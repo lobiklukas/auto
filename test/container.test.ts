@@ -165,7 +165,12 @@ describe.skipIf(!dockerAvailable)("container runtime on Docker", () => {
         expect(shippedText(calls, "stdout")).toContain(
           `branch=fix origin=${repo.url} main=${main}\nmirror=read-only\n`,
         );
-        expect(shippedText(calls, "system")).toMatch(/starting container \S+ from auto-image:/);
+        const image = /starting container \S+ from (auto-image:\S+)/.exec(
+          shippedText(calls, "system"),
+        )?.[1];
+        expect(image).toBeDefined();
+        // The built image is the one thing a run leaves (by design, as a cache): the test removes it.
+        yield* sh(REPO_ROOT, `docker image rm --force ${image}`);
         const checkout = `${root}/state/checkouts/${runId}`;
         expect(yield* sh(checkout, "git log -1 --format=%s fix")).toBe("fix");
         expect(leftovers).toEqual(nothingLeft);

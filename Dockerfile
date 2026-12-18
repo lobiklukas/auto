@@ -1,6 +1,7 @@
 # The self-hosted image: the Bun server (default command) and, with
 # `bun src/executor/main.ts`, the executor worker. See deploy/vm/README.md.
 ARG BUN_VERSION=1.4.5
+ARG DOCKER_CLI_VERSION=29.10.2
 
 FROM oven/bun:${BUN_VERSION} AS manifests
 WORKDIR /app
@@ -18,7 +19,7 @@ FROM manifests AS runtime-deps
 RUN bun install --frozen-lockfile --production
 
 # The docker CLI and buildx for the worker's container runtime (it talks to the host's daemon).
-FROM docker:29-cli AS docker-cli
+FROM docker:${DOCKER_CLI_VERSION}-cli AS docker-cli
 
 FROM oven/bun:${BUN_VERSION}-slim
 # git: the worker keeps mirrors of automation repositories and a checkout per run.
