@@ -123,7 +123,7 @@ RunLogChunk = { runId, seq: number (1..), stream: "stdout" | "stderr" | "system"
 ```
 
 `stdout`/`stderr` are no longer columns on the run: logs are chunks in `run_logs(run_id, seq, stream, text, at)`.
-`system` chunks are the executor's own lines (clone, setup, config errors, attempt restarts). A terminal reason the
+`system` chunks are the executor's own lines (checkout, image, setup, config errors, attempt restarts). A terminal reason the
 server decides (a claimed run that cannot start, an expired lease) goes in the run's `error` only, never in its logs.
 
 ### Lifecycle
@@ -193,6 +193,25 @@ The process starts from the worker's own env minus its `AUTO_*` settings (so `PA
 over), then the plain env, the secret bindings and the `AUTO_*` contract. The `process` runtime is not a sandbox: the
 workflow runs as the worker's user, with that user's env and files, so a worker must not hold credentials (in its env
 or home) that its workflows may not use.
+
+The `container` runtime runs each attempt in one container (`auto-<runId>-<attempt>`, labels `auto.run=<runId>` and
+`auto.worker=<workerId>`) and `docker exec`s `setup` and `run` into it. Its env starts from `HOME=/tmp` only (not the
+worker's env), then the plain env, the secret bindings and the `AUTO_*` contract, and reaches the container through a
+`0600` `--env-file` (deleted once the container starts), never argv; a value with a line break fails the run. It runs as
+the worker's `uid:gid`, with the workspace, `AUTO_STATE_DIR` and a worktree's mirror bind-mounted at their host paths (so
+`AUTO_WORKDIR` and `AUTO_STATE_DIR` hold inside and out). `docker: true` adds the host's Docker socket and its group.
+When the attempt ends for any reason, the worker removes the run's containers and every compose project whose name
+starts with `auto-<runId>` (label `com.docker.compose.project`), with their volumes and networks; a workflow names its
+compose projects `auto-$AUTO_RUN_ID[-suffix]`. `sandbox` is refused with a clear error.
+
+**Workspaces.** A local `repo` path runs in place. A git URL is fetched into one bare mirror per URL under the worker's
+mirrors root (`AUTO_MIRRORS_DIR`), under a lock, and the run gets a detached `git worktree` of `ref` (the remote's
+default branch when null) at `<stateRoot>/worktrees/<runId>`, kept across attempts: a resumed attempt (`attempt > 1`)
+reuses it as it is. **Git token rule:** when the run's resolved secrets bind the env name `GIT_TOKEN` (else `GH_TOKEN`)
+and the repo is an `http(s)` URL, fetches send `Authorization: Basic base64("x-access-token:<token>")` through
+`http.extraheader` given in that one git command's env (not argv); neither the token nor the URL is stored in the
+mirror's config. A run's state dir and worktree are kept `AUTO_STATE_RETENTION` (default 7 days, at least 1 day) after
+the worker lets go of the run, then pruned (with `git worktree prune` in the mirrors) by a periodic janitor.
 
 ## Public routes
 
@@ -266,6 +285,14 @@ AutoConfig = {
   image?: string, dockerfile?: string,              // container: exactly one of them
   resources?: { cpus?: number, memory?: string },   // container limits, e.g. { cpus: 2, memory: "12g" }
   docker?: boolean,                                 // container: mount the Docker socket (compose, testcontainers)
-  cache?: string[],                                 // container: named cache volumes, e.g. ["yarn:/home/node/.yarn/berry/cache"]
+  cache?: string[],                                 // container: "name:/abs/path" → volume auto-cache-<automationId>-<name>
 }
 ```
+
+A `dockerfile` (a path inside the repository) is built with its own directory as the context, tagged
+`auto-image:<hash of that directory and the Dockerfile's name>`, and not rebuilt while the directory is unchanged; an
+`image` is pulled when the host lacks it.
+
+`@auto/sdk` also exports `runContext({ event?, env? })`: the `AUTO_*` variables and the event (decoded with an optional
+Schema) as a typed `RunContext`, throwing `RunContextError` when they are missing or malformed. It has no dependency
+beyond `effect`.

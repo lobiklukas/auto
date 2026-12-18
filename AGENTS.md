@@ -58,7 +58,13 @@ The source of truth is `docs/plans/contract.md`; change it there first. In short
   concurrency, maxAttempts, dedupe, enabled, createdAt, updatedAt }`. `repo` is a local directory path
   (relative to the worker's cwd) or a git URL.
 - Workflow config: `.auto/auto.config.ts` → `{ runtime: "process"|"container"|"sandbox", setup?, run,
-  timeout? (max 12h), image?, dockerfile?, resources?, docker?, cache? }`. The executor runs `process` only.
+  timeout? (max 12h), image?, dockerfile?, resources?, docker?, cache? }`. The executor runs `process` (host
+  shell) and `container` (one Docker container per attempt, `docker exec` steps, env via a `0600` env file,
+  workspace/state/mirror mounted at their host paths, cleanup by the `auto.run` label and compose projects
+  named `auto-<runId>*`); `sandbox` is refused.
+- Workspaces: a local path runs in place; a git URL gets a worktree (kept across attempts) of a shared bare
+  mirror under `AUTO_MIRRORS_DIR`; a `GIT_TOKEN`/`GH_TOKEN` secret authenticates https fetches per command
+  and is never stored. Run dirs are pruned `AUTO_STATE_RETENTION` after the run.
 - Trigger endpoint: `POST /hooks/:automationId` with any JSON body → `202 { delivery, run }`; the run is
   `queued` and never awaited.
 - Runs: `queued → running → succeeded | failed | cancelled`, or back to `queued` / `interrupted` when a

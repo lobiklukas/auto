@@ -66,7 +66,7 @@ repeat the step.
 ## When a step fails
 
 - The run failed (`runs wait` → 1): `auto runs logs <run>`; lines from the executor itself have
-  `stream: "system"` (clone, setup, missing secret, timeout). Fix, `apply` again if the spec changed, then
+  `stream: "system"` (checkout, setup, missing secret, timeout). Fix, `apply` again if the spec changed, then
   `auto runs retry <run>` or trigger again.
 - No run was queued: `auto deliveries list --automation <name>` shows each request's `status` and `reason`
   (`ignored` by a filter or a disabled automation, `rejected` by a token or signature, `failed`).

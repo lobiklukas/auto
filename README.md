@@ -25,9 +25,6 @@ export default defineConfig({
 });
 ```
 
-The executor runs `runtime: "process"` today (a host process); `container` and `sandbox` are declared
-in the schema and fail clearly until their adapters land.
-
 The workflow is an ordinary program. It gets the trigger payload as `AUTO_EVENT` (JSON) in its
 environment, along with the operator-defined env variables (e.g. `GREETING`), its secret bindings, and:
 
@@ -43,9 +40,58 @@ environment, along with the operator-defined env variables (e.g. `GREETING`), it
 
 It reports by printing to stdout/stderr and exiting 0 or non-zero. Secret values are masked as `***`
 in the stored logs. No SDK import is required to write or run a workflow.
+`runContext()` from `@auto/sdk` decodes these variables (and the event, with an optional Schema) into
+a typed object for a workflow that wants them.
 
 `examples/hello-auto/.auto/` is the deterministic example: trigger it with `{"name":"auto"}` and it
 prints `hola, auto!`.
+
+### Runtimes
+
+| `runtime`   | Where the commands run                                                                    |
+| ----------- | ----------------------------------------------------------------------------------------- |
+| `process`   | A host shell of the worker's user, with the worker's env (minus `AUTO_*`). Not a sandbox. |
+| `container` | One Docker container per attempt; `setup` and `run` are `docker exec` steps in it         |
+| `sandbox`   | Declared in the schema; the executor refuses it with a clear error                        |
+
+A container run takes these extra config fields:
+
+```ts
+export default defineConfig({
+  runtime: "container",
+  image: "oven/bun:1.4.5", // pulled when missing; or dockerfile: ".auto/Dockerfile" (exactly one)
+  resources: { cpus: 2, memory: "12g" }, // optional --cpus / --memory
+  cache: ["bun:/tmp/.bun-cache"], // optional named volumes, kept across runs of the automation
+  docker: true, // optional: mount the host's Docker socket (compose, testcontainers)
+  run: "bun run .auto/workflow.ts",
+});
+```
+
+- A `dockerfile` is built with its own directory as the context (never the whole repository) and tagged
+  `auto-image:<hash of that directory>`, so an unchanged one is not rebuilt.
+- The container runs as the worker's `uid:gid` with `HOME=/tmp` (unless the env sets `HOME`) and
+  `host.docker.internal` pointing at the host. Its env is the plain env, the secrets and `AUTO_*` only,
+  passed through a `0600` env file that is deleted once the container starts (never argv); a value with a
+  line break cannot be passed and fails the run.
+- The worktree (or local repo), `AUTO_STATE_DIR` and a worktree's git mirror are mounted at their host
+  paths, so `AUTO_WORKDIR` and `AUTO_STATE_DIR` are the same inside and out, and a `docker: true` workflow
+  can hand them to its own bind mounts.
+- When the attempt ends (finish, cancel, timeout, lost lease) the worker removes the run's containers and
+  every compose project named `auto-$AUTO_RUN_ID` or `auto-$AUTO_RUN_ID-<suffix>`, with their volumes and
+  networks. Name your compose projects that way (`docker compose -p "auto-$AUTO_RUN_ID"`).
+- `docker: true` gives the workflow root on the worker's host: keep it to trusted repositories.
+
+`examples/hello-auto/.auto-container/` runs the hello example in `oven/bun:1.4.5`;
+`examples/compose-auto/` starts a compose project with `docker: true`.
+
+### Repositories
+
+A local path (relative to the worker's directory) runs in place. A git URL is fetched into one bare
+mirror per URL (`AUTO_MIRRORS_DIR`), and each run gets a detached `git worktree` at the automation's `ref`
+under the worker's state root. A resumed attempt reuses its worktree as it is, because the workflow's
+durable state may point into it. For a private https repository, bind a secret as `GIT_TOKEN` (or
+`GH_TOKEN`): fetches send it as an `Authorization` header for that one command, and it is never stored
+in the mirror. A run's state dir and worktree are pruned `AUTO_STATE_RETENTION` after the run ends.
 
 ## Runs
 
@@ -127,14 +173,14 @@ Fields the spec leaves out get their defaults, so a spec describes the whole aut
 | `src/domain/`              | Effect Schema contracts: `Automation`, `Trigger`, `Secret`, `Delivery`, `Run`, executor protocol, ids   |
 | `src/core/`                | Services (`Automations`, `Secrets`, `Runs`, `RunQueue`, `Deliveries`), store contracts, memory stores   |
 | `src/http/`, `src/api.ts`  | Portable Effect HTTP routes, one module per resource, and the error → status mapping                    |
-| `src/executor/`            | The executor worker: pull loop, workspace (local dir or git clone), runtime, log shipping               |
+| `src/executor/`            | The executor worker: pull loop, workspace (local dir or mirror + worktree), process/container runtimes  |
 | `src/platform/d1/`         | The stores' SQL over D1's statement API; `node:sqlite` driver and boot migrations for SQLite            |
 | `src/platform/cloudflare/` | Alchemy stack: D1, API Worker (`waitUntil` background), Website edge, dev executor                      |
 | `src/platform/bun/`        | Self-hosted Bun server: API + built UI, SQLite, background fibers, lease-expiry timer                   |
 | `src/client/`              | `AutoClient`: the typed API client over `effect/http` `HttpClient`, shared by the UI and the CLI        |
 | `src/cli/`                 | The `auto` CLI (Effect CLI): commands in `commands/`, local runs on the executor's modules              |
 | `src/ui/`                  | Effect UI app: automations, runs with live logs, cancel and retry                                       |
-| `packages/sdk/`            | `@auto/sdk` — `defineConfig` and the config schema                                                      |
+| `packages/sdk/`            | `@auto/sdk` — `defineConfig`, the config schema and `runContext()`                                      |
 | `packages/sandbox*`        | Kept sandbox runtime seam (`SandboxRuntime`, in-process and Kubernetes implementations)                 |
 | `migrations/`              | SQL migrations (applied by Alchemy to D1, and by the Bun server to SQLite at boot)                      |
 | `test/`                    | Integration tests: the Alchemy dev stack, and the self-hosted server + worker, each running a workflow  |
@@ -168,16 +214,17 @@ Configuration (all optional in local dev):
 | `AUTO_SECRET_KEY`     | Base64 32-byte AES-GCM key for secrets; unset = secrets cannot be used                     |
 | `AUTO_LEASE_MS`       | Run lease length, 3000..3600000 (default 60000); workers heartbeat every third of it       |
 
-| Executor worker         | Meaning                                                                    |
-| ----------------------- | -------------------------------------------------------------------------- |
-| `AUTO_URL`              | The server to pull from (required)                                         |
-| `AUTO_EXECUTOR_TOKEN`   | Sent as the bearer token                                                   |
-| `AUTO_WORKER_ID`        | Default `<hostname>-<pid>`                                                 |
-| `AUTO_WORKER_SLOTS`     | Runs at once, 1..64 (default 2)                                            |
-| `AUTO_STATE_ROOT`       | Parent of each run's `AUTO_STATE_DIR` (default `.auto-state`)              |
-| `AUTO_WORK_ROOT`        | Where git repos are cloned (default `$TMPDIR/auto-work`)                   |
-| `AUTO_PORT_RANGE_START` | Slot `n` gets `AUTO_PORT_BASE = start + n × 100`, 1..59136 (default 20000) |
-| `AUTO_POLL_INTERVAL`    | Claim interval, e.g. `500 millis` (default `1 second`)                     |
+| Executor worker         | Meaning                                                                        |
+| ----------------------- | ------------------------------------------------------------------------------ |
+| `AUTO_URL`              | The server to pull from (required)                                             |
+| `AUTO_EXECUTOR_TOKEN`   | Sent as the bearer token                                                       |
+| `AUTO_WORKER_ID`        | Default `<hostname>-<pid>`                                                     |
+| `AUTO_WORKER_SLOTS`     | Runs at once, 1..64 (default 2)                                                |
+| `AUTO_STATE_ROOT`       | Parent of each run's `AUTO_STATE_DIR` and `worktrees/` (default `.auto-state`) |
+| `AUTO_MIRRORS_DIR`      | One bare git mirror per repository URL (default `/srv/auto/mirrors`)           |
+| `AUTO_STATE_RETENTION`  | How long a finished run's dirs are kept, at least `1 day` (default `7 days`)   |
+| `AUTO_PORT_RANGE_START` | Slot `n` gets `AUTO_PORT_BASE = start + n × 100`, 1..59136 (default 20000)     |
+| `AUTO_POLL_INTERVAL`    | Claim interval, e.g. `500 millis` (default `1 second`)                         |
 
 Verify:
 

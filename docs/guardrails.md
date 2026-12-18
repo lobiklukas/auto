@@ -6,8 +6,12 @@
   `src/http/respond.ts`; every error body is `{ error, code }`.
 - Every hook request is recorded as a delivery, whatever its outcome. A run that cannot start finishes
   `failed`: a reason the server decides (missing or unreadable secret) goes in the run's `error` only; a
-  reason the worker finds (clone, bad config) also goes in its logs as a `system` line.
+  reason the worker finds (checkout, bad config) also goes in its logs as a `system` line.
 - Secret values never leave the server except in a claim, and the worker masks them in every log chunk.
+  They reach a container through a `0600` env file deleted after start and a git fetch through that one
+  command's env, never argv (visible in `ps`) or a stored git config.
+- The Docker socket is root on its host: only the worker and `docker: true` runs get it. A container run's
+  cleanup is by label and compose project name, so it never touches another run's resources.
 - Run state changes that race (automation delete, enqueue with dedupe, claim, cancel, lease expiry, log
   append, finish) are single store operations, and every lease-guarded write
   matches the run's worker and attempt.
