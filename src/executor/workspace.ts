@@ -3,20 +3,11 @@
  * directory is used in place; a git URL is cloned into a directory of its own
  * for the attempt and removed when the attempt's scope closes.
  */
-import {
-  Context,
-  Duration,
-  Effect,
-  FileSystem,
-  Layer,
-  Path,
-  Schema,
-  type Scope,
-  Stream,
-} from "effect";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import { Context, Effect, FileSystem, Layer, Path, Schema, type Scope } from "effect";
+import { ChildProcessSpawner } from "effect/process";
 import type { Automation } from "../domain/Automation.ts";
 import type { Run } from "../domain/Run.ts";
+import { runToCompletion } from "./process.ts";
 import { ExecutorSettings } from "./settings.ts";
 
 export class WorkspaceError extends Schema.TaggedError<WorkspaceError>()("WorkspaceError", {
@@ -57,37 +48,18 @@ export const WorkspacesLive: Layer.Layer<
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
 
     const git = Effect.fn("Workspaces.git")(function* (args: ReadonlyArray<string>, cwd: string) {
-      const outcome = yield* Effect.scoped(
-        Effect.gen(function* () {
-          const handle = yield* spawner.spawn(
-            ChildProcess.make("git", [...args], {
-              cwd,
-              env: { ...settings.baseEnv, GIT_TERMINAL_PROMPT: "0" },
-              extendEnv: false,
-            }),
-          );
-          const [output, exitCode] = yield* Effect.all(
-            [handle.all.pipe(Stream.decodeText(), Stream.mkString), handle.exitCode],
-            { concurrency: "unbounded" },
-          );
-          return { output, exitCode: Number(exitCode) };
-        }),
-      ).pipe(
-        Effect.mapError((error) => new WorkspaceError({ message: `git: ${error.message}` })),
-        // Closing the scope on timeout kills git, so a hung clone cannot hold the slot forever.
-        Effect.timeoutOrElse({
-          duration: settings.gitTimeout,
-          orElse: () =>
-            Effect.fail(
-              new WorkspaceError({
-                message: `git ${args[0] ?? ""} timed out after ${Duration.format(settings.gitTimeout)}`,
-              }),
-            ),
-        }),
-      );
+      const name = `git ${args[0] ?? ""}`;
+      const outcome = yield* runToCompletion({
+        command: "git",
+        args,
+        cwd,
+        env: { ...settings.baseEnv, GIT_TERMINAL_PROMPT: "0" },
+        timeout: settings.gitTimeout,
+        onFailure: (reason) => new WorkspaceError({ message: `${name}: ${reason}` }),
+      }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
       if (outcome.exitCode !== 0) {
         return yield* new WorkspaceError({
-          message: `git ${args[0] ?? ""} failed with exit code ${outcome.exitCode}: ${outcome.output.trim()}`,
+          message: `${name} failed with exit code ${outcome.exitCode}: ${`${outcome.stderr}${outcome.stdout}`.trim()}`,
         });
       }
     });
@@ -108,13 +80,13 @@ export const WorkspacesLive: Layer.Layer<
         `cloning ${automation.repo}${automation.ref === null ? "" : ` at ${automation.ref}`}`,
       );
       if (automation.ref === null) {
-        yield* git(["clone", "--depth", "1", automation.repo, "."], dir);
+        yield* git(["clone", "--depth", "1", "--", automation.repo, "."], dir);
       } else if (isCommitSha(automation.ref)) {
-        yield* git(["clone", automation.repo, "."], dir);
+        yield* git(["clone", "--", automation.repo, "."], dir);
         yield* git(["checkout", "--detach", automation.ref], dir);
       } else {
         yield* git(
-          ["clone", "--depth", "1", "--branch", automation.ref, automation.repo, "."],
+          ["clone", "--depth", "1", "--branch", automation.ref, "--", automation.repo, "."],
           dir,
         );
       }

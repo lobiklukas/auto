@@ -1,6 +1,6 @@
 import { NodeServices } from "@effect/platform-node";
 import { describe, expect, it } from "@effect/vitest";
-import { Effect, FileSystem, Layer, Path } from "effect";
+import { Duration, Effect, FileSystem, Layer, Path } from "effect";
 import { loadAutoConfig } from "./autoConfig.ts";
 import { ExecutorSettings } from "./settings.ts";
 import { testSettings } from "./testing.ts";
@@ -59,5 +59,24 @@ describe("loadAutoConfig", () => {
         /^invalid \.auto\/auto\.config\.js: /,
       );
     }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
+
+  it.live("kills a config that never finishes loading once the config timeout passes", () =>
+    Effect.gen(function* () {
+      const hanging = yield* repoWithConfig(
+        "auto.config.mjs",
+        'await new Promise(() => setInterval(() => {}, 1000));\nexport default { runtime: "process", run: "echo" };\n',
+      );
+      const error = yield* Effect.flip(loadAutoConfig(hanging.dir, ".auto"));
+      expect(error.message).toBe("could not load .auto/auto.config.mjs: timed out after 1s");
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.succeed(
+          ExecutorSettings,
+          ExecutorSettings.of(testSettings("/tmp", { configTimeout: Duration.seconds(1) })),
+        ).pipe(Layer.provideMerge(NodeServices.layer)),
+      ),
+    ),
   );
 });

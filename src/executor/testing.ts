@@ -193,6 +193,7 @@ export const testSettings = (
   logFlushInterval: Duration.millis(50),
   requestTimeout: Duration.seconds(5),
   gitTimeout: Duration.seconds(30),
+  configTimeout: Duration.seconds(30),
   baseEnv: { PATH: process.env["PATH"] ?? "/usr/bin:/bin" },
   ...overrides,
 });

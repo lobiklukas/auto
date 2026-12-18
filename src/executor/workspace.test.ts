@@ -101,6 +101,29 @@ describe("Workspaces", () => {
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
+  it.live("passes a repo that looks like an option to git as a repository, not an option", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "auto-work-" });
+      const workspaces = yield* Workspaces.pipe(
+        Effect.provide(
+          WorkspacesLive.pipe(Layer.provide(Layer.succeed(ExecutorSettings, testSettings(root)))),
+        ),
+      );
+      const repo = "--upload-pack=touch pwned.git";
+      const error = yield* workspaces
+        .prepare({
+          run: claimedRun({ repo }).run,
+          automation: automationFor(repo, null),
+          log: () => Effect.void,
+        })
+        .pipe(Effect.scoped, Effect.flip);
+      expect(error.message).toBe(
+        `git clone failed with exit code 128: fatal: repository '${repo}' does not exist`,
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
   it("tells git URLs from local paths", () => {
     expect(isGitRepo("https://github.com/a/b")).toBe(true);
     expect(isGitRepo("git@github.com:a/b.git")).toBe(true);

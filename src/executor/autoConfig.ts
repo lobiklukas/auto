@@ -8,8 +8,8 @@
  * secrets of the worker's runs are.
  */
 import { AutoConfig } from "@auto/sdk";
-import { Effect, FileSystem, Path, Schema, Stream } from "effect";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import { Effect, FileSystem, Path, Schema } from "effect";
+import { runToCompletion } from "./process.ts";
 import { ExecutorSettings } from "./settings.ts";
 
 export class AutoConfigError extends Schema.TaggedError<AutoConfigError>()("AutoConfigError", {
@@ -39,7 +39,6 @@ export const loadAutoConfig = Effect.fn("loadAutoConfig")(function* (
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const settings = yield* ExecutorSettings;
-  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const configDir = path.join(workdir, autoDir);
   const candidates = CONFIG_FILES.map((name) => path.join(configDir, name));
   const exists = yield* Effect.forEach(candidates, (candidate) =>
@@ -52,30 +51,14 @@ export const loadAutoConfig = Effect.fn("loadAutoConfig")(function* (
     });
   }
   const label = `${autoDir}/${path.basename(configPath)}`;
-  const loaded = yield* Effect.scoped(
-    Effect.gen(function* () {
-      const handle = yield* spawner.spawn(
-        ChildProcess.make("bun", ["--eval", LOADER, configPath], {
-          cwd: configDir,
-          env: settings.baseEnv,
-          extendEnv: false,
-        }),
-      );
-      const [stdout, stderr, exitCode] = yield* Effect.all(
-        [
-          handle.stdout.pipe(Stream.decodeText(), Stream.mkString),
-          handle.stderr.pipe(Stream.decodeText(), Stream.mkString),
-          handle.exitCode,
-        ],
-        { concurrency: "unbounded" },
-      );
-      return { stdout, stderr, exitCode: Number(exitCode) };
-    }),
-  ).pipe(
-    Effect.mapError(
-      (error) => new AutoConfigError({ message: `could not load ${label}: ${error.message}` }),
-    ),
-  );
+  const loaded = yield* runToCompletion({
+    command: "bun",
+    args: ["--eval", LOADER, configPath],
+    cwd: configDir,
+    env: settings.baseEnv,
+    timeout: settings.configTimeout,
+    onFailure: (reason) => new AutoConfigError({ message: `could not load ${label}: ${reason}` }),
+  });
   if (loaded.exitCode !== 0) {
     return yield* new AutoConfigError({
       message: `could not load ${label}: ${failureReason(loaded.stderr, loaded.exitCode)}`,

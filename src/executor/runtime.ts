@@ -7,6 +7,7 @@ import type { AutoConfig, Runtime } from "@auto/sdk";
 import { Context, Effect, Layer, Schema, type Scope, Stream } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import type { LogStream } from "../domain/Run.ts";
+import { FORCE_KILL_AFTER } from "./process.ts";
 
 export class RuntimeError extends Schema.TaggedError<RuntimeError>()("RuntimeError", {
   message: Schema.String,
@@ -43,9 +44,6 @@ export type RuntimesShape = {
 export class Runtimes extends Context.Service<Runtimes, RuntimesShape>()(
   "auto/executor/Runtimes",
 ) {}
-
-/** A grace period for SIGTERM before the process group gets SIGKILL. */
-const FORCE_KILL_AFTER = "5 seconds";
 
 const lines = (
   stream: Stream.Stream<Uint8Array, unknown>,

@@ -22,6 +22,8 @@ export type ExecutorSettingsShape = {
   readonly requestTimeout: Duration.Duration;
   /** The longest a git clone or checkout may take. */
   readonly gitTimeout: Duration.Duration;
+  /** The longest loading `auto.config` may take (it runs before the workflow's own timeout). */
+  readonly configTimeout: Duration.Duration;
   /** The env every workflow process starts from (the worker's own, without its `AUTO_*` settings). */
   readonly baseEnv: Readonly<Record<string, string>>;
 };

@@ -49,6 +49,7 @@ const SettingsLive = Layer.effect(
       logFlushInterval: Duration.millis(500),
       requestTimeout: Duration.seconds(10),
       gitTimeout: Duration.minutes(10),
+      configTimeout: Duration.minutes(1),
       baseEnv: baseEnv(),
     });
   }),
