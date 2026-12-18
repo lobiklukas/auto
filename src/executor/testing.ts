@@ -57,27 +57,37 @@ export const workflowRepo = Effect.fn("test.workflowRepo")(function* (
   return dir;
 });
 
-/** Runs a shell command (with a git identity) in `cwd`; dies on a non-zero exit. Answers its trimmed output. */
-export const sh = Effect.fn("test.sh")(function* (cwd: string, command: string) {
-  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  const handle = yield* spawner.spawn(
-    ChildProcess.make("sh", ["-c", command], {
-      cwd,
-      env: {
-        GIT_AUTHOR_NAME: "auto",
-        GIT_AUTHOR_EMAIL: "auto@example.com",
-        GIT_COMMITTER_NAME: "auto",
-        GIT_COMMITTER_EMAIL: "auto@example.com",
-      },
-    }),
-  );
-  const [output, exitCode] = yield* Effect.all(
-    [handle.all.pipe(Stream.decodeText(), Stream.mkString), handle.exitCode],
-    { concurrency: "unbounded" },
-  );
-  if (exitCode !== 0) return yield* Effect.die(new Error(`${command}: ${output}`));
-  return output.trim();
-}, Effect.scoped);
+/** Runs a shell command (with a git identity) in `cwd`; dies on a non-zero exit or after 30 s. Answers its trimmed output. */
+export const sh = Effect.fn("test.sh")(
+  function* (cwd: string, command: string) {
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const handle = yield* spawner.spawn(
+      ChildProcess.make("sh", ["-c", command], {
+        cwd,
+        env: {
+          GIT_AUTHOR_NAME: "auto",
+          GIT_AUTHOR_EMAIL: "auto@example.com",
+          GIT_COMMITTER_NAME: "auto",
+          GIT_COMMITTER_EMAIL: "auto@example.com",
+        },
+      }),
+    );
+    const [output, exitCode] = yield* Effect.all(
+      [handle.all.pipe(Stream.decodeText(), Stream.mkString), handle.exitCode],
+      { concurrency: "unbounded" },
+    );
+    if (exitCode !== 0) return yield* Effect.die(new Error(`${command}: ${output}`));
+    return output.trim();
+  },
+  Effect.scoped,
+  (effect, _cwd, command) =>
+    effect.pipe(
+      Effect.timeoutOrElse({
+        duration: "30 seconds",
+        orElse: () => Effect.die(new Error(`${command}: still running after 30 seconds`)),
+      }),
+    ),
+);
 
 /** A git repo with `version` = 1 on the branch `v1` and its sha, then `version` = 2 on main. */
 export const gitRepo = Effect.gen(function* () {
