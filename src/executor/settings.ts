@@ -55,7 +55,7 @@ export type WorkerProcess = {
 };
 
 /** The worker's own env minus its `AUTO_*` settings, so tokens never reach a workflow. */
-const baseEnvOf = (env: WorkerProcess["env"]): Record<string, string> => {
+export const baseEnvOf = (env: WorkerProcess["env"]): Record<string, string> => {
   const base: Record<string, string> = {};
   for (const [key, value] of Object.entries(env)) {
     if (value !== undefined && !key.startsWith("AUTO_")) base[key] = value;
