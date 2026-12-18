@@ -1,0 +1,130 @@
+import { describe, expect, it } from "@effect/vitest";
+import { Effect } from "effect";
+import type { AutomationInput } from "../domain/Automation.ts";
+import { Automations } from "./automations.ts";
+import { Deliveries } from "./deliveries.ts";
+import { Runs } from "./runs.ts";
+import { Secrets } from "./secrets.ts";
+import { testCore } from "./testing.ts";
+import type { HookRequest } from "./triggers/handler.ts";
+
+const request = (overrides: Partial<HookRequest> = {}): HookRequest => ({
+  headers: { "content-type": "application/json", "user-agent": "curl", cookie: "dropped" },
+  query: {},
+  rawBody: JSON.stringify({ name: "auto" }),
+  ...overrides,
+});
+
+const setup = (input: Partial<AutomationInput> = {}) =>
+  Effect.gen(function* () {
+    const automation = yield* (yield* Automations).create({
+      name: "hook",
+      repo: "examples/hello-auto",
+      ...input,
+    });
+    const deliveries = yield* Deliveries;
+    const receive = (hook: HookRequest = request()) =>
+      deliveries.receive({ automationId: automation.id, request: hook });
+    return { automation, deliveries, receive };
+  });
+
+describe("Deliveries", () => {
+  it.effect("records an http delivery, queues its run and keeps only allowlisted headers", () =>
+    Effect.gen(function* () {
+      const { automation, deliveries, receive } = yield* setup();
+      const { delivery, run } = yield* receive();
+      expect(delivery).toMatchObject({
+        automationId: automation.id,
+        source: "http",
+        status: "accepted",
+        reason: null,
+        headers: { "content-type": "application/json", "user-agent": "curl" },
+        body: { name: "auto" },
+        event: { name: "auto" },
+        dedupeKey: null,
+        runId: run?.id,
+      });
+      expect(run).toMatchObject({
+        status: "queued",
+        deliveryId: delivery.id,
+        event: { name: "auto" },
+      });
+      expect(yield* deliveries.get(delivery.id)).toEqual(delivery);
+      expect((yield* receive(request({ rawBody: "" }))).delivery.body).toEqual({});
+    }).pipe(Effect.provide(testCore())),
+  );
+
+  it.effect("checks the http token and records a rejected delivery without its body", () =>
+    Effect.gen(function* () {
+      yield* (yield* Secrets).create({ name: "HOOK_TOKEN", value: "letmein" });
+      const { deliveries, receive } = yield* setup({
+        trigger: { kind: "http", tokenSecret: "HOOK_TOKEN" },
+      });
+
+      const missing = yield* Effect.flip(receive());
+      expect(missing).toMatchObject({ _tag: "HookRejected", message: "token required" });
+      const wrong = yield* Effect.flip(receive(request({ query: { token: "nope" } })));
+      expect(wrong).toMatchObject({ _tag: "HookRejected", message: "invalid token" });
+      const rejected = yield* deliveries.list({ status: "rejected" });
+      expect(rejected.map((delivery) => delivery.reason).sort()).toEqual([
+        "invalid token (body of 15 bytes not stored)",
+        "token required (body of 15 bytes not stored)",
+      ]);
+      expect(rejected.every((delivery) => delivery.body === null && delivery.runId === null)).toBe(
+        true,
+      );
+
+      const byQuery = yield* receive(request({ query: { token: "letmein" } }));
+      expect(byQuery.delivery.status).toBe("accepted");
+      const byHeader = yield* receive(request({ headers: { "x-auto-token": "letmein" } }));
+      expect(byHeader.run).not.toBeNull();
+    }).pipe(Effect.provide(testCore())),
+  );
+
+  it.effect("ignores deliveries of a disabled automation and rejects non-JSON bodies", () =>
+    Effect.gen(function* () {
+      const disabled = yield* setup({ enabled: false });
+      const { delivery, run } = yield* disabled.receive();
+      expect(delivery).toMatchObject({ status: "ignored", reason: "automation is disabled" });
+      expect(run).toBeNull();
+
+      const enabled = yield* setup();
+      const error = yield* Effect.flip(enabled.receive(request({ rawBody: "{not json" })));
+      expect(error._tag).toBe("InvalidHookBody");
+      const [rejected] = yield* enabled.deliveries.list({
+        automationId: enabled.automation.id,
+        limit: 5,
+      });
+      expect(rejected?.reason).toBe("body is not valid JSON (body of 9 bytes not stored)");
+    }).pipe(Effect.provide(testCore())),
+  );
+
+  it.effect("rejects sentry deliveries until the sentry trigger is implemented", () =>
+    Effect.gen(function* () {
+      const secrets = yield* Secrets;
+      yield* secrets.create({ name: "SENTRY_CLIENT_SECRET", value: "c" });
+      yield* secrets.create({ name: "SENTRY_AUTH_TOKEN", value: "t" });
+      const { receive } = yield* setup({
+        trigger: {
+          kind: "sentry",
+          clientSecret: "SENTRY_CLIENT_SECRET",
+          authToken: "SENTRY_AUTH_TOKEN",
+          filters: { on: ["created"] },
+        },
+      });
+      expect((yield* Effect.flip(receive()))._tag).toBe("HookRejected");
+    }).pipe(Effect.provide(testCore())),
+  );
+
+  it.effect("replays a delivery from its stored body as a new delivery and run", () =>
+    Effect.gen(function* () {
+      const { deliveries, receive } = yield* setup({ dedupe: "none" });
+      const original = yield* receive();
+      const replayed = yield* deliveries.replay(original.delivery.id);
+      expect(replayed.id).not.toBe(original.delivery.id);
+      expect(replayed).toMatchObject({ status: "accepted", body: { name: "auto" } });
+      expect(replayed.runId).not.toBe(original.run?.id);
+      expect((yield* (yield* Runs).list({})).length).toBe(2);
+    }).pipe(Effect.provide(testCore())),
+  );
+});
