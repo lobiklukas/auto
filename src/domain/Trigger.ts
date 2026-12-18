@@ -8,6 +8,9 @@ import { SecretName } from "./Secret.ts";
 export const TriggerKind = Schema.Literals(["http", "sentry"]);
 export type TriggerKind = typeof TriggerKind.Type;
 
+/** The header an `http` hook's token may come in, instead of `?token=`. */
+export const TOKEN_HEADER = "x-auto-token";
+
 /** When `tokenSecret` is set, the request needs `?token=` or the `X-Auto-Token` header. */
 export const HttpTrigger = Schema.Struct({
   kind: Schema.Literal("http"),
