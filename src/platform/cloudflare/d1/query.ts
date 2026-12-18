@@ -41,6 +41,11 @@ export type D1Query<E> = {
     schema: S,
     rows: ReadonlyArray<unknown>,
   ) => Effect.Effect<ReadonlyArray<S["Type"]>, E>;
+  /** A value as its stored row (JSON columns as text, booleans as 0/1). */
+  readonly encode: <T, I>(
+    schema: Schema.ConstraintCodec<T, I, unknown, never>,
+    value: T,
+  ) => Effect.Effect<I, E>;
 };
 
 /** D1 calls whose failures (driver or decoding) become `onError(message)`. */
@@ -65,6 +70,10 @@ export const d1Query = <E>(raw: D1Client, onError: (message: string) => E): D1Qu
       ),
     decode,
     decodeAll: (schema, rows) => Effect.forEach(rows, (row) => decode(schema, row)),
+    encode: (schema, value) =>
+      Schema.encodeEffect(schema)(value).pipe(
+        Effect.mapError((issue) => onError(`unstorable value: ${issue.message}`)),
+      ),
   };
 };
 

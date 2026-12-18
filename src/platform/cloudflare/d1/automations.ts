@@ -24,67 +24,70 @@ export const AutomationRow = Schema.Struct({
 
 export const makeD1AutomationStore = (raw: D1Client): AutomationStoreShape => {
   const query = d1Query(raw, (message) => new AutomationStorageError({ message }));
-  const write = (sql: string, automation: Automation) =>
-    query
-      .run(
-        raw
-          .prepare(sql)
-          .bind(
-            automation.name,
-            automation.repo,
-            automation.ref,
-            automation.autoDir,
-            JSON.stringify(automation.env),
-            JSON.stringify(automation.secrets),
-            JSON.stringify(automation.trigger),
-            automation.concurrency,
-            automation.maxAttempts,
-            automation.dedupe,
-            automation.enabled ? 1 : 0,
-            automation.createdAt,
-            automation.updatedAt,
-            automation.id,
-          ),
-      )
-      .pipe(Effect.asVoid);
+  const write = Effect.fn("D1AutomationStore.write")(function* (
+    sql: string,
+    automation: Automation,
+  ) {
+    const row = yield* query.encode(AutomationRow, automation);
+    yield* query.run(
+      raw
+        .prepare(sql)
+        .bind(
+          row.name,
+          row.repo,
+          row.ref,
+          row.autoDir,
+          row.env,
+          row.secrets,
+          row.trigger,
+          row.concurrency,
+          row.maxAttempts,
+          row.dedupe,
+          row.enabled,
+          row.createdAt,
+          row.updatedAt,
+          row.id,
+        ),
+    );
+  });
 
   return AutomationStore.of({
-    insert: (automation) =>
+    insert: Effect.fn("D1AutomationStore.insert")((automation) =>
       write(
         "INSERT INTO automations (name, repo, ref, auto_dir, env, secrets, trigger, concurrency, max_attempts, dedupe, enabled, created_at, updated_at, id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         automation,
       ),
-    update: (automation) =>
+    ),
+    update: Effect.fn("D1AutomationStore.update")((automation) =>
       write(
         "UPDATE automations SET name = ?, repo = ?, ref = ?, auto_dir = ?, env = ?, secrets = ?, trigger = ?, concurrency = ?, max_attempts = ?, dedupe = ?, enabled = ?, created_at = ?, updated_at = ? WHERE id = ?",
         automation,
       ),
-    list: () =>
-      query
-        .all(
-          raw.prepare(
-            `SELECT ${AUTOMATION_COLUMNS} FROM automations ORDER BY created_at DESC, id DESC`,
-          ),
-        )
-        .pipe(Effect.flatMap((rows) => query.decodeAll(AutomationRow, rows))),
-    get: (id) =>
-      query
-        .first(raw.prepare(`SELECT ${AUTOMATION_COLUMNS} FROM automations WHERE id = ?`).bind(id))
-        .pipe(
-          Effect.flatMap((row) =>
-            row === null ? Effect.succeed(undefined) : query.decode(AutomationRow, row),
-          ),
+    ),
+    list: Effect.fn("D1AutomationStore.list")(function* () {
+      const rows = yield* query.all(
+        raw.prepare(
+          `SELECT ${AUTOMATION_COLUMNS} FROM automations ORDER BY created_at DESC, id DESC`,
         ),
-    remove: ({ id, finishedAt }) =>
-      query
-        .batch([
-          raw
-            .prepare(
-              "UPDATE runs SET status = 'cancelled', cancel_requested = 1, finished_at = ? WHERE automation_id = ? AND status = 'queued'",
-            )
-            .bind(finishedAt, id),
-          raw.prepare("DELETE FROM automations WHERE id = ? RETURNING id").bind(id),
-        ])
-        .pipe(Effect.map(([, deleted = []]) => deleted.length > 0)),
+      );
+      return yield* query.decodeAll(AutomationRow, rows);
+    }),
+    get: Effect.fn("D1AutomationStore.get")(function* (id) {
+      const row = yield* query.first(
+        raw.prepare(`SELECT ${AUTOMATION_COLUMNS} FROM automations WHERE id = ?`).bind(id),
+      );
+      return row === null ? undefined : yield* query.decode(AutomationRow, row);
+    }),
+    remove: Effect.fn("D1AutomationStore.remove")(function* ({ id, finishedAt }) {
+      const [, deleted = []] = yield* query.batch([
+        raw
+          .prepare(
+            "UPDATE runs SET status = 'cancelled', cancel_requested = 1, finished_at = ? WHERE automation_id = ? AND status = 'queued'",
+          )
+          .bind(finishedAt, id),
+        raw.prepare("DELETE FROM automations WHERE id = ? RETURNING id").bind(id),
+      ]);
+      return deleted.length > 0;
+    }),
   });
 };

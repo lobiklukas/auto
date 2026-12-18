@@ -8,7 +8,6 @@ import * as Schema from "effect/Schema";
 import {
   byQueueOrder,
   type ClaimedRow,
-  type EnqueueResult,
   LOST_AFTER_DELETE,
   LOST_WHILE_CANCELLING,
   RunStore,
@@ -72,125 +71,117 @@ export const makeD1RunStore = (raw: D1Client): RunStoreShape => {
     const row = rows?.[0];
     return row === undefined ? Effect.succeed(undefined) : query.decode(RunRow, row);
   };
-  const values = (run: Run) => [
-    run.id,
-    run.automationId,
-    run.deliveryId,
-    run.status,
-    JSON.stringify(run.event),
-    run.dedupeKey,
-    run.attempt,
-    run.maxAttempts,
-    run.cancelRequested ? 1 : 0,
-    run.workerId,
-    run.leaseExpiresAt,
-    run.exitCode,
-    run.error,
-    run.queuedAt,
-    run.startedAt,
-    run.finishedAt,
-  ];
+  /** The run's columns in `INSERT_COLUMNS` order. */
+  const values = Effect.fn("D1RunStore.values")(function* (run: Run) {
+    const row = yield* query.encode(RunRow, run);
+    return [
+      row.id,
+      row.automationId,
+      row.deliveryId,
+      row.status,
+      row.event,
+      row.dedupeKey,
+      row.attempt,
+      row.maxAttempts,
+      row.cancelRequested,
+      row.workerId,
+      row.leaseExpiresAt,
+      row.exitCode,
+      row.error,
+      row.queuedAt,
+      row.startedAt,
+      row.finishedAt,
+    ];
+  });
 
   return RunStore.of({
-    enqueue: (run, dedupeStatuses) => {
+    enqueue: Effect.fn("D1RunStore.enqueue")(function* (run, dedupeStatuses) {
+      const columns = yield* values(run);
       const insert = `INSERT INTO runs (${INSERT_COLUMNS}) SELECT ${placeholders(16)} WHERE ${AUTOMATION_EXISTS}`;
       if (run.dedupeKey === null || dedupeStatuses.length === 0) {
-        return query
-          .run(raw.prepare(insert).bind(...values(run), run.automationId))
-          .pipe(
-            Effect.map((changes): EnqueueResult | undefined =>
-              changes > 0 ? { run, duplicate: false } : undefined,
-            ),
-          );
+        const changes = yield* query.run(raw.prepare(insert).bind(...columns, run.automationId));
+        return changes > 0 ? { run, duplicate: false } : undefined;
       }
       const match = `automation_id = ? AND dedupe_key = ? AND status IN (${placeholders(dedupeStatuses.length)})`;
       const matchValues = [run.automationId, run.dedupeKey, ...dedupeStatuses];
-      return query
-        .batch([
-          raw
-            .prepare(`${insert} AND NOT EXISTS (SELECT 1 FROM runs WHERE ${match}) RETURNING id`)
-            .bind(...values(run), run.automationId, ...matchValues),
-          raw
-            .prepare(
-              `SELECT ${COLUMNS} FROM runs WHERE ${match} AND ${AUTOMATION_EXISTS} ORDER BY queued_at, id LIMIT 1`,
+      const [inserted = [], existing] = yield* query.batch([
+        raw
+          .prepare(`${insert} AND NOT EXISTS (SELECT 1 FROM runs WHERE ${match}) RETURNING id`)
+          .bind(...columns, run.automationId, ...matchValues),
+        raw
+          .prepare(
+            `SELECT ${COLUMNS} FROM runs WHERE ${match} AND ${AUTOMATION_EXISTS} ORDER BY queued_at, id LIMIT 1`,
+          )
+          .bind(...matchValues, run.automationId),
+      ]);
+      if (inserted.length > 0) return { run, duplicate: false };
+      const found = yield* decodeFirst(existing);
+      return found === undefined ? undefined : { run: found, duplicate: true };
+    }),
+    get: Effect.fn("D1RunStore.get")(function* (id) {
+      return yield* decodeFirst(
+        yield* query.all(raw.prepare(`SELECT ${COLUMNS} FROM runs WHERE id = ?`).bind(id)),
+      );
+    }),
+    list: Effect.fn("D1RunStore.list")(function* ({ automationId, status, limit }) {
+      const rows = yield* query.all(
+        raw
+          .prepare(
+            `SELECT ${COLUMNS} FROM runs WHERE (?1 IS NULL OR automation_id = ?1) AND (?2 IS NULL OR status = ?2) ORDER BY queued_at DESC, id DESC LIMIT ?3`,
+          )
+          .bind(automationId ?? null, status ?? null, limit),
+      );
+      return yield* decodeAll(rows);
+    }),
+    claim: Effect.fn("D1RunStore.claim")(function* ({ workerId, slots, now, leaseExpiresAt }) {
+      const [runRows = [], automationRows = []] = yield* query.batch([
+        raw.prepare(CLAIM).bind(workerId, leaseExpiresAt, now, slots),
+        raw.prepare(CLAIMED_AUTOMATIONS).bind(workerId),
+      ]);
+      const runs = yield* decodeAll(runRows);
+      const automations = yield* query.decodeAll(AutomationRow, automationRows);
+      const byId = new Map(automations.map((automation) => [automation.id, automation]));
+      return yield* Effect.forEach([...runs].sort(byQueueOrder), (run) => {
+        const automation = byId.get(run.automationId);
+        return automation === undefined
+          ? Effect.fail(
+              new RunStorageError({ message: `claimed ${run.id} without its automation` }),
             )
-            .bind(...matchValues, run.automationId),
-        ])
-        .pipe(
-          Effect.flatMap(
-            ([inserted = [], existing]): Effect.Effect<
-              EnqueueResult | undefined,
-              RunStorageError
-            > =>
-              inserted.length > 0
-                ? Effect.succeed({ run, duplicate: false })
-                : decodeFirst(existing).pipe(
-                    Effect.map((found) =>
-                      found === undefined ? undefined : { run: found, duplicate: true },
-                    ),
-                  ),
-          ),
-        );
-    },
-    get: (id) =>
-      query
-        .all(raw.prepare(`SELECT ${COLUMNS} FROM runs WHERE id = ?`).bind(id))
-        .pipe(Effect.flatMap(decodeFirst)),
-    list: ({ automationId, status, limit }) =>
-      query
-        .all(
-          raw
-            .prepare(
-              `SELECT ${COLUMNS} FROM runs WHERE (?1 IS NULL OR automation_id = ?1) AND (?2 IS NULL OR status = ?2) ORDER BY queued_at DESC, id DESC LIMIT ?3`,
-            )
-            .bind(automationId ?? null, status ?? null, limit),
-        )
-        .pipe(Effect.flatMap(decodeAll)),
-    claim: ({ workerId, slots, now, leaseExpiresAt }) =>
-      query
-        .batch([
-          raw.prepare(CLAIM).bind(workerId, leaseExpiresAt, now, slots),
-          raw.prepare(CLAIMED_AUTOMATIONS).bind(workerId),
-        ])
-        .pipe(
-          Effect.flatMap(([runRows = [], automationRows = []]) =>
-            Effect.all([decodeAll(runRows), query.decodeAll(AutomationRow, automationRows)]),
-          ),
-          Effect.flatMap(([runs, automations]) => {
-            const byId = new Map(automations.map((automation) => [automation.id, automation]));
-            return Effect.forEach([...runs].sort(byQueueOrder), (run) => {
-              const automation = byId.get(run.automationId);
-              return automation === undefined
-                ? Effect.fail(
-                    new RunStorageError({ message: `claimed ${run.id} without its automation` }),
-                  )
-                : Effect.succeed<ClaimedRow>({ run, automation });
-            });
-          }),
-        ),
-    heartbeat: ({ id, workerId, leaseExpiresAt }) =>
-      query
-        .all(
+          : Effect.succeed<ClaimedRow>({ run, automation });
+      });
+    }),
+    heartbeat: Effect.fn("D1RunStore.heartbeat")(function* ({ id, workerId, leaseExpiresAt }) {
+      return yield* decodeFirst(
+        yield* query.all(
           raw
             .prepare(
               `UPDATE runs SET lease_expires_at = ? WHERE id = ? AND status = 'running' AND worker_id = ? RETURNING ${COLUMNS}`,
             )
             .bind(leaseExpiresAt, id, workerId),
-        )
-        .pipe(Effect.flatMap(decodeFirst)),
-    finish: ({ id, workerId, status, exitCode, error, finishedAt }) =>
-      query
-        .all(
+        ),
+      );
+    }),
+    finish: Effect.fn("D1RunStore.finish")(function* ({
+      id,
+      workerId,
+      status,
+      exitCode,
+      error,
+      finishedAt,
+    }) {
+      return yield* decodeFirst(
+        yield* query.all(
           raw
             .prepare(
               `UPDATE runs SET status = ?, exit_code = ?, error = ?, finished_at = ?, lease_expires_at = NULL WHERE id = ? AND status = 'running' AND worker_id = ? RETURNING ${COLUMNS}`,
             )
             .bind(status, exitCode, error, finishedAt, id, workerId),
-        )
-        .pipe(Effect.flatMap(decodeFirst)),
-    cancel: ({ id, finishedAt }) =>
-      query
-        .all(
+        ),
+      );
+    }),
+    cancel: Effect.fn("D1RunStore.cancel")(function* ({ id, finishedAt }) {
+      return yield* decodeFirst(
+        yield* query.all(
           raw
             .prepare(
               `UPDATE runs SET
@@ -200,42 +191,39 @@ export const makeD1RunStore = (raw: D1Client): RunStoreShape => {
                WHERE id = ? RETURNING ${COLUMNS}`,
             )
             .bind(finishedAt, id),
-        )
-        .pipe(Effect.flatMap(decodeFirst)),
-    expireLeases: (now) =>
-      query
-        .batch([
-          raw
-            .prepare(
-              `UPDATE runs SET status = 'cancelled', finished_at = ?1, worker_id = NULL, lease_expires_at = NULL,
-                 error = CASE WHEN cancel_requested = 1 THEN ?2 ELSE ?3 END, cancel_requested = 1
-               WHERE ${LEASE_ENDED}
-                 AND (cancel_requested = 1 OR automation_id NOT IN (SELECT id FROM automations))
-               RETURNING ${COLUMNS}`,
-            )
-            .bind(now, LOST_WHILE_CANCELLING, LOST_AFTER_DELETE),
-          raw
-            .prepare(
-              `UPDATE runs SET status = 'interrupted', finished_at = ?1, worker_id = NULL, lease_expires_at = NULL,
-                 error = 'worker lost after ' || attempt || ' of ' || max_attempts || ' attempts'
-               WHERE ${LEASE_ENDED} AND attempt >= max_attempts RETURNING ${COLUMNS}`,
-            )
-            .bind(now),
-          raw
-            .prepare(
-              `UPDATE runs SET status = 'queued', worker_id = NULL, lease_expires_at = NULL
-               WHERE ${LEASE_ENDED} RETURNING ${COLUMNS}`,
-            )
-            .bind(now),
-        ])
-        .pipe(
-          Effect.flatMap(([cancelled = [], interrupted = [], requeued = []]) =>
-            Effect.all({
-              cancelled: decodeAll(cancelled),
-              interrupted: decodeAll(interrupted),
-              requeued: decodeAll(requeued),
-            }),
-          ),
         ),
+      );
+    }),
+    expireLeases: Effect.fn("D1RunStore.expireLeases")(function* (now) {
+      const [cancelled = [], interrupted = [], requeued = []] = yield* query.batch([
+        raw
+          .prepare(
+            `UPDATE runs SET status = 'cancelled', finished_at = ?1, worker_id = NULL, lease_expires_at = NULL,
+               error = CASE WHEN cancel_requested = 1 THEN ?2 ELSE ?3 END, cancel_requested = 1
+             WHERE ${LEASE_ENDED}
+               AND (cancel_requested = 1 OR automation_id NOT IN (SELECT id FROM automations))
+             RETURNING ${COLUMNS}`,
+          )
+          .bind(now, LOST_WHILE_CANCELLING, LOST_AFTER_DELETE),
+        raw
+          .prepare(
+            `UPDATE runs SET status = 'interrupted', finished_at = ?1, worker_id = NULL, lease_expires_at = NULL,
+               error = 'worker lost after ' || attempt || ' of ' || max_attempts || ' attempts'
+             WHERE ${LEASE_ENDED} AND attempt >= max_attempts RETURNING ${COLUMNS}`,
+          )
+          .bind(now),
+        raw
+          .prepare(
+            `UPDATE runs SET status = 'queued', worker_id = NULL, lease_expires_at = NULL
+             WHERE ${LEASE_ENDED} RETURNING ${COLUMNS}`,
+          )
+          .bind(now),
+      ]);
+      return {
+        cancelled: yield* decodeAll(cancelled),
+        interrupted: yield* decodeAll(interrupted),
+        requeued: yield* decodeAll(requeued),
+      };
+    }),
   });
 };
