@@ -1,73 +1,31 @@
 /**
- * A `D1Client` over an in-memory `node:sqlite` database with the repository's
- * migrations applied, so the D1 stores' SQL runs for real in the unit tests.
- * D1 is SQLite; like D1, a batch is one transaction and booleans bind as 0/1.
+ * Store test support: the D1 stores over the production SQLite driver, on a
+ * fresh file in a temporary directory with `migrations/` applied at "boot".
  */
-import { readdirSync, readFileSync } from "node:fs";
-import { DatabaseSync, type SQLInputValue } from "node:sqlite";
-import type { D1Client, D1Statement } from "./query.ts";
+import { NodeServices } from "@effect/platform-node";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
+import type { Stores } from "../../core/stores.ts";
+import { d1Stores } from "./index.ts";
+import { openMigratedSqlite } from "./migrations.ts";
+import { sqliteD1Client } from "./sqlite.ts";
 
-const MIGRATIONS_DIR = new URL("../../../migrations/", import.meta.url);
+/** A database file path in a temporary directory removed with the scope. */
+export const temporaryDatabasePath = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const dir = yield* fs.makeTempDirectoryScoped({ prefix: "auto-sqlite-" });
+  return path.join(dir, "auto.db");
+});
 
-/** The `.sql` files of `migrations/`, in the order they apply. */
-export const migrationFiles = (): ReadonlyArray<string> =>
-  readdirSync(MIGRATIONS_DIR)
-    .filter((name) => name.endsWith(".sql"))
-    .sort();
+/** A migrated database file and its `D1Client`, removed with the scope. */
+export const migratedSqlite = Effect.gen(function* () {
+  const { db } = yield* openMigratedSqlite(yield* temporaryDatabasePath);
+  return { db, client: sqliteD1Client(db) };
+}).pipe(Effect.provide(NodeServices.layer), Effect.orDie);
 
-export const migrationSql = (name: string): string =>
-  readFileSync(new URL(name, MIGRATIONS_DIR), "utf8");
-
-const sqlValue = (value: unknown): SQLInputValue => {
-  if (value === null || typeof value === "string" || typeof value === "number") return value;
-  if (typeof value === "boolean") return value ? 1 : 0;
-  throw new TypeError(`D1 cannot bind a value of type ${typeof value}`);
-};
-
-/** How each statement this module made reads its rows synchronously, for `batch`. */
-const readers = new WeakMap<D1Statement, () => ReadonlyArray<unknown>>();
-
-const statement = (
-  db: DatabaseSync,
-  sql: string,
-  values: ReadonlyArray<SQLInputValue>,
-): D1Statement => {
-  const rows = (): ReadonlyArray<unknown> =>
-    db
-      .prepare(sql)
-      .all(...values)
-      .map((row) => ({ ...row }));
-  const self: D1Statement = {
-    bind: (...next) => statement(db, sql, next.map(sqlValue)),
-    all: async () => ({ results: rows() }),
-    first: async () => rows()[0] ?? null,
-    run: async () => ({ meta: { changes: Number(db.prepare(sql).run(...values).changes) } }),
-  };
-  readers.set(self, rows);
-  return self;
-};
-
-/** A fresh database; `batch` runs synchronously, so no other statement can interleave. */
-export const sqliteD1 = (options: { readonly migrations?: ReadonlyArray<string> } = {}) => {
-  const db = new DatabaseSync(":memory:");
-  for (const name of options.migrations ?? migrationFiles()) db.exec(migrationSql(name));
-  const client: D1Client = {
-    prepare: (sql) => statement(db, sql, []),
-    batch: async (statements) => {
-      db.exec("BEGIN");
-      try {
-        const results = statements.map((each) => {
-          const read = readers.get(each);
-          if (read === undefined) throw new TypeError("not a statement of this database");
-          return { results: read() };
-        });
-        db.exec("COMMIT");
-        return results;
-      } catch (error) {
-        db.exec("ROLLBACK");
-        throw error;
-      }
-    },
-  };
-  return { client, db };
-};
+export const sqliteTestStores: Layer.Layer<Stores> = Layer.unwrap(
+  Effect.map(migratedSqlite, ({ client }) => d1Stores(client)),
+);

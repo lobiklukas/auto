@@ -4,7 +4,7 @@ import { Automation } from "../../domain/Automation.ts";
 import { Delivery } from "../../domain/Delivery.ts";
 import { makeD1AutomationStore } from "./automations.ts";
 import { makeD1DeliveryStore } from "./deliveries.ts";
-import { sqliteD1 } from "./testing.ts";
+import { migratedSqlite } from "./testing.ts";
 
 const automation = Schema.decodeUnknownSync(Automation)({
   id: "aut_00000000000000000000000001",
@@ -41,7 +41,7 @@ const delivery = Schema.decodeUnknownSync(Delivery)({
 describe("D1 rows", () => {
   it.effect("store an automation's JSON columns and flag as its row schema encodes them", () =>
     Effect.gen(function* () {
-      const { client, db } = sqliteD1();
+      const { client, db } = yield* migratedSqlite;
       const store = makeD1AutomationStore(client);
       yield* store.insert(automation);
       expect(yield* store.get(automation.id)).toEqual(automation);
@@ -59,7 +59,7 @@ describe("D1 rows", () => {
 
   it.effect("store a delivery's headers, body and event as JSON and read them back", () =>
     Effect.gen(function* () {
-      const { client } = sqliteD1();
+      const { client } = yield* migratedSqlite;
       yield* makeD1AutomationStore(client).insert(automation);
       const store = makeD1DeliveryStore(client);
       yield* store.insert(delivery);

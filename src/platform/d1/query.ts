@@ -5,7 +5,7 @@ import { messageOf } from "../../core/errorMessage.ts";
 
 /**
  * The part of D1's API the stores use. A Workers `D1Database` satisfies it, and
- * so does the SQLite stand-in the store tests run against.
+ * so does `sqliteD1Client` (`sqlite.ts`), which the self-hosted server and the tests use.
  */
 export type D1Statement = {
   bind(...values: unknown[]): D1Statement;
