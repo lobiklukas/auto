@@ -31,6 +31,9 @@ export class Workspaces extends Context.Service<Workspaces, WorkspacesShape>()(
 export const isGitRepo = (repo: string): boolean =>
   /^(https?:\/\/|git@|ssh:\/\/|file:\/\/)/.test(repo) || repo.endsWith(".git");
 
+/** `git clone --branch` takes a branch or tag; a commit needs a full clone and a checkout. */
+const isCommitSha = (ref: string): boolean => /^[0-9a-f]{7,40}$/i.test(ref);
+
 export const WorkspacesLive: Layer.Layer<
   Workspaces,
   never,
@@ -84,9 +87,14 @@ export const WorkspacesLive: Layer.Layer<
       );
       if (automation.ref === null) {
         yield* git(["clone", "--depth", "1", automation.repo, "."], dir);
-      } else {
+      } else if (isCommitSha(automation.ref)) {
         yield* git(["clone", automation.repo, "."], dir);
         yield* git(["checkout", "--detach", automation.ref], dir);
+      } else {
+        yield* git(
+          ["clone", "--depth", "1", "--branch", automation.ref, automation.repo, "."],
+          dir,
+        );
       }
       return { dir };
     });

@@ -1,0 +1,239 @@
+import { NodeServices } from "@effect/platform-node";
+import { describe, expect, it } from "@effect/vitest";
+import { Effect, FileSystem, Path } from "effect";
+import type { ClaimedRun } from "../domain/Executor.ts";
+import { executeRun } from "./execute.ts";
+import {
+  claimedRun,
+  executorLayer,
+  fakeExecutorClient,
+  finishes,
+  type HeartbeatReply,
+  shippedText,
+  TEST_API_URL,
+  TEST_PORT_RANGE_START,
+  testSettings,
+  workflowRepo,
+} from "./testing.ts";
+
+const tempRoot = Effect.flatMap(FileSystem.FileSystem, (fs) =>
+  fs.makeTempDirectoryScoped({ prefix: "auto-executor-" }),
+);
+
+/** Runs one claimed run through the real workspace and process runtime; returns the client's calls. */
+const execute = (
+  claimed: ClaimedRun,
+  options: {
+    readonly slot?: number;
+    readonly root?: string;
+    readonly heartbeat?: (beat: number) => HeartbeatReply;
+  } = {},
+) =>
+  Effect.gen(function* () {
+    const root = options.root ?? (yield* tempRoot);
+    const client = yield* fakeExecutorClient(
+      options.heartbeat === undefined ? {} : { heartbeat: options.heartbeat },
+    );
+    yield* executeRun(claimed, options.slot ?? 0).pipe(
+      Effect.provide(executorLayer(testSettings(root), client.layer)),
+    );
+    return yield* client.calls;
+  });
+
+const envLines = (stdout: string): Record<string, string> =>
+  Object.fromEntries(
+    stdout
+      .split("\n")
+      .filter((line) => line.includes("="))
+      .map((line) => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)]),
+  );
+
+const isAlive = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+describe("executeRun", () => {
+  it.live("runs the workflow with the env contract and reports success", () =>
+    Effect.gen(function* () {
+      const repo = yield* workflowRepo({
+        run: "env | grep -E '^(AUTO_|GREETING=|API_KEY=|PATH=)' | sort",
+      });
+      const claimed = claimedRun({
+        repo,
+        event: { name: "auto" },
+        env: [{ key: "GREETING", value: "hola" }],
+        secrets: [{ env: "API_KEY", value: "k-123" }],
+      });
+      const calls = yield* execute(claimed, { slot: 2 });
+
+      const env = envLines(shippedText(calls, "stdout"));
+      const path = yield* Path.Path;
+      expect(env).toMatchObject({
+        AUTO_EVENT: JSON.stringify({ name: "auto" }),
+        AUTO_RUN_ID: claimed.run.id,
+        AUTO_AUTOMATION_ID: claimed.automation.id,
+        AUTO_AUTOMATION_NAME: "test automation",
+        AUTO_WORKDIR: repo,
+        AUTO_AUTO_DIR: ".auto",
+        AUTO_RUNTIME: "process",
+        AUTO_ATTEMPT: "1",
+        AUTO_PORT_BASE: String(TEST_PORT_RANGE_START + 200),
+        AUTO_URL: TEST_API_URL,
+        GREETING: "hola",
+      });
+      expect(path.basename(env["AUTO_STATE_DIR"] ?? "")).toBe(claimed.run.id);
+      expect(env["PATH"]).toBeDefined();
+      expect(Object.keys(env).filter((key) => key.startsWith("AUTO_"))).toHaveLength(11);
+      // The secret value reaches the process but never the logs.
+      expect(env["API_KEY"]).toBe("***");
+      expect(finishes(calls).map((call) => call.outcome)).toEqual([
+        { status: "succeeded", exitCode: 0, error: null },
+      ]);
+      expect(shippedText(calls, "system")).toContain("run: env");
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("streams output while the workflow runs, stdout and stderr apart", () =>
+    Effect.gen(function* () {
+      const repo = yield* workflowRepo({ run: "echo first; echo oops >&2; sleep 1; echo second" });
+      const calls = yield* execute(claimedRun({ repo }));
+
+      const logCalls = calls.filter((call) => call._tag === "Logs");
+      const indexOf = (text: string) =>
+        logCalls.findIndex((call) =>
+          call.chunks.some((chunk) => chunk.stream === "stdout" && chunk.text.includes(text)),
+        );
+      expect(indexOf("first")).toBeGreaterThanOrEqual(0);
+      expect(indexOf("first")).toBeLessThan(indexOf("second"));
+      expect(shippedText(calls, "stdout")).toBe("first\nsecond\n");
+      expect(shippedText(calls, "stderr")).toBe("oops\n");
+      expect(calls.at(-1)?._tag).toBe("Finish");
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("masks every secret value, including each line of a multi-line one", () =>
+    Effect.gen(function* () {
+      const repo = yield* workflowRepo({
+        run: 'echo "token=$TOKEN"; echo "$TOKEN" >&2; echo "$CERT"',
+      });
+      const calls = yield* execute(
+        claimedRun({
+          repo,
+          secrets: [
+            { env: "TOKEN", value: "tok-secret-1" },
+            { env: "CERT", value: "line-one\nline-two" },
+          ],
+        }),
+      );
+      const all = `${shippedText(calls, "stdout")}${shippedText(calls, "stderr")}`;
+      expect(all).not.toContain("tok-secret-1");
+      expect(all).not.toContain("line-one");
+      expect(all).not.toContain("line-two");
+      expect(shippedText(calls, "stdout")).toBe("token=***\n***\n***\n");
+      expect(shippedText(calls, "stderr")).toBe("***\n");
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("reports a non-zero exit and a failed setup as failed runs", () =>
+    Effect.gen(function* () {
+      const failing = yield* workflowRepo({ run: "echo bad; exit 4" });
+      const failed = yield* execute(claimedRun({ repo: failing }));
+      expect(finishes(failed).map((call) => call.outcome)).toEqual([
+        { status: "failed", exitCode: 4, error: "workflow exited with code 4" },
+      ]);
+
+      const badSetup = yield* workflowRepo({ setup: "exit 3", run: "echo never" });
+      const setupFailed = yield* execute(claimedRun({ repo: badSetup }));
+      expect(finishes(setupFailed).map((call) => call.outcome)).toEqual([
+        { status: "failed", exitCode: 3, error: "setup exited with code 3" },
+      ]);
+      expect(shippedText(setupFailed, "stdout")).not.toContain("never");
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("fails a run whose repo has no auto.config", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const empty = yield* fs.makeTempDirectoryScoped({ prefix: "auto-empty-" });
+      const calls = yield* execute(claimedRun({ repo: empty }));
+      const [finish] = finishes(calls);
+      expect(finish?.outcome.status).toBe("failed");
+      expect(finish?.outcome.error).toContain("no auto.config.ts");
+      expect(shippedText(calls, "system")).toContain("no auto.config.ts");
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("stops the workflow at its timeout", () =>
+    Effect.gen(function* () {
+      const repo = yield* workflowRepo({ run: "echo $$ > pid; exec sleep 30", timeout: "500ms" });
+      const started = Date.now();
+      const calls = yield* execute(claimedRun({ repo }));
+      expect(Date.now() - started).toBeLessThan(10_000);
+      expect(finishes(calls).map((call) => call.outcome)).toEqual([
+        { status: "failed", exitCode: null, error: "workflow timed out after 500ms" },
+      ]);
+      const fs = yield* FileSystem.FileSystem;
+      const pid = Number((yield* fs.readFileString(`${repo}/pid`)).trim());
+      expect(isAlive(pid)).toBe(false);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("kills the process and finishes cancelled when a cancel is requested", () =>
+    Effect.gen(function* () {
+      const repo = yield* workflowRepo({ run: "echo $$ > pid; echo started; exec sleep 30" });
+      const started = Date.now();
+      const calls = yield* execute(claimedRun({ repo, leaseMs: 300 }), {
+        heartbeat: (beat) => (beat >= 3 ? "cancel" : "ok"),
+      });
+      expect(Date.now() - started).toBeLessThan(10_000);
+      expect(finishes(calls).map((call) => call.outcome)).toEqual([
+        { status: "cancelled", exitCode: null, error: null },
+      ]);
+      expect(shippedText(calls, "stdout")).toBe("started\n");
+      expect(shippedText(calls, "system")).toContain("cancelled on request");
+      const fs = yield* FileSystem.FileSystem;
+      const pid = Number((yield* fs.readFileString(`${repo}/pid`)).trim());
+      expect(isAlive(pid)).toBe(false);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("stops without reporting when the lease is lost", () =>
+    Effect.gen(function* () {
+      const repo = yield* workflowRepo({ run: "exec sleep 30" });
+      const calls = yield* execute(claimedRun({ repo, leaseMs: 300 }), {
+        heartbeat: (beat) => (beat >= 2 ? "lost" : "ok"),
+      });
+      expect(finishes(calls)).toEqual([]);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("keeps AUTO_STATE_DIR across attempts of a run, and apart between runs", () =>
+    Effect.gen(function* () {
+      const root = yield* tempRoot;
+      const repo = yield* workflowRepo({
+        run: [
+          'n=$(cat "$AUTO_STATE_DIR/count" 2>/dev/null || echo 0)',
+          "n=$((n + 1))",
+          'echo "$n" > "$AUTO_STATE_DIR/count"',
+          'echo "count=$n attempt=$AUTO_ATTEMPT"',
+        ].join("; "),
+      });
+      const first = yield* execute(claimedRun({ repo, attempt: 1 }), { root });
+      expect(shippedText(first, "stdout")).toBe("count=1 attempt=1\n");
+
+      const resumed = yield* execute(claimedRun({ repo, attempt: 2 }), { root });
+      expect(shippedText(resumed, "stdout")).toBe("count=2 attempt=2\n");
+      expect(shippedText(resumed, "system")).toContain("attempt 2: resuming");
+
+      const other = yield* execute(claimedRun({ repo, runId: "run_0000000000000000000000000b" }), {
+        root,
+      });
+      expect(shippedText(other, "stdout")).toBe("count=1 attempt=1\n");
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+});
