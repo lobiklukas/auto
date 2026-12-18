@@ -131,6 +131,11 @@ describe("Automations", () => {
       });
       yield* automations.remove(created.id);
       expect((yield* runs.get(run.id)).status).toBe("cancelled");
+      // A hook that loaded the automation before the delete cannot queue a run after it.
+      const late = yield* Effect.flip(
+        runs.enqueue({ automation: created, event: {}, dedupeKey: null, deliveryId: null }),
+      );
+      expect(late).toMatchObject({ _tag: "AutomationNotFound", id: created.id });
       expect((yield* Effect.flip(automations.get(created.id)))._tag).toBe("AutomationNotFound");
       expect((yield* Effect.flip(automations.remove(created.id)))._tag).toBe("AutomationNotFound");
     }).pipe(Effect.provide(testCore())),

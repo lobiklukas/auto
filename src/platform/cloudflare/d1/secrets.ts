@@ -30,21 +30,14 @@ export const makeD1SecretStore = (raw: D1Client): SecretStoreShape => {
             ),
         )
         .pipe(Effect.map((changes) => changes > 0)),
-    update: (secret) =>
+    update: (change) =>
       query
         .run(
           raw
             .prepare(
-              "UPDATE secrets SET description = ?, ciphertext = ?, iv = ?, updated_at = ?, last_used_at = ? WHERE id = ?",
+              "UPDATE secrets SET description = ?, ciphertext = ?, iv = ?, updated_at = ? WHERE id = ?",
             )
-            .bind(
-              secret.description,
-              secret.ciphertext,
-              secret.iv,
-              secret.updatedAt,
-              secret.lastUsedAt,
-              secret.id,
-            ),
+            .bind(change.description, change.ciphertext, change.iv, change.updatedAt, change.id),
         )
         .pipe(Effect.asVoid),
     list: () =>

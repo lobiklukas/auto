@@ -1,12 +1,14 @@
 import { describe, expect, it } from "@effect/vitest";
-import { Effect } from "effect";
+import { Effect, Layer } from "effect";
 import type { AutomationInput } from "../domain/Automation.ts";
 import { Automations } from "./automations.ts";
-import { Deliveries } from "./deliveries.ts";
+import { Deliveries, DeliveriesLive } from "./deliveries.ts";
 import { Runs } from "./runs.ts";
 import { Secrets } from "./secrets.ts";
+import { AutomationStore } from "./stores.ts";
 import { testCore } from "./testing.ts";
-import type { HookRequest } from "./triggers/handler.ts";
+import { type HookRequest, TriggerHandlers } from "./triggers/handler.ts";
+import { makeSentryTriggerHandler } from "./triggers/sentry.ts";
 
 const request = (overrides: Partial<HookRequest> = {}): HookRequest => ({
   headers: { "content-type": "application/json", "user-agent": "curl", cookie: "dropped" },
@@ -14,6 +16,38 @@ const request = (overrides: Partial<HookRequest> = {}): HookRequest => ({
   rawBody: JSON.stringify({ name: "auto" }),
   ...overrides,
 });
+
+const core = testCore();
+
+/** Deliveries whose http evaluation first deletes the automation, as a concurrent DELETE could. */
+const deletingDeliveries = Layer.fresh(DeliveriesLive).pipe(
+  Layer.provide(
+    Layer.effect(
+      TriggerHandlers,
+      Effect.gen(function* () {
+        const store = yield* AutomationStore;
+        return TriggerHandlers.of({
+          http: {
+            evaluation: "sync",
+            verify: () => Effect.void,
+            evaluate: ({ automation, delivery }) =>
+              store
+                .remove({ id: automation.id, finishedAt: delivery.receivedAt })
+                .pipe(
+                  Effect.orDie,
+                  Effect.as({ _tag: "Accept", event: delivery.body, dedupeKey: null } as const),
+                ),
+          },
+          sentry: yield* makeSentryTriggerHandler,
+        });
+      }),
+    ),
+  ),
+  Layer.provide(core),
+);
+
+/** The core over shared stores (`core` is built once), with `deletingDeliveries` replacing Deliveries. */
+const deletedWhileEvaluating = Layer.merge(core, deletingDeliveries);
 
 const setup = (input: Partial<AutomationInput> = {}) =>
   Effect.gen(function* () {
@@ -101,6 +135,21 @@ describe("Deliveries", () => {
       });
       expect(rejected?.reason).toBe("body is not valid JSON (body of 9 bytes not stored)");
     }).pipe(Effect.provide(testCore())),
+  );
+
+  it.effect("ignores a delivery whose automation is deleted before its run is queued", () =>
+    Effect.gen(function* () {
+      const { deliveries, receive } = yield* setup();
+      const { delivery, run } = yield* receive();
+      expect(run).toBeNull();
+      expect(delivery).toMatchObject({
+        status: "ignored",
+        reason: "automation was deleted",
+        runId: null,
+      });
+      expect(yield* deliveries.get(delivery.id)).toEqual(delivery);
+      expect(yield* (yield* Runs).list({})).toEqual([]);
+    }).pipe(Effect.provide(deletedWhileEvaluating)),
   );
 
   it.effect("rejects sentry deliveries until the sentry trigger is implemented", () =>

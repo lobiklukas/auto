@@ -7,10 +7,7 @@ import { Context, Effect, Layer } from "effect";
 import type { Automation, AutomationStorageError } from "../domain/Automation.ts";
 import type { AutomationId, SecretId } from "../domain/Ids.ts";
 import {
-  InvalidSecret,
-  MAX_SECRET_VALUE_CHARS,
   type Secret,
-  SECRET_NAME_PATTERN,
   SecretInUse,
   type SecretInput,
   SecretNameTaken,
@@ -21,7 +18,7 @@ import {
 import { triggerSecretNames } from "../domain/Trigger.ts";
 import { mintSecretId } from "./ids.ts";
 import { SecretCipher, type SecretCipherError } from "./secretCipher.ts";
-import { AutomationStore, SecretStore, type StoredSecret } from "./stores.ts";
+import { AutomationStore, type SecretChange, SecretStore, type StoredSecret } from "./stores.ts";
 import { nowIso } from "./time.ts";
 
 type SecretsError = SecretStorageError | AutomationStorageError;
@@ -29,13 +26,11 @@ type SecretsError = SecretStorageError | AutomationStorageError;
 export type SecretsShape = {
   readonly list: () => Effect.Effect<ReadonlyArray<Secret>, SecretsError>;
   readonly get: (id: SecretId) => Effect.Effect<Secret, SecretNotFound | SecretsError>;
-  readonly create: (
-    input: SecretInput,
-  ) => Effect.Effect<Secret, InvalidSecret | SecretNameTaken | SecretsError>;
+  readonly create: (input: SecretInput) => Effect.Effect<Secret, SecretNameTaken | SecretsError>;
   readonly update: (
     id: SecretId,
     update: SecretUpdate,
-  ) => Effect.Effect<Secret, InvalidSecret | SecretNotFound | SecretsError>;
+  ) => Effect.Effect<Secret, SecretNotFound | SecretsError>;
   /** Fails with SecretInUse while an automation binds the secret or its trigger names it. */
   readonly remove: (
     id: SecretId,
@@ -62,13 +57,6 @@ export const automationSecretNames = (
     ...triggerSecretNames(automation.trigger),
   ]),
 ];
-
-const checkValue = (value: string): Effect.Effect<void, InvalidSecret> =>
-  value.length === 0 || value.length > MAX_SECRET_VALUE_CHARS
-    ? Effect.fail(
-        new InvalidSecret({ message: `value must be 1 to ${MAX_SECRET_VALUE_CHARS} characters` }),
-      )
-    : Effect.void;
 
 const cipherFailure = (error: SecretCipherError) =>
   new SecretStorageError({ message: error.message });
@@ -109,13 +97,8 @@ const make = Effect.gen(function* () {
     return toSecret(stored, yield* automations.list());
   });
 
+  // The name and value rules are in the `SecretInput` / `SecretUpdate` schemas.
   const create = Effect.fn("Secrets.create")(function* (input: SecretInput) {
-    if (!SECRET_NAME_PATTERN.test(input.name)) {
-      return yield* new InvalidSecret({
-        message: "name must be upper case letters, digits and underscores (e.g. GH_TOKEN)",
-      });
-    }
-    yield* checkValue(input.value);
     const sealed = yield* cipher.encrypt(input.value).pipe(Effect.mapError(cipherFailure));
     const now = yield* nowIso;
     const stored: StoredSecret = {
@@ -135,19 +118,18 @@ const make = Effect.gen(function* () {
 
   const update = Effect.fn("Secrets.update")(function* (id: SecretId, change: SecretUpdate) {
     const stored = yield* find(id);
-    if (change.value !== undefined) yield* checkValue(change.value);
     const sealed =
       change.value === undefined
         ? { ciphertext: stored.ciphertext, iv: stored.iv }
         : yield* cipher.encrypt(change.value).pipe(Effect.mapError(cipherFailure));
-    const updated: StoredSecret = {
-      ...stored,
+    const written: SecretChange = {
+      id,
       ...sealed,
       description: change.description?.trim() ?? stored.description,
       updatedAt: yield* nowIso,
     };
-    yield* store.update(updated);
-    return toSecret(updated, yield* automations.list());
+    yield* store.update(written);
+    return toSecret({ ...stored, ...written }, yield* automations.list());
   });
 
   const remove = Effect.fn("Secrets.remove")(function* (id: SecretId) {

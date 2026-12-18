@@ -11,7 +11,13 @@ import type { Run } from "../domain/Run.ts";
 import { coreLive, memoryInfrastructure } from "./app.ts";
 import { DEFAULT_LEASE_MS } from "./runQueue.ts";
 import { webCryptoSecretCipher } from "./secretCipher.ts";
-import { AutomationStore, RunStore } from "./stores.ts";
+import {
+  AutomationStore,
+  LOST_AFTER_DELETE,
+  LOST_WHILE_CANCELLING,
+  RunLogStore,
+  RunStore,
+} from "./stores.ts";
 
 export const TEST_SECRET_KEY = Base64.encode(new Uint8Array(32).fill(7));
 
@@ -76,12 +82,13 @@ const testRun = (
 const ids = (runs: ReadonlyArray<Run>): ReadonlyArray<string> => runs.map((run) => run.id);
 
 /**
- * The RunStore behavior every adapter must have, run against a fresh store per
- * case: the memory adapter, and the D1 adapter's SQL over SQLite.
+ * The queue behavior every adapter must have (runs, with the automation and log
+ * operations that touch them), run against fresh stores per case: the memory
+ * adapters, and the D1 adapters' SQL over SQLite.
  */
 export const runStoreContract = (
   name: string,
-  stores: Layer.Layer<RunStore | AutomationStore>,
+  stores: Layer.Layer<RunStore | AutomationStore | RunLogStore>,
 ): void => {
   const seed = (automations: ReadonlyArray<Automation>, runs: ReadonlyArray<Run>) =>
     Effect.gen(function* () {
@@ -92,7 +99,7 @@ export const runStoreContract = (
       return runStore;
     });
 
-  const claim = (workerId: string, slots: number, nowSecond: number, leaseSeconds = 60) =>
+  const claimRows = (workerId: string, slots: number, nowSecond: number, leaseSeconds = 60) =>
     Effect.flatMap(RunStore, (store) =>
       store.claim({
         workerId,
@@ -101,6 +108,8 @@ export const runStoreContract = (
         leaseExpiresAt: at(nowSecond + leaseSeconds),
       }),
     );
+  const claim = (workerId: string, slots: number, nowSecond: number) =>
+    claimRows(workerId, slots, nowSecond).pipe(Effect.map((rows) => rows.map((row) => row.run)));
 
   describe(`${name} RunStore contract`, () => {
     it.effect("enqueue inserts, or returns the oldest run with the key in a dedupe status", () =>
@@ -141,7 +150,9 @@ export const runStoreContract = (
         ];
         const store = yield* seed([one, two], runs);
 
-        const claimed = yield* claim("w1", 10, 10);
+        const rows = yield* claimRows("w1", 10, 10);
+        expect(rows.map((row) => row.automation)).toEqual([one, two, two]);
+        const claimed = rows.map((row) => row.run);
         expect(ids(claimed)).toEqual(ids([runs[0], runs[1], runs[3]].flatMap((run) => run ?? [])));
         for (const run of claimed) {
           expect(run).toMatchObject({
@@ -199,26 +210,33 @@ export const runStoreContract = (
       }).pipe(Effect.provide(stores)),
     );
 
-    it.effect("never claims a run of a deleted automation; cancelOrphaned cancels those", () =>
+    it.effect("enqueue needs the automation; removing one cancels its queued runs", () =>
       Effect.gen(function* () {
         const kept = testAutomation(1);
-        const deleted = testAutomation(2, { concurrency: 2 });
-        const running = testRun(1, deleted, 1);
-        const orphan = testRun(2, deleted, 2);
-        const queued = testRun(3, kept, 3);
-        const store = yield* seed([kept, deleted], [running, orphan, queued]);
+        const removed = testAutomation(2, { concurrency: 2 });
+        const running = testRun(1, removed, 1);
+        const queued = testRun(2, removed, 2);
+        const other = testRun(3, kept, 3);
+        const store = yield* seed([kept, removed], [running, queued, other]);
         expect(ids(yield* claim("w1", 1, 10))).toEqual([running.id]);
-        yield* (yield* AutomationStore).remove(deleted.id);
+        const automations = yield* AutomationStore;
 
-        expect(ids(yield* claim("w1", 5, 11))).toEqual([queued.id]);
-        const cancelled = yield* store.cancelOrphaned(at(12));
-        expect(cancelled).toEqual([
-          { ...orphan, status: "cancelled", cancelRequested: true, finishedAt: at(12) },
-        ]);
-        expect(yield* store.get(orphan.id)).toEqual(cancelled[0]);
+        expect(yield* automations.remove({ id: removed.id, finishedAt: at(11) })).toBe(true);
+        expect(yield* automations.get(removed.id)).toBeUndefined();
+        expect(yield* store.get(queued.id)).toEqual({
+          ...queued,
+          status: "cancelled",
+          cancelRequested: true,
+          finishedAt: at(11),
+        });
         expect((yield* store.get(running.id))?.status).toBe("running");
-        expect((yield* store.get(queued.id))?.status).toBe("running");
-        expect(yield* store.cancelOrphaned(at(13))).toEqual([]);
+        expect((yield* store.get(other.id))?.status).toBe("queued");
+        expect(yield* automations.remove({ id: removed.id, finishedAt: at(12) })).toBe(false);
+
+        const late = testRun(4, removed, 12);
+        expect(yield* store.enqueue(late, [])).toBeUndefined();
+        expect(yield* store.enqueue({ ...late, dedupeKey: "k" }, ["queued"])).toBeUndefined();
+        expect(yield* store.get(late.id)).toBeUndefined();
       }).pipe(Effect.provide(stores)),
     );
 
@@ -295,8 +313,12 @@ export const runStoreContract = (
         const cancelled = testRun(3, automation, 3);
         const alive = testRun(4, automation, 4);
         const store = yield* seed([automation], [requeued, interrupted, cancelled, alive]);
-        yield* claim("w1", 3, 10);
+        const gone = testAutomation(2);
+        const orphaned = testRun(5, gone, 0);
+        yield* seed([gone], [orphaned]);
+        yield* claim("w1", 4, 10);
         yield* store.cancel({ id: cancelled.id, finishedAt: at(11) });
+        yield* (yield* AutomationStore).remove({ id: gone.id, finishedAt: at(12) });
         yield* claim("w1", 1, 50);
 
         expect(yield* store.expireLeases(at(70))).toEqual({
@@ -305,7 +327,9 @@ export const runStoreContract = (
           cancelled: [],
         });
         const released = { workerId: null, leaseExpiresAt: null, attempt: 1, startedAt: at(10) };
-        expect(yield* store.expireLeases(at(71))).toEqual({
+        const expired = yield* store.expireLeases(at(71));
+        const byId = (a: Run, b: Run) => a.id.localeCompare(b.id);
+        expect({ ...expired, cancelled: [...expired.cancelled].sort(byId) }).toEqual({
           requeued: [{ ...requeued, ...released, status: "queued" }],
           interrupted: [
             {
@@ -322,6 +346,15 @@ export const runStoreContract = (
               ...released,
               status: "cancelled",
               cancelRequested: true,
+              error: LOST_WHILE_CANCELLING,
+              finishedAt: at(71),
+            },
+            {
+              ...orphaned,
+              ...released,
+              status: "cancelled",
+              cancelRequested: true,
+              error: LOST_AFTER_DELETE,
               finishedAt: at(71),
             },
           ],
@@ -335,6 +368,41 @@ export const runStoreContract = (
           workerId: "w2",
           startedAt: at(10),
         });
+      }).pipe(Effect.provide(stores)),
+    );
+
+    it.effect("appends logs only for the worker that holds the run's lease", () =>
+      Effect.gen(function* () {
+        const automation = testAutomation(1);
+        const run = testRun(1, automation, 1);
+        const store = yield* seed([automation], [run]);
+        const logs = yield* RunLogStore;
+        const chunk = (text: string) => ({ stream: "stdout", text, at: at(11) }) as const;
+        const append = (workerId: string, texts: ReadonlyArray<string>) =>
+          logs.append({ runId: run.id, workerId, chunks: texts.map(chunk) });
+
+        expect(yield* append("w1", ["early"])).toBeUndefined();
+        yield* claim("w1", 1, 10);
+        expect(yield* append("w1", ["one", "two"])).toBe(2);
+        expect(yield* append("w1", [])).toBe(2);
+        expect(yield* append("w2", ["intruder"])).toBeUndefined();
+        expect(yield* append("w1", ["three"])).toBe(3);
+        yield* store.finish({
+          id: run.id,
+          workerId: "w1",
+          status: "succeeded",
+          exitCode: 0,
+          error: null,
+          finishedAt: at(12),
+        });
+        expect(yield* append("w1", ["late"])).toBeUndefined();
+
+        const page = yield* logs.list(run.id, { after: 1, limit: 10 });
+        expect(page.map((each) => [each.seq, each.text])).toEqual([
+          [2, "two"],
+          [3, "three"],
+        ]);
+        expect(yield* logs.lastSeq(run.id)).toBe(3);
       }).pipe(Effect.provide(stores)),
     );
 

@@ -10,11 +10,11 @@ import {
 import { Trigger } from "../../../domain/Trigger.ts";
 import { type D1Client, d1Query } from "./query.ts";
 
-const COLUMNS =
+export const AUTOMATION_COLUMNS =
   "id, name, repo, ref, auto_dir AS autoDir, env, secrets, trigger, concurrency, max_attempts AS maxAttempts, dedupe, enabled, created_at AS createdAt, updated_at AS updatedAt";
 
 /** A stored automation; the arrays and the trigger are JSON, `enabled` is 0/1. */
-const AutomationRow = Schema.Struct({
+export const AutomationRow = Schema.Struct({
   ...Automation.fields,
   env: Schema.fromJsonString(Schema.Array(EnvVar)),
   secrets: Schema.fromJsonString(Schema.Array(SecretBinding)),
@@ -61,17 +61,30 @@ export const makeD1AutomationStore = (raw: D1Client): AutomationStoreShape => {
       ),
     list: () =>
       query
-        .all(raw.prepare(`SELECT ${COLUMNS} FROM automations ORDER BY created_at DESC, id DESC`))
+        .all(
+          raw.prepare(
+            `SELECT ${AUTOMATION_COLUMNS} FROM automations ORDER BY created_at DESC, id DESC`,
+          ),
+        )
         .pipe(Effect.flatMap((rows) => query.decodeAll(AutomationRow, rows))),
     get: (id) =>
       query
-        .first(raw.prepare(`SELECT ${COLUMNS} FROM automations WHERE id = ?`).bind(id))
+        .first(raw.prepare(`SELECT ${AUTOMATION_COLUMNS} FROM automations WHERE id = ?`).bind(id))
         .pipe(
           Effect.flatMap((row) =>
             row === null ? Effect.succeed(undefined) : query.decode(AutomationRow, row),
           ),
         ),
-    remove: (id) =>
-      query.run(raw.prepare("DELETE FROM automations WHERE id = ?").bind(id)).pipe(Effect.asVoid),
+    remove: ({ id, finishedAt }) =>
+      query
+        .batch([
+          raw
+            .prepare(
+              "UPDATE runs SET status = 'cancelled', cancel_requested = 1, finished_at = ? WHERE automation_id = ? AND status = 'queued'",
+            )
+            .bind(finishedAt, id),
+          raw.prepare("DELETE FROM automations WHERE id = ? RETURNING id").bind(id),
+        ])
+        .pipe(Effect.map(([, deleted = []]) => deleted.length > 0)),
   });
 };

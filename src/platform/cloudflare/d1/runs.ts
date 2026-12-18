@@ -5,8 +5,17 @@
  */
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { byQueueOrder, RunStore, type RunStoreShape } from "../../../core/stores.ts";
+import {
+  byQueueOrder,
+  type ClaimedRow,
+  type EnqueueResult,
+  LOST_AFTER_DELETE,
+  LOST_WHILE_CANCELLING,
+  RunStore,
+  type RunStoreShape,
+} from "../../../core/stores.ts";
 import { type Run, Run as RunSchema, RunStorageError } from "../../../domain/Run.ts";
+import { AUTOMATION_COLUMNS, AutomationRow } from "./automations.ts";
 import { type D1Client, d1Query, placeholders } from "./query.ts";
 
 const COLUMNS =
@@ -42,6 +51,13 @@ WHERE status = 'queued' AND id IN (
 )
 RETURNING ${COLUMNS}`;
 
+/** Run in the claim's batch: the automations of the worker's running runs, a superset of the claimed ones'. */
+const CLAIMED_AUTOMATIONS = `
+SELECT ${AUTOMATION_COLUMNS} FROM automations
+WHERE id IN (SELECT automation_id FROM runs WHERE status = 'running' AND worker_id = ?)`;
+
+const AUTOMATION_EXISTS = "EXISTS (SELECT 1 FROM automations WHERE id = ?)";
+
 const INSERT_COLUMNS =
   "id, automation_id, delivery_id, status, event, dedupe_key, attempt, max_attempts, cancel_requested, worker_id, lease_expires_at, exit_code, error, queued_at, started_at, finished_at";
 
@@ -50,7 +66,9 @@ const LEASE_ENDED = "status = 'running' AND lease_expires_at < ?1";
 export const makeD1RunStore = (raw: D1Client): RunStoreShape => {
   const query = d1Query(raw, (message) => new RunStorageError({ message }));
   const decodeAll = (rows: ReadonlyArray<unknown>) => query.decodeAll(RunRow, rows);
-  const decodeFirst = (rows: ReadonlyArray<unknown> | undefined) => {
+  const decodeFirst = (
+    rows: ReadonlyArray<unknown> | undefined,
+  ): Effect.Effect<Run | undefined, RunStorageError> => {
     const row = rows?.[0];
     return row === undefined ? Effect.succeed(undefined) : query.decode(RunRow, row);
   };
@@ -75,29 +93,42 @@ export const makeD1RunStore = (raw: D1Client): RunStoreShape => {
 
   return RunStore.of({
     enqueue: (run, dedupeStatuses) => {
-      const insert = `INSERT INTO runs (${INSERT_COLUMNS}) SELECT ${placeholders(16)}`;
+      const insert = `INSERT INTO runs (${INSERT_COLUMNS}) SELECT ${placeholders(16)} WHERE ${AUTOMATION_EXISTS}`;
       if (run.dedupeKey === null || dedupeStatuses.length === 0) {
         return query
-          .run(raw.prepare(insert).bind(...values(run)))
-          .pipe(Effect.as({ run, duplicate: false }));
+          .run(raw.prepare(insert).bind(...values(run), run.automationId))
+          .pipe(
+            Effect.map((changes): EnqueueResult | undefined =>
+              changes > 0 ? { run, duplicate: false } : undefined,
+            ),
+          );
       }
       const match = `automation_id = ? AND dedupe_key = ? AND status IN (${placeholders(dedupeStatuses.length)})`;
       const matchValues = [run.automationId, run.dedupeKey, ...dedupeStatuses];
       return query
         .batch([
           raw
-            .prepare(`${insert} WHERE NOT EXISTS (SELECT 1 FROM runs WHERE ${match})`)
-            .bind(...values(run), ...matchValues),
+            .prepare(`${insert} AND NOT EXISTS (SELECT 1 FROM runs WHERE ${match}) RETURNING id`)
+            .bind(...values(run), run.automationId, ...matchValues),
           raw
-            .prepare(`SELECT ${COLUMNS} FROM runs WHERE ${match} ORDER BY queued_at, id LIMIT 1`)
-            .bind(...matchValues),
+            .prepare(
+              `SELECT ${COLUMNS} FROM runs WHERE ${match} AND ${AUTOMATION_EXISTS} ORDER BY queued_at, id LIMIT 1`,
+            )
+            .bind(...matchValues, run.automationId),
         ])
         .pipe(
-          Effect.flatMap((results) => decodeFirst(results[1])),
-          Effect.map((found) =>
-            found === undefined || found.id === run.id
-              ? { run, duplicate: false }
-              : { run: found, duplicate: true },
+          Effect.flatMap(
+            ([inserted = [], existing]): Effect.Effect<
+              EnqueueResult | undefined,
+              RunStorageError
+            > =>
+              inserted.length > 0
+                ? Effect.succeed({ run, duplicate: false })
+                : decodeFirst(existing).pipe(
+                    Effect.map((found) =>
+                      found === undefined ? undefined : { run: found, duplicate: true },
+                    ),
+                  ),
           ),
         );
     },
@@ -116,10 +147,27 @@ export const makeD1RunStore = (raw: D1Client): RunStoreShape => {
         )
         .pipe(Effect.flatMap(decodeAll)),
     claim: ({ workerId, slots, now, leaseExpiresAt }) =>
-      query.all(raw.prepare(CLAIM).bind(workerId, leaseExpiresAt, now, slots)).pipe(
-        Effect.flatMap(decodeAll),
-        Effect.map((runs) => [...runs].sort(byQueueOrder)),
-      ),
+      query
+        .batch([
+          raw.prepare(CLAIM).bind(workerId, leaseExpiresAt, now, slots),
+          raw.prepare(CLAIMED_AUTOMATIONS).bind(workerId),
+        ])
+        .pipe(
+          Effect.flatMap(([runRows = [], automationRows = []]) =>
+            Effect.all([decodeAll(runRows), query.decodeAll(AutomationRow, automationRows)]),
+          ),
+          Effect.flatMap(([runs, automations]) => {
+            const byId = new Map(automations.map((automation) => [automation.id, automation]));
+            return Effect.forEach([...runs].sort(byQueueOrder), (run) => {
+              const automation = byId.get(run.automationId);
+              return automation === undefined
+                ? Effect.fail(
+                    new RunStorageError({ message: `claimed ${run.id} without its automation` }),
+                  )
+                : Effect.succeed<ClaimedRow>({ run, automation });
+            });
+          }),
+        ),
     heartbeat: ({ id, workerId, leaseExpiresAt }) =>
       query
         .all(
@@ -154,30 +202,18 @@ export const makeD1RunStore = (raw: D1Client): RunStoreShape => {
             .bind(finishedAt, id),
         )
         .pipe(Effect.flatMap(decodeFirst)),
-    cancelOrphaned: (finishedAt) =>
-      query
-        .all(
-          raw
-            .prepare(
-              `UPDATE runs SET status = 'cancelled', cancel_requested = 1, finished_at = ?
-               WHERE status = 'queued' AND automation_id NOT IN (SELECT id FROM automations)
-               RETURNING ${COLUMNS}`,
-            )
-            .bind(finishedAt),
-        )
-        .pipe(
-          Effect.flatMap(decodeAll),
-          Effect.map((runs) => [...runs].sort(byQueueOrder)),
-        ),
     expireLeases: (now) =>
       query
         .batch([
           raw
             .prepare(
-              `UPDATE runs SET status = 'cancelled', finished_at = ?1, worker_id = NULL, lease_expires_at = NULL
-               WHERE ${LEASE_ENDED} AND cancel_requested = 1 RETURNING ${COLUMNS}`,
+              `UPDATE runs SET status = 'cancelled', finished_at = ?1, worker_id = NULL, lease_expires_at = NULL,
+                 error = CASE WHEN cancel_requested = 1 THEN ?2 ELSE ?3 END, cancel_requested = 1
+               WHERE ${LEASE_ENDED}
+                 AND (cancel_requested = 1 OR automation_id NOT IN (SELECT id FROM automations))
+               RETURNING ${COLUMNS}`,
             )
-            .bind(now),
+            .bind(now, LOST_WHILE_CANCELLING, LOST_AFTER_DELETE),
           raw
             .prepare(
               `UPDATE runs SET status = 'interrupted', finished_at = ?1, worker_id = NULL, lease_expires_at = NULL,

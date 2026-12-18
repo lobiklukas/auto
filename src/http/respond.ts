@@ -21,7 +21,6 @@ import type {
 } from "../domain/Delivery.ts";
 import type { InvalidRunState, LeaseLost, RunNotFound, RunStorageError } from "../domain/Run.ts";
 import type {
-  InvalidSecret,
   SecretInUse,
   SecretNameTaken,
   SecretNotFound,
@@ -40,7 +39,6 @@ export type ApiError =
   | InvalidAutomation
   | AutomationNotFound
   | AutomationStorageError
-  | InvalidSecret
   | SecretNotFound
   | SecretNameTaken
   | SecretInUse
@@ -75,7 +73,6 @@ const errorResponse = (error: RouteError): HttpServerResponse.HttpServerResponse
     case "HttpServerError":
       return errorJson(400, "InvalidRequest", "the request body could not be read");
     case "InvalidAutomation":
-    case "InvalidSecret":
     case "InvalidHookBody":
       return errorJson(400, error._tag, error.message);
     case "Unauthorized":

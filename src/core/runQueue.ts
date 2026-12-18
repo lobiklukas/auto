@@ -15,7 +15,7 @@ import type {
 import type { RunId } from "../domain/Ids.ts";
 import { LeaseLost, type Run, RunNotFound, type RunStorageError } from "../domain/Run.ts";
 import { Secrets } from "./secrets.ts";
-import { AutomationStore, type ExpiredLeases, RunLogStore, RunStore } from "./stores.ts";
+import { type ClaimedRow, type ExpiredLeases, RunLogStore, RunStore } from "./stores.ts";
 import { isoAfter, nowIso } from "./time.ts";
 
 export const DEFAULT_LEASE_MS = 60_000;
@@ -63,13 +63,8 @@ const bindSecrets = (
 const make = Effect.gen(function* () {
   const store = yield* RunStore;
   const logs = yield* RunLogStore;
-  const automations = yield* AutomationStore;
   const secrets = yield* Secrets;
   const { leaseMs } = yield* RunQueueConfig;
-
-  const systemLine = Effect.fn("RunQueue.systemLine")(function* (runId: RunId, text: string) {
-    yield* logs.append(runId, [{ stream: "system", text: `${text}\n`, at: yield* nowIso }]);
-  });
 
   /** Fails with LeaseLost, or RunNotFound when the run does not exist at all. */
   const leaseFailure = (id: RunId, workerId: string): Effect.Effect<never, LeaseError> =>
@@ -83,33 +78,8 @@ const make = Effect.gen(function* () {
         ),
       );
 
-  const ownedRun = Effect.fn("RunQueue.ownedRun")(function* (id: RunId, workerId: string) {
-    const run = yield* store.get(id);
-    if (run === undefined) return yield* new RunNotFound({ id });
-    if (run.status !== "running" || run.workerId !== workerId) {
-      return yield* new LeaseLost({ id, workerId });
-    }
-    return run;
-  });
-
   const expireLeases = Effect.fn("RunQueue.expireLeases")(function* () {
-    const expired = yield* store.expireLeases(yield* nowIso);
-    yield* Effect.forEach(expired.requeued, (run) =>
-      systemLine(
-        run.id,
-        `worker lost; requeued to resume (attempt ${run.attempt + 1} of ${run.maxAttempts})`,
-      ),
-    );
-    yield* Effect.forEach(expired.interrupted, (run) =>
-      systemLine(
-        run.id,
-        `worker lost; interrupted after ${run.attempt} of ${run.maxAttempts} attempts`,
-      ),
-    );
-    yield* Effect.forEach(expired.cancelled, (run) =>
-      systemLine(run.id, "worker lost while cancelling; cancelled"),
-    );
-    return expired;
+    return yield* store.expireLeases(yield* nowIso);
   });
 
   /** Fails a claimed run that cannot start, so it does not hold a slot until its lease ends. */
@@ -118,32 +88,30 @@ const make = Effect.gen(function* () {
     run: Run,
     error: string,
   ) {
-    yield* systemLine(run.id, error);
+    const at = yield* nowIso;
+    yield* logs.append({
+      runId: run.id,
+      workerId,
+      chunks: [{ stream: "system", text: `${error}\n`, at }],
+    });
     yield* store.finish({
       id: run.id,
       workerId,
       status: "failed",
       exitCode: null,
       error,
-      finishedAt: yield* nowIso,
+      finishedAt: at,
     });
   });
 
-  /** The claimed run with its automation and secret values, or why it cannot start. */
-  const prepare = Effect.fn("RunQueue.prepare")(function* (run: Run) {
-    // The claim never hands out a run of a deleted automation, but it can be
-    // deleted between the claim and this read.
-    const automation = yield* automations.get(run.automationId);
-    if (automation === undefined) return Result.fail("the automation was deleted");
+  /** The claimed run with its secret values, or why it cannot start. */
+  const prepare = Effect.fn("RunQueue.prepare")(function* ({ run, automation }: ClaimedRow) {
     const names = automation.secrets.map((binding) => binding.secret);
     const bound = bindSecrets(automation.secrets, yield* secrets.reveal(names));
     if (Result.isFailure(bound)) {
       return Result.fail(`secret no longer exists: ${bound.failure.join(", ")}`);
     }
     yield* secrets.markUsed(names);
-    if (run.attempt > 1) {
-      yield* systemLine(run.id, `attempt ${run.attempt} of ${run.maxAttempts}: resuming`);
-    }
     const claimed: ClaimedRun = {
       run,
       automation,
@@ -158,17 +126,17 @@ const make = Effect.gen(function* () {
    * Prepares one claimed run; any failure fails only that run. If even that
    * cannot be stored, the run keeps its lease and is settled when it expires.
    */
-  const start = Effect.fn("RunQueue.start")(function* (workerId: string, run: Run) {
-    const prepared: Result.Result<ClaimedRun, string> = yield* prepare(run).pipe(
+  const start = Effect.fn("RunQueue.start")(function* (workerId: string, row: ClaimedRow) {
+    const prepared: Result.Result<ClaimedRun, string> = yield* prepare(row).pipe(
       Effect.catch((error) =>
         Effect.succeed(Result.fail(`could not prepare the run: ${error.message}`)),
       ),
     );
     if (Result.isSuccess(prepared)) return prepared.success;
-    yield* failClaimed(workerId, run, prepared.failure).pipe(
+    yield* failClaimed(workerId, row.run, prepared.failure).pipe(
       Effect.catch((error) =>
         Effect.logWarning(
-          `could not fail the claimed run ${run.id}; it is settled when its lease expires: ${error.message}`,
+          `could not fail the claimed run ${row.run.id}; it is settled when its lease expires: ${error.message}`,
         ),
       ),
     );
@@ -181,15 +149,13 @@ const make = Effect.gen(function* () {
   }) {
     yield* expireLeases();
     if (input.slots <= 0) return [];
-    const now = yield* nowIso;
-    yield* store.cancelOrphaned(now);
-    const runs = yield* store.claim({
+    const rows = yield* store.claim({
       workerId: input.workerId,
       slots: input.slots,
-      now,
+      now: yield* nowIso,
       leaseExpiresAt: yield* isoAfter(leaseMs),
     });
-    const started = yield* Effect.forEach(runs, (run) => start(input.workerId, run));
+    const started = yield* Effect.forEach(rows, (row) => start(input.workerId, row));
     return started.filter((claimed) => claimed !== undefined);
   });
 
@@ -205,13 +171,13 @@ const make = Effect.gen(function* () {
     workerId: string,
     chunks: ReadonlyArray<LogChunkInput>,
   ) {
-    yield* ownedRun(id, workerId);
-    if (chunks.length === 0) return { lastSeq: yield* logs.lastSeq(id) };
     const at = yield* nowIso;
-    const lastSeq = yield* logs.append(
-      id,
-      chunks.map((chunk) => ({ ...chunk, at })),
-    );
+    const lastSeq = yield* logs.append({
+      runId: id,
+      workerId,
+      chunks: chunks.map((chunk) => ({ ...chunk, at })),
+    });
+    if (lastSeq === undefined) return yield* leaseFailure(id, workerId);
     return { lastSeq };
   });
 

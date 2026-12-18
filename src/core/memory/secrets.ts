@@ -13,7 +13,13 @@ export const memorySecretStore: Layer.Layer<SecretStore> = Layer.effect(
             ? [false, map]
             : [true, new Map(map).set(secret.id, secret)],
         ),
-      update: (secret) => Ref.update(rows, (map) => new Map(map).set(secret.id, secret)),
+      update: (change) =>
+        Ref.update(rows, (map) => {
+          const current = map.get(change.id);
+          return current === undefined
+            ? map
+            : new Map(map).set(change.id, { ...current, ...change });
+        }),
       list: () =>
         Ref.get(rows).pipe(
           Effect.map((map) => [...map.values()].sort((a, b) => a.name.localeCompare(b.name))),

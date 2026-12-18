@@ -12,7 +12,6 @@ import {
   InvalidAutomation,
 } from "../domain/Automation.ts";
 import type { AutomationId } from "../domain/Ids.ts";
-import type { RunStorageError } from "../domain/Run.ts";
 import type { SecretStorageError } from "../domain/Secret.ts";
 import {
   type AutomationFields,
@@ -22,7 +21,7 @@ import {
 } from "./automationRules.ts";
 import { mintAutomationId } from "./ids.ts";
 import { automationSecretNames } from "./secrets.ts";
-import { AutomationStore, RunStore, SecretStore } from "./stores.ts";
+import { AutomationStore, SecretStore } from "./stores.ts";
 import { nowIso } from "./time.ts";
 
 type WriteError = InvalidAutomation | AutomationStorageError | SecretStorageError;
@@ -40,7 +39,7 @@ export type AutomationsShape = {
   /** Removes the automation and cancels its queued runs; running ones finish. */
   readonly remove: (
     id: AutomationId,
-  ) => Effect.Effect<void, AutomationNotFound | AutomationStorageError | RunStorageError>;
+  ) => Effect.Effect<void, AutomationNotFound | AutomationStorageError>;
 };
 
 export class Automations extends Context.Service<Automations, AutomationsShape>()(
@@ -50,7 +49,6 @@ export class Automations extends Context.Service<Automations, AutomationsShape>(
 const make = Effect.gen(function* () {
   const store = yield* AutomationStore;
   const secrets = yield* SecretStore;
-  const runs = yield* RunStore;
 
   const validate = Effect.fn("Automations.validate")(function* (fields: AutomationFields) {
     const checked = validateFields(fields);
@@ -102,11 +100,8 @@ const make = Effect.gen(function* () {
   });
 
   const remove = Effect.fn("Automations.remove")(function* (id: AutomationId) {
-    yield* get(id);
-    yield* store.remove(id);
-    // Removing first means a run queued meanwhile is an orphan too: this sweep or
-    // the one before the next claim cancels it.
-    yield* runs.cancelOrphaned(yield* nowIso);
+    const removed = yield* store.remove({ id, finishedAt: yield* nowIso });
+    if (!removed) return yield* new AutomationNotFound({ id });
   });
 
   return Automations.of({ create, list, get, patch, remove });

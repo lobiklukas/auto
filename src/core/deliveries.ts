@@ -3,7 +3,7 @@
  * every one as a delivery, evaluate it (before or after the response) and
  * queue the run it asks for. Deliveries can be listed and replayed.
  */
-import { Context, Effect, Layer, Schema } from "effect";
+import { Context, Effect, Layer, Result, Schema } from "effect";
 import {
   type Automation,
   AutomationNotFound,
@@ -23,14 +23,19 @@ import {
   TriggerFailed,
 } from "../domain/Delivery.ts";
 import type { AutomationId, DeliveryId } from "../domain/Ids.ts";
-import type { Run, RunStorageError } from "../domain/Run.ts";
+import type { RunStorageError } from "../domain/Run.ts";
 import type { Trigger } from "../domain/Trigger.ts";
 import { Background } from "./background.ts";
 import { mintDeliveryId } from "./ids.ts";
 import { Runs } from "./runs.ts";
 import { AutomationStore, DeliveryStore } from "./stores.ts";
 import { nowIso } from "./time.ts";
-import { type Evaluation, type HookRequest, TriggerHandlers } from "./triggers/handler.ts";
+import {
+  type Evaluation,
+  type HookRequest,
+  type TriggerHandler,
+  TriggerHandlers,
+} from "./triggers/handler.ts";
 
 export type DeliveryListInput = {
   readonly automationId?: AutomationId | undefined;
@@ -73,6 +78,16 @@ type BoundHandler = {
   readonly evaluate: (delivery: Delivery) => Effect.Effect<Evaluation, TriggerFailed>;
 };
 
+const bound = <T>(
+  handler: TriggerHandler<T>,
+  automation: Automation,
+  trigger: T,
+): BoundHandler => ({
+  evaluation: handler.evaluation,
+  verify: (request) => handler.verify({ automation, trigger, request }),
+  evaluate: (delivery) => handler.evaluate({ automation, trigger, delivery }),
+});
+
 const ParsedBody = Schema.fromJsonString(Schema.Unknown);
 
 const pickHeaders = (headers: Readonly<Record<string, string>>): Record<string, string> => {
@@ -86,6 +101,13 @@ const pickHeaders = (headers: Readonly<Record<string, string>>): Record<string, 
 
 const bodySize = (rawBody: string): number => new TextEncoder().encode(rawBody).byteLength;
 
+/** A delivery evaluated without a run. */
+const closed = (
+  delivery: Delivery,
+  status: "failed" | "ignored",
+  reason: string,
+): HookResponse => ({ delivery: { ...delivery, status, reason }, run: null });
+
 const make = Effect.gen(function* () {
   const store = yield* DeliveryStore;
   const automations = yield* AutomationStore;
@@ -96,17 +118,9 @@ const make = Effect.gen(function* () {
   const bind = (automation: Automation, trigger: Trigger): BoundHandler => {
     switch (trigger.kind) {
       case "http":
-        return {
-          evaluation: handlers.http.evaluation,
-          verify: (request) => handlers.http.verify({ automation, trigger, request }),
-          evaluate: (delivery) => handlers.http.evaluate({ automation, trigger, delivery }),
-        };
+        return bound(handlers.http, automation, trigger);
       case "sentry":
-        return {
-          evaluation: handlers.sentry.evaluation,
-          verify: (request) => handlers.sentry.verify({ automation, trigger, request }),
-          evaluate: (delivery) => handlers.sentry.evaluate({ automation, trigger, delivery }),
-        };
+        return bound(handlers.sentry, automation, trigger);
     }
   };
 
@@ -116,35 +130,48 @@ const make = Effect.gen(function* () {
     return automation;
   });
 
+  /** Queues the run an accepted evaluation asks for; the delivery records the outcome. */
+  const queueRun = (
+    automation: Automation,
+    delivery: Delivery,
+    accepted: { readonly event: unknown; readonly dedupeKey: string | null },
+  ): Effect.Effect<HookResponse, RunStorageError> =>
+    runs.enqueue({ automation, ...accepted, deliveryId: delivery.id }).pipe(
+      Effect.matchEffect({
+        onFailure: (error) =>
+          error._tag === "AutomationNotFound"
+            ? Effect.succeed(
+                closed({ ...delivery, ...accepted }, "ignored", "automation was deleted"),
+              )
+            : Effect.fail(error),
+        onSuccess: (queued) =>
+          Effect.succeed({
+            delivery: {
+              ...delivery,
+              ...accepted,
+              status: "accepted",
+              reason: queued.duplicate ? `duplicate of ${queued.run.id}` : null,
+              runId: queued.run.id,
+            },
+            run: queued.run,
+          }),
+      }),
+    );
+
   const settle = Effect.fn("Deliveries.settle")(function* (
     automation: Automation,
     handler: BoundHandler,
-    delivery: Delivery,
+    pending: Delivery,
   ) {
-    const outcome = yield* Effect.result(handler.evaluate(delivery));
-    const evaluatedAt = yield* nowIso;
-    let settled: Delivery;
-    let run: Run | null = null;
-    if (outcome._tag === "Failure") {
-      settled = { ...delivery, status: "failed", reason: outcome.failure.message, evaluatedAt };
-    } else if (outcome.success._tag === "Ignore") {
-      settled = { ...delivery, status: "ignored", reason: outcome.success.reason, evaluatedAt };
-    } else {
-      const { event, dedupeKey } = outcome.success;
-      const queued = yield* runs.enqueue({ automation, event, dedupeKey, deliveryId: delivery.id });
-      run = queued.run;
-      settled = {
-        ...delivery,
-        status: "accepted",
-        reason: queued.duplicate ? `duplicate of ${queued.run.id}` : null,
-        evaluatedAt,
-        event,
-        dedupeKey,
-        runId: queued.run.id,
-      };
-    }
-    yield* store.update(settled);
-    return { delivery: settled, run };
+    const outcome = yield* Effect.result(handler.evaluate(pending));
+    const delivery: Delivery = { ...pending, evaluatedAt: yield* nowIso };
+    const settled: HookResponse = Result.isFailure(outcome)
+      ? closed(delivery, "failed", outcome.failure.message)
+      : outcome.success._tag === "Ignore"
+        ? closed(delivery, "ignored", outcome.success.reason)
+        : yield* queueRun(automation, delivery, outcome.success);
+    yield* store.update(settled.delivery);
+    return settled;
   });
 
   /** Stores a verified delivery and evaluates it now or in the background. */

@@ -13,7 +13,8 @@ hosts it. The contract every part implements is [`plans/contract.md`](plans/cont
 3. An accepted delivery becomes a `queued` run through `Runs.enqueue`, which applies the automation's
    dedupe policy atomically in the `RunStore`. The hook answers `202 { delivery, run }`.
 4. An executor worker (`src/executor/main.ts`) polls `POST /api/executor/claim` with its free slots.
-   `RunQueue.claim` first settles expired leases (requeue with the attempt kept, or `interrupted`), then
+   `RunQueue.claim` first settles expired leases (requeue with the attempt kept, `interrupted`, or
+   `cancelled` when cancel was requested or the automation is gone), then
    atomically moves queued runs to `running` — FIFO, within each automation's `concurrency` — and
    returns them with their automation and decrypted secrets.
 5. For each claimed run the worker prepares a workspace (local directory in place, or a git clone at the
@@ -33,13 +34,15 @@ hosts it. The contract every part implements is [`plans/contract.md`](plans/cont
 - `Runs` (`src/core/runs.ts`): enqueue with dedupe, list, logs pages, cancel, retry.
 - `RunQueue` (`src/core/runQueue.ts`): the server side of the executor protocol and lease expiry.
 - `Deliveries` (`src/core/deliveries.ts`): record, verify, evaluate and replay hook requests.
-- Stores (`src/core/stores.ts`): `AutomationStore`, `SecretStore`, `RunStore` (`enqueue`, `claim`,
-  `cancel`, `cancelOrphaned`, `expireLeases` are store operations because they must be atomic),
-  `RunLogStore`, `DeliveryStore`. Memory adapters in `src/core/memory/`, D1 adapters in
-  `src/platform/cloudflare/d1/`. `runStoreContract` (`src/core/testing.ts`) runs the same RunStore
-  cases against both; the D1 run uses SQLite (`node:sqlite`) with `migrations/` applied.
-- Deleting an automation removes it, then cancels every queued run whose automation is gone;
-  `RunQueue.claim` repeats that sweep, so a run queued while the delete ran is cancelled too.
+- Stores (`src/core/stores.ts`): `AutomationStore`, `SecretStore`, `RunStore`, `RunLogStore`,
+  `DeliveryStore`. The operations that race are single store operations (one SQL statement or D1
+  batch): `AutomationStore.remove` deletes the automation and cancels its queued runs;
+  `RunStore.enqueue` inserts only while the automation exists (and applies dedupe); `RunStore.claim`
+  returns each run with its automation; `cancel` and `expireLeases`; `RunLogStore.append` appends only
+  for the worker holding the lease. So a run of a deleted automation is never queued or claimed.
+  Memory adapters in `src/core/memory/` (automations, runs and logs share one `Ref`), D1 adapters in
+  `src/platform/cloudflare/d1/`. `runStoreContract` (`src/core/testing.ts`) runs the same cases
+  against both; the D1 run uses SQLite (`node:sqlite`) with `migrations/` applied.
 - `Background` (`src/core/background.ts`): `waitUntil` on Workers, inline in tests.
 - Executor seams (`src/executor/`): `ExecutorClient` (HTTP protocol), `Workspaces`, `Runtimes`
   (`process` today), `ExecutorSettings`.

@@ -1,9 +1,9 @@
 /**
  * Storage contracts. Memory adapters live in `./memory/`; the platform provides
- * durable ones, and `runStoreContract` (`./testing.ts`) holds every RunStore to
- * the same behavior. `RunStore.claim`, `enqueue`, `cancel`, `cancelOrphaned` and
- * `expireLeases` are store operations because each must be atomic (one SQL
- * statement or batch).
+ * durable ones, and `runStoreContract` (`./testing.ts`) holds every adapter to
+ * the same queue behavior. `AutomationStore.remove`, `RunStore.enqueue`,
+ * `claim`, `cancel`, `expireLeases` and `RunLogStore.append` are store
+ * operations because each must be atomic (one SQL statement or batch).
  */
 import { Context, type Effect, Schema } from "effect";
 import type { Automation, AutomationStorageError } from "../domain/Automation.ts";
@@ -31,7 +31,14 @@ export type AutomationStoreShape = {
   /** Newest first. */
   readonly list: () => Effect.Effect<ReadonlyArray<Automation>, AutomationStorageError>;
   readonly get: (id: AutomationId) => Effect.Effect<Automation | undefined, AutomationStorageError>;
-  readonly remove: (id: AutomationId) => Effect.Effect<void, AutomationStorageError>;
+  /**
+   * Deletes the automation and cancels its queued runs in one step (running
+   * runs go on). `false` when there is no such automation.
+   */
+  readonly remove: (input: {
+    readonly id: AutomationId;
+    readonly finishedAt: string;
+  }) => Effect.Effect<boolean, AutomationStorageError>;
 };
 
 export class AutomationStore extends Context.Service<AutomationStore, AutomationStoreShape>()(
@@ -51,10 +58,16 @@ export const StoredSecret = Schema.Struct({
 });
 export type StoredSecret = typeof StoredSecret.Type;
 
+/** What `SecretStore.update` writes; `lastUsedAt` is only ever set by `markUsed`. */
+export type SecretChange = Pick<
+  StoredSecret,
+  "id" | "description" | "ciphertext" | "iv" | "updatedAt"
+>;
+
 export type SecretStoreShape = {
   /** `false` when the name is taken (the name is unique). */
   readonly insert: (secret: StoredSecret) => Effect.Effect<boolean, SecretStorageError>;
-  readonly update: (secret: StoredSecret) => Effect.Effect<void, SecretStorageError>;
+  readonly update: (change: SecretChange) => Effect.Effect<void, SecretStorageError>;
   /** Sorted by name. */
   readonly list: () => Effect.Effect<ReadonlyArray<StoredSecret>, SecretStorageError>;
   readonly get: (id: SecretId) => Effect.Effect<StoredSecret | undefined, SecretStorageError>;
@@ -88,6 +101,12 @@ export type EnqueueResult = {
   readonly duplicate: boolean;
 };
 
+/** A claimed run with its automation, read in the same atomic step. */
+export type ClaimedRow = {
+  readonly run: Run;
+  readonly automation: Automation;
+};
+
 export type ClaimInput = {
   readonly workerId: string;
   readonly slots: number;
@@ -109,30 +128,35 @@ export type ExpiredLeases = {
   readonly requeued: ReadonlyArray<Run>;
   /** Out of attempts. */
   readonly interrupted: ReadonlyArray<Run>;
-  /** Cancel was requested before the worker was lost. */
+  /** Cancel was requested before the worker was lost, or the automation was deleted. */
   readonly cancelled: ReadonlyArray<Run>;
 };
+
+/** The `error` of a run `expireLeases` cancels. */
+export const LOST_WHILE_CANCELLING = "worker lost while cancelling";
+export const LOST_AFTER_DELETE = "worker lost after its automation was deleted";
 
 export type RunStoreShape = {
   /**
    * Inserts `run`, unless `dedupeStatuses` is non-empty, the run has a dedupe
    * key, and a run of the same automation with that key is in one of those
-   * statuses: then that run is returned instead.
+   * statuses: then that run is returned instead. `undefined` (nothing
+   * inserted) when the run's automation does not exist.
    */
   readonly enqueue: (
     run: Run,
     dedupeStatuses: ReadonlyArray<RunStatus>,
-  ) => Effect.Effect<EnqueueResult, RunStorageError>;
+  ) => Effect.Effect<EnqueueResult | undefined, RunStorageError>;
   readonly get: (id: RunId) => Effect.Effect<Run | undefined, RunStorageError>;
   /** Newest first. */
   readonly list: (filter: RunFilter) => Effect.Effect<ReadonlyArray<Run>, RunStorageError>;
   /**
    * Atomically moves up to `slots` queued runs to running for `workerId`, FIFO
-   * by queuedAt, never past an automation's `concurrency` running runs; a run
-   * whose automation no longer exists is never claimed. Increments `attempt`;
-   * `startedAt` keeps the first claim's time. Returns the runs in queue order.
+   * by queuedAt, never past an automation's `concurrency` running runs.
+   * Increments `attempt`; `startedAt` keeps the first claim's time. Returns the
+   * runs in queue order, each with its automation.
    */
-  readonly claim: (input: ClaimInput) => Effect.Effect<ReadonlyArray<Run>, RunStorageError>;
+  readonly claim: (input: ClaimInput) => Effect.Effect<ReadonlyArray<ClaimedRow>, RunStorageError>;
   /** Extends the lease of a run `workerId` holds; `undefined` when it holds none. */
   readonly heartbeat: (input: {
     readonly id: RunId;
@@ -150,14 +174,11 @@ export type RunStoreShape = {
     readonly finishedAt: string;
   }) => Effect.Effect<Run | undefined, RunStorageError>;
   /**
-   * Cancels every queued run whose automation no longer exists and returns
-   * them. Called after an automation is deleted and before every claim, so a
-   * run queued while its automation was being deleted is settled too.
+   * Settles every running run whose lease ended before `now`: cancelled when
+   * cancel was requested or its automation was deleted, else requeued while
+   * `attempt < maxAttempts`, else interrupted (a finished one carries the reason
+   * in its `error`).
    */
-  readonly cancelOrphaned: (
-    finishedAt: string,
-  ) => Effect.Effect<ReadonlyArray<Run>, RunStorageError>;
-  /** Settles every running run whose lease ended before `now`. */
   readonly expireLeases: (now: string) => Effect.Effect<ExpiredLeases, RunStorageError>;
 };
 
@@ -170,11 +191,16 @@ export type LogChunkRecord = {
 };
 
 export type RunLogStoreShape = {
-  /** Appends chunks with consecutive `seq` numbers (from 1) and returns the last one. */
-  readonly append: (
-    runId: RunId,
-    chunks: ReadonlyArray<LogChunkRecord>,
-  ) => Effect.Effect<number, RunStorageError>;
+  /**
+   * Appends chunks with consecutive `seq` numbers (from 1) and returns the last
+   * one, if `workerId` holds the run's lease; `undefined` (nothing appended)
+   * when it does not.
+   */
+  readonly append: (input: {
+    readonly runId: RunId;
+    readonly workerId: string;
+    readonly chunks: ReadonlyArray<LogChunkRecord>;
+  }) => Effect.Effect<number | undefined, RunStorageError>;
   /** Chunks with `seq > after`, ascending. */
   readonly list: (
     runId: RunId,

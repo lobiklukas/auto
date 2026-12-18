@@ -6,11 +6,11 @@ import { Schema } from "effect";
 import { AutomationId, SecretId, Timestamp } from "./Ids.ts";
 
 /** Also the default env var name of a binding. */
-export const SECRET_NAME_PATTERN = /^[A-Z_][A-Z0-9_]{0,127}$/;
+const SECRET_NAME_PATTERN = /^[A-Z_][A-Z0-9_]{0,127}$/;
 export const SecretName = Schema.String.pipe(Schema.check(Schema.isPattern(SECRET_NAME_PATTERN)));
 export type SecretName = typeof SecretName.Type;
 
-export const MAX_SECRET_VALUE_CHARS = 65_536;
+const MAX_SECRET_VALUE_CHARS = 65_536;
 const SecretValue = Schema.String.pipe(
   Schema.check(Schema.isBetweenLength(1, MAX_SECRET_VALUE_CHARS)),
 );
@@ -40,10 +40,6 @@ export const SecretUpdate = Schema.Struct({
   description: Schema.optional(Schema.String),
 });
 export type SecretUpdate = typeof SecretUpdate.Type;
-
-export class InvalidSecret extends Schema.TaggedError<InvalidSecret>()("InvalidSecret", {
-  message: Schema.String,
-}) {}
 
 export class SecretNotFound extends Schema.TaggedError<SecretNotFound>()("SecretNotFound", {
   id: Schema.String,

@@ -25,9 +25,11 @@ Secret = { id: SecretId, name: SecretName, description: string, createdAt, updat
            usedBy: AutomationId[] }                      // usedBy is computed on read
 SecretInput  = { name, value: string (1..65536 chars), description?: string }
 SecretUpdate = { value?: string, description?: string }  // rotate and/or describe; the name is immutable
-Errors: InvalidSecret(message) 400, SecretNotFound(id) 404, SecretNameTaken(name) 409, SecretInUse(id, usedBy) 409,
-        SecretStorageError 500
+Errors: SecretNotFound(id) 404, SecretNameTaken(name) 409, SecretInUse(id, usedBy) 409, SecretStorageError 500
 ```
+
+The name and value rules live in the schemas (`SecretName`, the value length), so a body that breaks one is
+`400 InvalidRequest`.
 
 Stored as `secrets(id, name UNIQUE, description, ciphertext, iv, created_at, updated_at, last_used_at)`. The
 encryption is AES-256-GCM with the key from `AUTO_SECRET_KEY` (base64, 32 bytes), behind a `SecretCipher` service
@@ -90,7 +92,7 @@ Every request to `/hooks/:id` is recorded.
 DeliveryStatus = "pending" | "accepted" | "ignored" | "rejected" | "failed"
 //  pending  - stored, evaluation not finished (async trigger kinds)
 //  accepted - a run was queued (runId set), or deduplicated onto an existing run (runId set, reason "duplicate of run_…")
-//  ignored  - a filter or a disabled automation said no (reason says which)
+//  ignored  - a filter or a disabled automation said no, or the automation was deleted meanwhile (reason says which)
 //  rejected - authentication failed (bad signature / token); body is not stored, only its size
 //  failed   - evaluation crashed (reason); can be replayed
 Delivery = { id, automationId, source: "http" | "sentry", status, reason: string | null,
@@ -118,7 +120,8 @@ RunLogChunk = { runId, seq: number (1..), stream: "stdout" | "stderr" | "system"
 ```
 
 `stdout`/`stderr` are no longer columns on the run: logs are chunks in `run_logs(run_id, seq, stream, text, at)`.
-`system` chunks are the executor's own lines (clone, setup, attempt restarts).
+`system` chunks are the executor's own lines (clone, setup, attempt restarts), and the server's reason when a
+claimed run cannot start.
 
 ### Lifecycle
 
@@ -126,8 +129,9 @@ RunLogChunk = { runId, seq: number (1..), stream: "stdout" | "stderr" | "system"
 queued ──claim──▶ running ──finish──▶ succeeded | failed | cancelled
    │                 │
    │cancel           │lease expired (worker lost) ──▶ queued again with attempt kept (resume) if attempt < maxAttempts
-   ▼                 │                              └▶ interrupted otherwise
-cancelled            └─cancel─▶ cancelRequested=true; the worker kills the process and finishes "cancelled"
+   ▼                 │                              ├▶ interrupted otherwise
+cancelled            │                              └▶ cancelled if cancel was requested or the automation was deleted
+                     └─cancel─▶ cancelRequested=true; the worker kills the process and finishes "cancelled"
 ```
 
 - **Dedupe** at queue time with the run's `dedupeKey` (null = never deduplicated): `active` returns the existing `queued`
@@ -137,6 +141,11 @@ cancelled            └─cancel─▶ cancelRequested=true; the worker kills t
   capacity is the worker's: it asks for at most its free slots.
 - **Order**: FIFO by `queuedAt` among claimable runs.
 - **Claim is atomic** (a single SQL transaction / conditional update), so two workers never get the same run.
+- **Deleting an automation** cancels its queued runs in the same transaction, and a run is only queued while its
+  automation exists, so a run of a deleted automation is never claimed. Its running runs go on; if their worker is
+  lost they are cancelled, not requeued.
+- A lease that expires records its reason in the run's `error` (no log line), so a log reader that sees `done` has
+  every line.
 
 ## Executor protocol (HTTP, `Authorization: Bearer $AUTO_EXECUTOR_TOKEN`)
 
@@ -197,6 +206,8 @@ POST   /api/deliveries/:id/replay                      → Delivery (a new deliv
 POST   /hooks/:automationId                            (public; verified by the automation's trigger)
        → 202 { delivery: Delivery, run: Run | null }   (http: evaluated synchronously, run set)
        → 202 { delivery, run: null }                    (sentry: evaluated asynchronously; delivery pending)
+                                                         (until the sentry lane lands the sentry handler is a stub:
+                                                          every sentry hook is 401, recorded as rejected)
        → 401 { error } on a failed signature/token (the delivery is recorded as rejected)
        → 404 unknown automation
 ```

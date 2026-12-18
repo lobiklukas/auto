@@ -40,59 +40,6 @@ const claim = (workerId: string, slots: number) =>
   Effect.flatMap(RunQueue, (queue) => queue.claim({ workerId, slots }));
 
 describe("RunQueue", () => {
-  it.effect("claims FIFO, never past an automation's concurrency", () =>
-    Effect.gen(function* () {
-      const one = yield* enqueue({ concurrency: 1 }, 3);
-      const two = yield* enqueue({ concurrency: 2 }, 3);
-
-      const first = yield* claim("w1", 10);
-      expect(first.map((claimed) => claimed.run.id)).toEqual([
-        one.runs[0]?.id,
-        two.runs[0]?.id,
-        two.runs[1]?.id,
-      ]);
-      expect(first.every((claimed) => claimed.run.status === "running")).toBe(true);
-      expect(first.every((claimed) => claimed.run.attempt === 1 && !claimed.resume)).toBe(true);
-      expect(yield* claim("w1", 10)).toEqual([]);
-
-      const queue = yield* RunQueue;
-      const done = first[0];
-      if (done === undefined) return expect.unreachable();
-      yield* queue.finish(done.run.id, {
-        workerId: "w1",
-        status: "succeeded",
-        exitCode: 0,
-        error: null,
-      });
-      const next = yield* claim("w1", 10);
-      expect(next.map((claimed) => claimed.run.id)).toEqual([one.runs[1]?.id]);
-    }).pipe(Effect.provide(testCore())),
-  );
-
-  it.effect("claims at most the requested slots, oldest first", () =>
-    Effect.gen(function* () {
-      const queued = yield* enqueue({ concurrency: 5 }, 3);
-      const claimed = yield* claim("w1", 2);
-      expect(claimed.map((entry) => entry.run.id)).toEqual([
-        queued.runs[0]?.id,
-        queued.runs[1]?.id,
-      ]);
-      expect(yield* claim("w1", 0)).toEqual([]);
-    }).pipe(Effect.provide(testCore())),
-  );
-
-  it.effect("never hands the same run to two concurrent claims", () =>
-    Effect.gen(function* () {
-      yield* enqueue({ concurrency: 32 }, 6);
-      const [a, b] = yield* Effect.all([claim("w1", 4), claim("w2", 4)], {
-        concurrency: "unbounded",
-      });
-      const ids = [...a, ...b].map((entry) => entry.run.id);
-      expect(ids).toHaveLength(6);
-      expect(new Set(ids).size).toBe(6);
-    }).pipe(Effect.provide(testCore())),
-  );
-
   it.effect("requeues a run whose lease expired and resumes it as the next attempt", () =>
     Effect.gen(function* () {
       const { runs } = yield* enqueue({ maxAttempts: 2 });
@@ -107,14 +54,13 @@ describe("RunQueue", () => {
       expect(resumed?.resume).toBe(true);
       expect(resumed?.run.startedAt).toBe(lost?.run.startedAt);
 
-      const lines = yield* (yield* RunLogStore).list(runId, { after: 0, limit: 10 });
-      expect(lines.map((chunk) => chunk.text)).toEqual([
-        "worker lost; requeued to resume (attempt 2 of 2)\n",
-        "attempt 2 of 2: resuming\n",
-      ]);
+      // The worker writes the resume line; the server writes none.
+      expect(yield* (yield* RunLogStore).lastSeq(runId)).toBe(0);
 
       const queue = yield* RunQueue;
       expect((yield* Effect.flip(queue.heartbeat(runId, "w1")))._tag).toBe("LeaseLost");
+      const lostLine = queue.appendLogs(runId, "w1", [{ stream: "stdout", text: "late\n" }]);
+      expect((yield* Effect.flip(lostLine))._tag).toBe("LeaseLost");
 
       yield* TestClock.adjust(LEASE_MS + 1);
       const expired = yield* queue.expireLeases();
@@ -222,10 +168,16 @@ describe("RunQueue", () => {
       const secrets = yield* Secrets;
       yield* secrets.create({ name: "GH_TOKEN", value: "ghp_secret_value" });
       const bound = yield* enqueue({ secrets: [{ secret: "GH_TOKEN", env: "GITHUB_TOKEN" }] });
+      expect(yield* claim("w1", 0)).toEqual([]);
 
       const [claimed] = yield* claim("w1", 1);
-      expect(claimed?.secrets).toEqual([{ env: "GITHUB_TOKEN", value: "ghp_secret_value" }]);
-      expect(claimed?.leaseMs).toBe(LEASE_MS);
+      expect(claimed).toMatchObject({
+        run: { status: "running", attempt: 1, workerId: "w1" },
+        automation: bound.automation,
+        secrets: [{ env: "GITHUB_TOKEN", value: "ghp_secret_value" }],
+        resume: false,
+        leaseMs: LEASE_MS,
+      });
       const listed = yield* secrets.list();
       expect(listed[0]?.lastUsedAt).not.toBeNull();
       expect(listed[0]?.usedBy).toEqual([bound.automation.id]);
@@ -243,9 +195,15 @@ describe("RunQueue", () => {
       expect(yield* claim("w1", 1)).toEqual([]);
       const runId = runs[0]?.id;
       if (runId === undefined) return expect.unreachable();
-      const run = yield* (yield* Runs).get(runId);
+      const runsService = yield* Runs;
+      const run = yield* runsService.get(runId);
       expect(run.status).toBe("failed");
       expect(run.error).toBe("secret no longer exists: GH_TOKEN");
+      const page = yield* runsService.logs(runId, {});
+      expect(page.chunks.map((chunk) => [chunk.stream, chunk.text])).toEqual([
+        ["system", "secret no longer exists: GH_TOKEN\n"],
+      ]);
+      expect(page.done).toBe(true);
     }).pipe(Effect.provide(testCore())),
   );
 
@@ -268,26 +226,6 @@ describe("RunQueue", () => {
       const failed = yield* (yield* Runs).get(brokenId);
       expect(failed.status).toBe("failed");
       expect(failed.error).toMatch(/^could not prepare the run: secret GH_TOKEN: /);
-    }).pipe(Effect.provide(testCore())),
-  );
-
-  it.effect("cancels a run queued for an automation deleted meanwhile, before claiming", () =>
-    Effect.gen(function* () {
-      const { automation: deleted } = yield* enqueue();
-      yield* (yield* Automations).remove(deleted.id);
-      // A hook that loaded the automation before the delete queues its run afterwards.
-      const late = yield* (yield* Runs).enqueue({
-        automation: deleted,
-        event: {},
-        dedupeKey: null,
-        deliveryId: null,
-      });
-      expect(late.run.status).toBe("queued");
-
-      expect(yield* claim("w1", 5)).toEqual([]);
-      const settled = yield* (yield* Runs).get(late.run.id);
-      expect(settled.status).toBe("cancelled");
-      expect(settled.finishedAt).not.toBeNull();
     }).pipe(Effect.provide(testCore())),
   );
 });

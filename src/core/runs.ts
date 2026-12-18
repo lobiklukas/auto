@@ -3,11 +3,11 @@
  * automation's policy), read runs and their logs, cancel, retry.
  */
 import { Context, Effect, Layer } from "effect";
-import type {
-  Automation,
+import {
+  type Automation,
   AutomationNotFound,
-  AutomationStorageError,
-  DedupePolicy,
+  type AutomationStorageError,
+  type DedupePolicy,
 } from "../domain/Automation.ts";
 import type { AutomationId, DeliveryId, RunId } from "../domain/Ids.ts";
 import {
@@ -48,7 +48,10 @@ export type LogPageInput = {
 };
 
 export type RunsShape = {
-  readonly enqueue: (input: EnqueueInput) => Effect.Effect<EnqueueResult, RunStorageError>;
+  /** Fails with AutomationNotFound when the automation was deleted meanwhile. */
+  readonly enqueue: (
+    input: EnqueueInput,
+  ) => Effect.Effect<EnqueueResult, AutomationNotFound | RunStorageError>;
   readonly list: (input: RunListInput) => Effect.Effect<ReadonlyArray<Run>, RunStorageError>;
   readonly get: (id: RunId) => Effect.Effect<Run, RunNotFound | RunStorageError>;
   readonly logs: (
@@ -101,9 +104,17 @@ const make = Effect.gen(function* () {
     return run;
   });
 
+  const insert = Effect.fn("Runs.insert")(function* (
+    input: EnqueueInput,
+    dedupeStatuses: ReadonlyArray<RunStatus>,
+  ) {
+    const queued = yield* store.enqueue(yield* newRun(input), dedupeStatuses);
+    if (queued === undefined) return yield* new AutomationNotFound({ id: input.automation.id });
+    return queued;
+  });
+
   const enqueue = Effect.fn("Runs.enqueue")(function* (input: EnqueueInput) {
-    const run = yield* newRun(input);
-    return yield* store.enqueue(run, DEDUPE_STATUSES[input.automation.dedupe]);
+    return yield* insert(input, DEDUPE_STATUSES[input.automation.dedupe]);
   });
 
   const list = Effect.fn("Runs.list")(function* (input: RunListInput) {
@@ -148,13 +159,15 @@ const make = Effect.gen(function* () {
       });
     }
     const automation = yield* automations.get(previous.automationId);
-    const run = yield* newRun({
-      automation,
-      event: previous.event,
-      dedupeKey: previous.dedupeKey,
-      deliveryId: previous.deliveryId,
-    });
-    const queued = yield* store.enqueue(run, []);
+    const queued = yield* insert(
+      {
+        automation,
+        event: previous.event,
+        dedupeKey: previous.dedupeKey,
+        deliveryId: previous.deliveryId,
+      },
+      [],
+    );
     return queued.run;
   });
 

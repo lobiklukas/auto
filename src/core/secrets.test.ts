@@ -37,22 +37,19 @@ describe("Secrets", () => {
     }).pipe(Effect.provide(testCore())),
   );
 
-  it.effect("rotates a value, keeps names unique and validates input", () =>
+  it.effect("rotates a value, keeps its last use and keeps names unique", () =>
     Effect.gen(function* () {
       const secrets = yield* Secrets;
       const created = yield* secrets.create({ name: "API_KEY", value: VALUE });
+      yield* secrets.markUsed(["API_KEY"]);
+      const used = (yield* secrets.get(created.id)).lastUsedAt;
+      expect(used).not.toBeNull();
       const rotated = yield* secrets.update(created.id, { value: "rotated-value" });
-      expect(rotated.name).toBe("API_KEY");
+      expect(rotated).toMatchObject({ name: "API_KEY", lastUsedAt: used });
       expect((yield* secrets.reveal(["API_KEY"])).get("API_KEY")).toBe("rotated-value");
 
       expect((yield* Effect.flip(secrets.create({ name: "API_KEY", value: "x" })))._tag).toBe(
         "SecretNameTaken",
-      );
-      expect((yield* Effect.flip(secrets.create({ name: "lower", value: "x" })))._tag).toBe(
-        "InvalidSecret",
-      );
-      expect((yield* Effect.flip(secrets.update(created.id, { value: "" })))._tag).toBe(
-        "InvalidSecret",
       );
     }).pipe(Effect.provide(testCore())),
   );
