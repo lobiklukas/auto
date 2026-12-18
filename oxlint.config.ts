@@ -20,5 +20,5 @@ export default defineConfig({
       },
     ],
   },
-  ignorePatterns: ["node_modules", "dist", ".alchemy", "repos", "packages"],
+  ignorePatterns: ["node_modules", "dist", ".alchemy", ".auto-state", "repos", "packages"],
 });

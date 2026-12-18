@@ -10,5 +10,5 @@ export default defineConfig({
     alias: { "@/": fileURLToPath(new URL("./src/ui/", import.meta.url)) },
     dedupe: ["effect"],
   },
-  server: { watch: { ignored: ["**/.alchemy/**", "**/repos/**"] } },
+  server: { watch: { ignored: ["**/.alchemy/**", "**/repos/**", "**/.auto-state/**"] } },
 });
