@@ -7,7 +7,7 @@ import { Runs } from "./runs.ts";
 import { Secrets } from "./secrets.ts";
 import { AutomationStore } from "./stores.ts";
 import { testCore } from "./testing.ts";
-import { type HookRequest, TriggerHandlers } from "./triggers/handler.ts";
+import { Evaluation, type HookRequest, TriggerHandlers } from "./triggers/handler.ts";
 import { makeSentryTriggerHandler } from "./triggers/sentry.ts";
 
 const request = (overrides: Partial<HookRequest> = {}): HookRequest => ({
@@ -35,7 +35,7 @@ const deletingDeliveries = Layer.fresh(DeliveriesLive).pipe(
                 .remove({ id: automation.id, finishedAt: delivery.receivedAt })
                 .pipe(
                   Effect.orDie,
-                  Effect.as({ _tag: "Accept", event: delivery.body, dedupeKey: null } as const),
+                  Effect.as(Evaluation.Accept({ event: delivery.body, dedupeKey: null })),
                 ),
           },
           sentry: yield* makeSentryTriggerHandler,

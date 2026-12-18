@@ -4,7 +4,7 @@
  * turns a stored delivery into an event to queue (or a reason to ignore it),
  * before the response (`sync`) or after it through `Background` (`async`).
  */
-import { Context, type Effect } from "effect";
+import { Context, Data, type Effect } from "effect";
 import type { Automation } from "../../domain/Automation.ts";
 import type { Delivery, HookRejected, TriggerFailed } from "../../domain/Delivery.ts";
 import type { HttpTrigger, SentryTrigger } from "../../domain/Trigger.ts";
@@ -16,13 +16,12 @@ export type HookRequest = {
   readonly rawBody: string;
 };
 
-export type Evaluation =
-  | {
-      readonly _tag: "Accept";
-      readonly event: unknown;
-      readonly dedupeKey: string | null;
-    }
-  | { readonly _tag: "Ignore"; readonly reason: string };
+/** What a trigger makes of a delivery: queue a run with this event, or ignore it for a reason. */
+export type Evaluation = Data.TaggedEnum<{
+  Accept: { readonly event: unknown; readonly dedupeKey: string | null };
+  Ignore: { readonly reason: string };
+}>;
+export const Evaluation = Data.taggedEnum<Evaluation>();
 
 export type TriggerHandler<T> = {
   readonly evaluation: "sync" | "async";

@@ -31,7 +31,7 @@ import { Runs } from "./runs.ts";
 import { AutomationStore, DeliveryStore } from "./stores.ts";
 import { nowIso } from "./time.ts";
 import {
-  type Evaluation,
+  Evaluation,
   type HookRequest,
   type TriggerHandler,
   TriggerHandlers,
@@ -165,11 +165,13 @@ const make = Effect.gen(function* () {
   ) {
     const outcome = yield* Effect.result(handler.evaluate(pending));
     const delivery: Delivery = { ...pending, evaluatedAt: yield* nowIso };
-    const settled: HookResponse = Result.isFailure(outcome)
-      ? closed(delivery, "failed", outcome.failure.message)
-      : outcome.success._tag === "Ignore"
-        ? closed(delivery, "ignored", outcome.success.reason)
-        : yield* queueRun(automation, delivery, outcome.success);
+    const settled: HookResponse = yield* Result.match(outcome, {
+      onFailure: (error) => Effect.succeed(closed(delivery, "failed", error.message)),
+      onSuccess: Evaluation.$match({
+        Ignore: ({ reason }) => Effect.succeed(closed(delivery, "ignored", reason)),
+        Accept: ({ event, dedupeKey }) => queueRun(automation, delivery, { event, dedupeKey }),
+      }),
+    });
     yield* store.update(settled.delivery);
     return settled;
   });

@@ -26,7 +26,10 @@ const mint = (prefix: string): Effect.Effect<string> =>
     const millis = yield* Clock.currentTimeMillis;
     const random: string[] = [];
     for (let index = 0; index < RANDOM_CHUNKS; index += 1) {
-      random.push(encode(yield* Random.nextIntBetween(0, 2 ** 20), RANDOM_CHARS));
+      const chunk = yield* Random.nextIntBetween(0, ALPHABET.length ** RANDOM_CHARS, {
+        halfOpen: true,
+      });
+      random.push(encode(chunk, RANDOM_CHARS));
     }
     return `${prefix}${encode(millis, TIME_CHARS)}${random.join("")}`;
   });

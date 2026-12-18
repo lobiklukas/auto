@@ -8,7 +8,7 @@ import { HookRejected, TriggerFailed } from "../../domain/Delivery.ts";
 import type { HttpTrigger } from "../../domain/Trigger.ts";
 import { constantTimeEqual } from "../constantTime.ts";
 import { Secrets } from "../secrets.ts";
-import type { HookRequest, TriggerHandler } from "./handler.ts";
+import { Evaluation, type HookRequest, type TriggerHandler } from "./handler.ts";
 
 export const TOKEN_HEADER = "x-auto-token";
 
@@ -45,7 +45,7 @@ export const makeHttpTriggerHandler = Effect.gen(function* () {
     evaluation: "sync",
     verify,
     evaluate: ({ delivery }) =>
-      Effect.succeed({ _tag: "Accept", event: delivery.body, dedupeKey: null }),
+      Effect.succeed(Evaluation.Accept({ event: delivery.body, dedupeKey: null })),
   };
   return handler;
 });
