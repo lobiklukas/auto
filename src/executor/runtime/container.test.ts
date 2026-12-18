@@ -88,7 +88,7 @@ describe("container runtime", () => {
         `--name ${CONTAINER} --label auto.run=${RUN_ID} --label auto.worker=worker-test`,
       );
       expect(run).toContain(
-        "--user 1000:1000 --security-opt no-new-privileges --add-host=host.docker.internal:host-gateway",
+        "--user 1000:1000 --security-opt no-new-privileges --add-host=host.docker.internal:host-gateway --ulimit core=0",
       );
       expect(run).toContain(`--mount type=bind,source=${repo},target=${repo}`);
       const stateDir = `${root}/state/${RUN_ID}`;

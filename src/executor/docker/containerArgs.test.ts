@@ -43,6 +43,8 @@ describe("containerRunArgs", () => {
       "--security-opt",
       "no-new-privileges",
       "--add-host=host.docker.internal:host-gateway",
+      "--ulimit",
+      "core=0",
       "--mount",
       `type=bind,source=${spec.workdir},target=${spec.workdir}`,
       "--mount",
