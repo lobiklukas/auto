@@ -8,6 +8,10 @@ import { Html } from "effect/ui/html";
 import { Button } from "@/components/ui/button";
 import { fieldDescriptionId, inputClass } from "@/components/ui/input";
 import { AutoClient } from "../../client/AutoClient.ts";
+import { AutomationsTag } from "../automations/ListAutomations.ts";
+import { DeliveriesTag } from "../deliveries/ListDeliveries.ts";
+import { RunsTag } from "../runs/ListRuns.ts";
+import { SecretsTag } from "../secrets/ListSecrets.ts";
 import { Session } from "../session/Session.ts";
 
 const Token = Schema.Redacted(Schema.String);
@@ -19,9 +23,11 @@ export const LoginMessage = UiSchema.TaggedEnum({
   FailedLogin: { reason: Schema.String },
 });
 
+/** Signs the session back in; what the pages read while it was out is read again. */
 export class Login extends Command.Service<Login>()("auto/Login", {
   args: { token: Token },
   success: LoginMessage,
+  invalidates: () => [AutomationsTag, SecretsTag, RunsTag, DeliveriesTag],
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {

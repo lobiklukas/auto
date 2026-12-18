@@ -1,45 +1,46 @@
-import { describe, expect, it } from "@effect/vitest";
+import { describe, it } from "@effect/vitest";
 import { Effect } from "effect";
-import { Subscription } from "effect/ui";
+import { Command, Router } from "effect/ui";
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
-import type { RunId } from "../../../domain/Ids.ts";
+import type { Run } from "../../../domain/Run.ts";
 import { testAutomation, testDelivery, testLogChunk, testRun } from "../../../domain/testing.ts";
-import {
-  CancelRun,
-  DeleteAutomation,
-  LoadAutomations,
-  LoadRunDetail,
-  LoadRuns,
-  RetryRun,
-  TriggerRun,
-} from "./commands.ts";
-import { OverviewMessage as AppMessage } from "./OverviewModel.ts";
+import { AppRoute } from "../../routes.ts";
+import type { FollowedRun } from "../../runs/FollowRun.ts";
+import { CancelRun, CopyHookUrl, DeleteAutomation, RetryRun } from "./commands.ts";
+import { OverviewMessage, type OverviewRoute } from "./OverviewModel.ts";
 import { OverviewPageNoDeps } from "./OverviewPage.ts";
+import { RunNowForm, RunNowFormEvents } from "./RunNowForm.ts";
 
 const automation = testAutomation();
-const pollKey = (id: RunId) => Subscription.keyOf("poll-run", id);
+const runButton = (run: Run) => Locator.attr("data-run-id", run.id);
+const home = AppRoute.Overview({ search: {} });
+const selecting = (run: Run) => AppRoute.Overview({ search: { run: run.id } });
 
-/** A scene past the initial loads, showing `automation` and `runs`. */
-const loadedScene = (runs: ReadonlyArray<ReturnType<typeof testRun>> = []) =>
-  Effect.map(HtmlScene.make(OverviewPageNoDeps, { initialRunId: null }), (s) =>
-    s
-      .resolve(LoadRuns, AppMessage.SucceededLoadRuns({ automationId: null, runs }))
-      .resolve(LoadAutomations, AppMessage.SucceededLoadAutomations({ automations: [automation] })),
+/** What the page writes to the URL; the Router answers with the new route as props. */
+const patched = (route: OverviewRoute, patch: Router.SearchPatch<OverviewRoute>) =>
+  Router.patchSearch(AppRoute, route, patch).pipe(Command.asNoop);
+
+const followed = (run: Run, logs: FollowedRun["logs"] = [], done = true): FollowedRun => ({
+  run,
+  logs,
+  done,
+});
+
+/** A scene past the initial loads, showing `automation` and `runs`, at `route`. */
+const loadedScene = (runs: ReadonlyArray<Run> = [], route: OverviewRoute = home) =>
+  Effect.map(HtmlScene.make(OverviewPageNoDeps, { route }), (s) =>
+    s.loaded("automations", [automation]).loaded("runs", runs),
   );
 
 describe("OverviewPage", () => {
-  it.effect("runs its initial load Commands and renders automations", () =>
+  it.effect("shows its automations once loaded, with their policy and webhook", () =>
     Effect.gen(function* () {
-      const s = yield* HtmlScene.make(OverviewPageNoDeps, { initialRunId: null });
+      const s = yield* HtmlScene.make(OverviewPageNoDeps, { route: home });
       s.expect(Locator.text("Loading automations…"))
         .toExist()
-        .expectExact(LoadAutomations.make(), LoadRuns.make({ automationId: null }))
-        .resolve(LoadRuns, AppMessage.SucceededLoadRuns({ automationId: null, runs: [] }))
-        .resolve(
-          LoadAutomations,
-          AppMessage.SucceededLoadAutomations({ automations: [automation] }),
-        )
+        .loaded("automations", [automation])
+        .loaded("runs", [])
         .expect(Locator.text("Nightly build"))
         .toExist()
         .expect(Locator.text("NODE_ENV"))
@@ -49,11 +50,13 @@ describe("OverviewPage", () => {
         .expect(Locator.text("default branch · concurrency 1 · 3 attempts · dedupe active"))
         .toExist()
         .expect(Locator.text(`POST /hooks/${automation.id}`))
+        .toExist()
+        .expect(Locator.text("No runs yet"))
         .toExist();
     }),
   );
 
-  it.effect("links each automation to its edit form and its deliveries, and deletes it", () =>
+  it.effect("links each automation to its form and deliveries, and deletes it once confirmed", () =>
     Effect.gen(function* () {
       const s = yield* loadedScene();
       s.expect(HtmlLocator.role("link", { name: "New automation" }))
@@ -62,96 +65,76 @@ describe("OverviewPage", () => {
         .toHaveAttribute("href", `/automations/${automation.id}/edit`)
         .expect(HtmlLocator.role("link", { name: "Deliveries of Nightly build" }))
         .toHaveAttribute("href", `/deliveries?automation=${automation.id}`)
-        .click(HtmlLocator.role("button", { name: "Delete" }))
-        .expectExact(DeleteAutomation.make({ id: automation.id }))
-        .resolve(DeleteAutomation, AppMessage.SucceededDeleteAutomation({ id: automation.id }))
-        .expectExact(LoadAutomations.make(), LoadRuns.make({ automationId: null }))
-        .resolve(LoadAutomations, AppMessage.SucceededLoadAutomations({ automations: [] }))
-        .resolve(LoadRuns, AppMessage.SucceededLoadRuns({ automationId: null, runs: [] }))
-        .expect(Locator.text("Automation deleted."))
-        .toExist()
+        .click(HtmlLocator.role("button", { name: "Delete Nightly build" }))
+        .expectNone()
+        .click(HtmlLocator.role("button", { name: "Keep Nightly build" }))
+        .click(HtmlLocator.role("button", { name: "Delete Nightly build" }))
+        .click(HtmlLocator.role("button", { name: "Confirm delete Nightly build" }))
+        .expectExact(DeleteAutomation.make({ id: automation.id, name: automation.name }))
+        .resolve(
+          DeleteAutomation,
+          OverviewMessage.SucceededDeleteAutomation({ id: automation.id, name: automation.name }),
+        )
+        .loaded("automations", [])
+        .expect(HtmlLocator.role("status"))
+        .toHaveText("Deleted Nightly build.")
         .expect(Locator.text("No automations yet"))
         .toExist();
     }),
   );
 
-  it.effect("selects the run the page was opened with", () =>
+  it.effect("copies the absolute webhook URL and shows it", () =>
     Effect.gen(function* () {
-      const run = testRun({ status: "succeeded" });
-      const s = yield* HtmlScene.make(OverviewPageNoDeps, { initialRunId: run.id });
-      s.expectExact(
-        LoadAutomations.make(),
-        LoadRuns.make({ automationId: null }),
-        LoadRunDetail.make({ id: run.id, after: 0 }),
-      )
-        .resolve(LoadRuns, AppMessage.SucceededLoadRuns({ automationId: null, runs: [run] }))
-        .resolve(
-          LoadAutomations,
-          AppMessage.SucceededLoadAutomations({ automations: [automation] }),
+      const s = yield* loadedScene();
+      const url = `https://auto.example/hooks/${automation.id}`;
+      s.click(HtmlLocator.role("button", { name: "Copy webhook URL of Nightly build" }))
+        .expectExact(CopyHookUrl.make({ automationId: automation.id }))
+        .resolve(CopyHookUrl, OverviewMessage.CopiedHookUrl({ url, copied: true }))
+        .expect(HtmlLocator.role("status"))
+        .toHaveText(`Copied the webhook URL ${url}.`);
+    }),
+  );
+
+  it.effect("runs an automation now with the form, then selects the queued run", () =>
+    Effect.gen(function* () {
+      const queued = testRun({ status: "queued" });
+      const s = yield* loadedScene();
+      s.click(HtmlLocator.role("button", { name: "Run now: Nightly build" }))
+        .expect(HtmlLocator.role("button", { name: "Run now: Nightly build" }))
+        .toHaveAttribute("aria-expanded", "true")
+        .childEmit(
+          RunNowForm,
+          automation.id,
+          RunNowFormEvents.Queued({ response: { delivery: testDelivery(queued), run: queued } }),
         )
-        .resolve(
-          LoadRunDetail,
-          AppMessage.SucceededLoadRunDetail({
-            run,
-            logs: { chunks: [testLogChunk(1, "hola, auto!\n")], lastSeq: 1, done: true },
-          }),
-        )
-        .expect(Locator.text("hola, auto!"))
+        .expectExact(patched(home, { run: queued.id }))
+        .resolve(Router.PatchSearch, "navigated")
+        .props({ route: selecting(queued) })
+        .loaded("run", followed(queued, [], false))
+        .expect(HtmlLocator.role("status"))
+        .toHaveText("Run queued.")
+        .expect(HtmlLocator.role("button", { name: "Run now: Nightly build" }))
+        .toHaveAttribute("aria-expanded", "false")
+        .expect(Locator.text("Waiting for output…"))
         .toExist();
     }),
   );
 
-  it.effect("queues a run, then polls its status and logs until it is finished", () =>
+  it.effect("filters the runs by automation and selects one, through the URL", () =>
     Effect.gen(function* () {
-      const queued = testRun({ status: "queued" });
-      const running = testRun({ status: "running" });
-      const succeeded = testRun({ status: "succeeded" });
-      const s = yield* loadedScene();
-      s.click(HtmlLocator.role("button", { name: "Run now" }))
-        .expectExact(TriggerRun.make({ automationId: automation.id }))
-        .expect(HtmlLocator.role("button", { name: "Queueing…" }))
-        .toBeDisabled()
-        .resolve(
-          TriggerRun,
-          AppMessage.SucceededTriggerRun({
-            response: { delivery: testDelivery(queued), run: queued },
-          }),
-        )
-        .expectExact(LoadRuns.make({ automationId: null }))
-        .resolve(LoadRuns, AppMessage.SucceededLoadRuns({ automationId: null, runs: [queued] }))
-        .expect(Locator.text("Run queued."))
-        .toExist()
-        .expect(Locator.text("Waiting for output…"))
-        .toExist();
-      expect(s.subscriptions).toEqual([pollKey(queued.id)]);
-
-      s.subscription(pollKey(queued.id), AppMessage.TickedRunPoll())
-        .expectExact(LoadRunDetail.make({ id: queued.id, after: 0 }))
-        .resolve(
-          LoadRunDetail,
-          AppMessage.SucceededLoadRunDetail({
-            run: running,
-            logs: { chunks: [testLogChunk(1, "run: hello\n", "system")], lastSeq: 1, done: false },
-          }),
-        )
-        .expect(Locator.text("run: hello"))
-        .toExist()
-        .expect(HtmlLocator.role("button", { name: "Cancel" }))
-        .toExist()
-        .subscription(pollKey(queued.id), AppMessage.TickedRunPoll())
-        .expectExact(LoadRunDetail.make({ id: queued.id, after: 1 }))
-        .resolve(
-          LoadRunDetail,
-          AppMessage.SucceededLoadRunDetail({
-            run: succeeded,
-            logs: { chunks: [testLogChunk(2, "hola, auto!\n")], lastSeq: 2, done: true },
-          }),
-        )
-        .expect(Locator.text("hola, auto!"))
-        .toExist()
-        .expect(HtmlLocator.role("button", { name: "Retry" }))
-        .toExist();
-      expect(s.subscriptions).toEqual([]);
+      const run = testRun({ status: "succeeded" });
+      const filtered = AppRoute.Overview({ search: { automation: automation.id } });
+      const s = yield* loadedScene([run]);
+      s.change(HtmlLocator.label("Filter by automation"), automation.id)
+        .expectExact(patched(home, { automation: automation.id, run: undefined }))
+        .resolve(Router.PatchSearch, "navigated")
+        .props({ route: filtered })
+        .loaded("runs", [run])
+        .expect(HtmlLocator.label("Filter by automation"))
+        .toHaveValue(automation.id)
+        .click(runButton(run))
+        .expectExact(patched(filtered, { run: run.id }))
+        .resolve(Router.PatchSearch, "navigated");
     }),
   );
 
@@ -162,23 +145,18 @@ describe("OverviewPage", () => {
         exitCode: 1,
         error: "workflow exited with code 1",
       });
-      const s = yield* loadedScene([failed]);
-      s.click(HtmlLocator.role("button", { name: /Nightly build/ }))
-        .expectExact(LoadRunDetail.make({ id: failed.id, after: 0 }))
-        .resolve(
-          LoadRunDetail,
-          AppMessage.SucceededLoadRunDetail({
-            run: failed,
-            logs: {
-              chunks: [
-                testLogChunk(1, "hello from workflow\n"),
-                testLogChunk(2, "boom\n", "stderr"),
-              ],
-              lastSeq: 2,
-              done: true,
-            },
-          }),
+      const s = yield* loadedScene([failed], selecting(failed));
+      s.expect(Locator.text("Loading run…"))
+        .toExist()
+        .loaded(
+          "run",
+          followed(failed, [
+            testLogChunk(1, "hello from workflow\n"),
+            testLogChunk(2, "boom\n", "stderr"),
+          ]),
         )
+        .expect(runButton(failed))
+        .toHaveAttribute("aria-pressed", "true")
         .expect(HtmlLocator.role("heading", { name: "Run detail" }))
         .toExist()
         .expect(Locator.text("hello from workflow"))
@@ -193,32 +171,27 @@ describe("OverviewPage", () => {
         .toExist()
         .expect(Locator.text("1.25 s"))
         .toExist();
-      expect(s.subscriptions).toEqual([]);
     }),
   );
 
   it.effect("cancels a running run", () =>
     Effect.gen(function* () {
       const running = testRun({ status: "running" });
-      const s = yield* loadedScene([running]);
-      s.click(HtmlLocator.role("button", { name: /Nightly build/ }))
-        .resolve(
-          LoadRunDetail,
-          AppMessage.SucceededLoadRunDetail({
-            run: running,
-            logs: { chunks: [], lastSeq: 0, done: false },
-          }),
-        )
+      const s = yield* loadedScene([running], selecting(running));
+      s.loaded("run", followed(running, [], false))
+        .expect(HtmlLocator.role("heading", { name: "Logs (live)" }))
+        .toExist()
         .click(HtmlLocator.role("button", { name: "Cancel" }))
         .expectExact(CancelRun.make({ id: running.id }))
         .resolve(
           CancelRun,
-          AppMessage.SucceededCancelRun({
+          OverviewMessage.SucceededCancelRun({
             run: testRun({ status: "running", cancelRequested: true }),
           }),
         )
-        .expect(Locator.text("Cancel requested."))
-        .toExist()
+        .loaded("run", followed(testRun({ status: "running", cancelRequested: true }), [], false))
+        .expect(HtmlLocator.role("status"))
+        .toHaveText("Cancel requested.")
         .expect(HtmlLocator.role("button", { name: "Cancelling…" }))
         .toBeDisabled();
     }),
@@ -228,28 +201,20 @@ describe("OverviewPage", () => {
     Effect.gen(function* () {
       const failed = testRun({ status: "failed", exitCode: 1 });
       const retried = testRun({ id: "run_00000000000000000000000001", status: "queued" });
-      const s = yield* loadedScene([failed]);
-      s.click(HtmlLocator.role("button", { name: /Nightly build/ }))
-        .resolve(
-          LoadRunDetail,
-          AppMessage.SucceededLoadRunDetail({
-            run: failed,
-            logs: { chunks: [], lastSeq: 0, done: true },
-          }),
-        )
+      const s = yield* loadedScene([failed], selecting(failed));
+      s.loaded("run", followed(failed))
         .click(HtmlLocator.role("button", { name: "Retry" }))
         .expectExact(RetryRun.make({ id: failed.id }))
-        .resolve(RetryRun, AppMessage.SucceededRetryRun({ run: retried }))
-        .expectExact(LoadRuns.make({ automationId: null }))
-        .resolve(
-          LoadRuns,
-          AppMessage.SucceededLoadRuns({ automationId: null, runs: [retried, failed] }),
-        )
-        .expect(Locator.text("Retry queued."))
-        .toExist()
+        .resolve(RetryRun, OverviewMessage.SucceededRetryRun({ run: retried }))
+        .expectExact(patched(selecting(failed), { run: retried.id }))
+        .resolve(Router.PatchSearch, "navigated")
+        .props({ route: selecting(retried) })
+        .loaded("runs", [retried, failed])
+        .loaded("run", followed(retried, [], false))
+        .expect(HtmlLocator.role("status"))
+        .toHaveText("Retry queued.")
         .expect(Locator.text(retried.id))
         .toExist();
-      expect(s.subscriptions).toEqual([pollKey(retried.id)]);
     }),
   );
 });

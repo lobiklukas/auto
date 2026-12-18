@@ -1,17 +1,35 @@
 /** The deliveries page's view: the filter, the list, and the selected delivery's detail. */
+import { Option, Schema } from "effect";
+import { AsyncResult } from "effect/reactivity";
 import type { View } from "effect/ui";
 import type { Html } from "effect/ui/html";
 import { Badge, type BadgeVariant } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Empty } from "@/components/ui/empty";
 import { formatEvent, formatTimestamp } from "@/lib/format";
+import { failureMessage, isLoading, valueOr } from "@/lib/results";
+import type { AutoClientError } from "../../../client/AutoClient.ts";
+import type { Automation } from "../../../domain/Automation.ts";
 import type { Delivery, DeliveryStatus } from "../../../domain/Delivery.ts";
-import type { AutomationId } from "../../../domain/Ids.ts";
+import { AutomationId } from "../../../domain/Ids.ts";
+import type { DeliveryDetail as DeliveryWithRun } from "../../deliveries/GetDelivery.ts";
 import { AppRoute } from "../../routes.ts";
-import { LoadDeliveries, LoadDelivery, ReplayDelivery } from "./commands.ts";
-import { DeliveriesMessage, type DeliveriesModel } from "./DeliveriesModel.ts";
+import { ReplayDelivery } from "./commands.ts";
+import {
+  DeliveriesMessage,
+  type DeliveriesModel,
+  type DeliveriesRoute,
+} from "./DeliveriesModel.ts";
 
 type H = Html.H<DeliveriesMessage>;
+
+/** The page's route and what its queries hold. */
+export type DeliveriesData = {
+  readonly route: DeliveriesRoute;
+  readonly automations: AsyncResult.AsyncResult<ReadonlyArray<Automation>, AutoClientError>;
+  readonly deliveries: AsyncResult.AsyncResult<ReadonlyArray<Delivery>, AutoClientError>;
+  readonly delivery: AsyncResult.AsyncResult<DeliveryWithRun, AutoClientError>;
+};
 
 const statusVariant: Record<DeliveryStatus, BadgeVariant> = {
   pending: "outline",
@@ -41,11 +59,12 @@ const Fact = (h: H, label: string, value: View.Children<DeliveriesMessage, never
     h.dd.class("break-all font-mono").children(value),
   );
 
-const DeliveryList = (h: H, model: DeliveriesModel, nameOf: (id: AutomationId) => string) => {
-  if (h.isRunning(LoadDeliveries) && model.deliveries.length === 0) {
+const DeliveryList = (h: H, data: DeliveriesData, nameOf: (id: AutomationId) => string) => {
+  if (isLoading(data.deliveries)) {
     return h.p.class("text-sm text-muted-foreground").children("Loading deliveries…");
   }
-  if (model.deliveries.length === 0) {
+  const deliveries = valueOr(data.deliveries, []);
+  if (deliveries.length === 0) {
     return Empty(h).children(
       Empty.Header(h).children(
         Empty.Title(h).children("No deliveries yet"),
@@ -59,8 +78,8 @@ const DeliveryList = (h: H, model: DeliveriesModel, nameOf: (id: AutomationId) =
     .attr("aria-label", "Delivery history")
     .class("flex flex-col gap-2")
     .children(
-      model.deliveries.map((delivery) => {
-        const selected = delivery.id === model.selectedId;
+      deliveries.map((delivery) => {
+        const selected = delivery.id === data.route.search.delivery;
         return h.li.key(delivery.id).children(
           h.button
             .attr("type", "button")
@@ -96,26 +115,27 @@ const DeliveryList = (h: H, model: DeliveriesModel, nameOf: (id: AutomationId) =
     );
 };
 
-const RunLink = (h: H, model: DeliveriesModel, delivery: Delivery) => {
+const RunLink = (h: H, { delivery, run }: DeliveryWithRun) => {
   if (delivery.runId === null) return "—";
-  const status = model.detailRun?.id === delivery.runId ? ` (${model.detailRun.status})` : "";
+  const status = run?.id === delivery.runId ? ` (${run.status})` : "";
   return h.a
     .class("underline")
     .attr("href", AppRoute.Overview.href({ search: { run: delivery.runId } }))
     .children(`${delivery.runId}${status}`);
 };
 
-const DeliveryDetail = (h: H, model: DeliveriesModel, nameOf: (id: AutomationId) => string) => {
-  const delivery = model.detail;
-  if (delivery === null) {
+const DeliveryDetail = (h: H, data: DeliveriesData, nameOf: (id: AutomationId) => string) => {
+  const detail = AsyncResult.value(data.delivery);
+  if (data.route.search.delivery === undefined || Option.isNone(detail)) {
     return h.p
       .class("text-sm text-muted-foreground")
       .children(
-        model.selectedId !== null && h.isRunning(LoadDelivery)
+        data.route.search.delivery !== undefined && isLoading(data.delivery)
           ? "Loading delivery…"
           : "Select a delivery to see its request, its event and its run.",
       );
   }
+  const { delivery } = detail.value;
   const replaying = h.isRunning(ReplayDelivery);
   return h.div.class("flex flex-col gap-4").children(
     h.div.class("flex flex-wrap items-center justify-between gap-2").children(
@@ -143,7 +163,7 @@ const DeliveryDetail = (h: H, model: DeliveriesModel, nameOf: (id: AutomationId)
         Fact(h, "Evaluated", formatTimestamp(delivery.evaluatedAt)),
         Fact(h, "Reason", delivery.reason ?? "—"),
         Fact(h, "Dedupe key", delivery.dedupeKey ?? "—"),
-        Fact(h, "Run", RunLink(h, model, delivery)),
+        Fact(h, "Run", RunLink(h, detail.value)),
       ),
     Json(h, "Headers", delivery.headers),
     Json(h, "Body", delivery.body),
@@ -151,10 +171,19 @@ const DeliveryDetail = (h: H, model: DeliveriesModel, nameOf: (id: AutomationId)
   );
 };
 
-export const DeliveriesView = (h: H, model: DeliveriesModel) => {
+const toFilter = (value: string) =>
+  DeliveriesMessage.ChangedFilter({
+    automationId: Option.getOrNull(Schema.decodeUnknownOption(AutomationId)(value)),
+  });
+
+export const DeliveriesView = (h: H, model: DeliveriesModel, data: DeliveriesData) => {
+  const automations = valueOr(data.automations, []);
   const nameOf = (id: AutomationId): string =>
-    model.automations.find((automation) => automation.id === id)?.name ?? id;
-  const refreshing = h.isRunning(LoadDeliveries);
+    automations.find((automation) => automation.id === id)?.name ?? id;
+  const filter = data.route.search.automation ?? null;
+  const refreshing = AsyncResult.isWaiting(data.deliveries);
+  const listError = failureMessage(data.deliveries);
+  const detailError = model.replayError ?? failureMessage(data.delivery);
   return h.section
     .attr("aria-label", "Deliveries")
     .class("flex flex-col gap-4")
@@ -169,18 +198,18 @@ export const DeliveriesView = (h: H, model: DeliveriesModel) => {
           h.select
             .id("delivery-filter")
             .class("h-8 rounded-lg border border-border bg-card px-2 text-sm")
-            .value(model.filter ?? "")
-            .on("change", ({ value }) => DeliveriesMessage.ChangedFilter({ value }))
+            .value(filter ?? "")
+            .on("change", ({ value }) => toFilter(value))
             .children(
               h.option
                 .attr("value", "")
-                .selected(model.filter === null)
+                .selected(filter === null)
                 .children("All automations"),
-              model.automations.map((automation) =>
+              automations.map((automation) =>
                 h.option
                   .key(automation.id)
                   .attr("value", automation.id)
-                  .selected(model.filter === automation.id)
+                  .selected(filter === automation.id)
                   .children(automation.name),
               ),
             ),
@@ -197,10 +226,10 @@ export const DeliveriesView = (h: H, model: DeliveriesModel) => {
           .attr("role", "status")
           .class("rounded-lg border border-border bg-card px-3 py-2 text-sm")
           .children(model.notice),
-      model.listError !== null &&
-        h.p.attr("role", "alert").class("text-sm text-destructive").children(model.listError),
+      listError !== null &&
+        h.p.attr("role", "alert").class("text-sm text-destructive").children(listError),
       h.div.class("grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]").children(
-        h.div.class("min-w-0").children(DeliveryList(h, model, nameOf)),
+        h.div.class("min-w-0").children(DeliveryList(h, data, nameOf)),
         h.section
           .attr("aria-label", "Delivery detail")
           .class(
@@ -208,12 +237,9 @@ export const DeliveriesView = (h: H, model: DeliveriesModel) => {
           )
           .children(
             h.h3.class("text-base font-medium").children("Delivery detail"),
-            model.detailError !== null &&
-              h.p
-                .attr("role", "alert")
-                .class("text-sm text-destructive")
-                .children(model.detailError),
-            DeliveryDetail(h, model, nameOf),
+            detailError !== null &&
+              h.p.attr("role", "alert").class("text-sm text-destructive").children(detailError),
+            DeliveryDetail(h, data, nameOf),
           ),
       ),
     );

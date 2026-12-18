@@ -1,7 +1,8 @@
 /**
  * The secrets page's messages, Model and create-form validation. Typed values
  * are `Redacted` from the input on, so the message log and devtools never
- * show them, and they are dropped once the API took them.
+ * show them, and they are dropped once the API took them. The secrets and
+ * automations themselves are the page's query results, not Model state.
  */
 import { Redacted, Schema } from "effect";
 import { UiSchema, Validation } from "effect/ui";
@@ -38,17 +39,13 @@ export const SecretEdit = Schema.Struct({
 export type SecretEdit = typeof SecretEdit.Type;
 
 export const SecretsMessage = UiSchema.TaggedEnum({
-  SucceededLoadSecrets: { secrets: Schema.Array(Secret) },
-  FailedLoadSecrets: { reason: Schema.String },
-  SucceededLoadAutomations: { automations: Schema.Array(Automation) },
-  FailedLoadAutomations: { reason: Schema.String },
   UpdatedNewField: { field: NewSecretField, value: Schema.String },
   UpdatedNewValue: { value: Value },
   SubmittedNewSecret: {},
   SucceededCreateSecret: { secret: Secret },
   FailedCreateSecret: { reason: Schema.String },
   ClickedRotate: { id: SecretId },
-  ClickedEditDescription: { id: SecretId },
+  ClickedEditDescription: { id: SecretId, description: Schema.String },
   ClickedCancelEdit: {},
   UpdatedEditValue: { value: Value },
   UpdatedEditDescription: { value: Schema.String },
@@ -56,19 +53,19 @@ export const SecretsMessage = UiSchema.TaggedEnum({
   SucceededUpdateSecret: { secret: Secret },
   FailedUpdateSecret: { reason: Schema.String },
   ClickedDeleteSecret: { id: SecretId },
-  SucceededDeleteSecret: { id: SecretId },
+  ClickedKeepSecret: {},
+  ConfirmedDeleteSecret: { id: SecretId, name: SecretName },
+  SucceededDeleteSecret: { name: SecretName },
   FailedDeleteSecret: { id: SecretId, reason: Schema.String, inUse: Schema.Boolean },
 });
 export type SecretsMessage = typeof SecretsMessage.Type;
 
 export const SecretsModel = Schema.Struct({
-  secrets: Schema.Array(Secret),
-  secretsError: Schema.NullOr(Schema.String),
-  /** To name the automations a secret is used by. */
-  automations: Schema.Array(Automation),
   newSecret: NewSecretValidation.State,
   createError: Schema.NullOr(Schema.String),
   edit: Schema.NullOr(SecretEdit),
+  /** The secret whose Delete waits for a confirmation. */
+  confirmingDelete: Schema.NullOr(SecretId),
   /** Why a secret could not be deleted, shown on its row; `inUse` is the API's 409 SecretInUse. */
   deleteError: Schema.NullOr(
     Schema.Struct({ id: SecretId, reason: Schema.String, inUse: Schema.Boolean }),
@@ -81,18 +78,17 @@ export const emptyNewSecret = () =>
   NewSecretValidation.init({ name: "", value: Redacted.make(""), description: "" });
 
 export const initModel = (): SecretsModel => ({
-  secrets: [],
-  secretsError: null,
-  automations: [],
   newSecret: emptyNewSecret(),
   createError: null,
   edit: null,
+  confirmingDelete: null,
   deleteError: null,
   notice: null,
 });
 
-/** The names of the automations a secret is used by (an id when it is not loaded). */
-export const usedByNames = (model: SecretsModel, secret: Secret): ReadonlyArray<string> =>
-  secret.usedBy.map(
-    (id) => model.automations.find((automation) => automation.id === id)?.name ?? id,
-  );
+/** The names of the automations a secret is used by (an id when it is not listed). */
+export const usedByNames = (
+  automations: ReadonlyArray<Automation>,
+  secret: Secret,
+): ReadonlyArray<string> =>
+  secret.usedBy.map((id) => automations.find((automation) => automation.id === id)?.name ?? id);

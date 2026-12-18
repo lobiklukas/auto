@@ -1,12 +1,17 @@
 /** The runs section: the filtered run list and the selected run's detail with its live logs. */
+import { Option, Schema } from "effect";
+import { AsyncResult } from "effect/reactivity";
 import type { Html } from "effect/ui/html";
 import { Badge, type BadgeVariant } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Empty } from "@/components/ui/empty";
 import { formatDuration, formatEvent, formatTimestamp } from "@/lib/format";
-import type { AutomationId } from "../../../domain/Ids.ts";
+import { failureMessage, isLoading, valueOr } from "@/lib/results";
+import { AutomationId } from "../../../domain/Ids.ts";
 import { isFinished, type Run, type RunLogChunk, type RunStatus } from "../../../domain/Run.ts";
-import { CancelRun, LoadRunDetail, LoadRuns, RetryRun } from "./commands.ts";
+import type { FollowedRun } from "../../runs/FollowRun.ts";
+import type { OverviewData } from "./automationList.ts";
+import { CancelRun, RetryRun } from "./commands.ts";
 import { OverviewMessage, type OverviewModel } from "./OverviewModel.ts";
 
 type H = Html.H<OverviewMessage>;
@@ -43,11 +48,12 @@ const streamClass: Record<RunLogChunk["stream"], string> = {
 const preClass =
   "overflow-x-auto whitespace-pre-wrap break-words rounded-lg bg-muted/60 p-3 font-mono text-xs";
 
-const RunList = (h: H, model: OverviewModel, automationName: (id: AutomationId) => string) => {
-  if (h.isRunning(LoadRuns) && model.runs.length === 0) {
+const RunList = (h: H, data: OverviewData, automationName: (id: AutomationId) => string) => {
+  if (isLoading(data.runs)) {
     return h.p.class("text-sm text-muted-foreground").children("Loading runs…");
   }
-  if (model.runs.length === 0) {
+  const runs = valueOr(data.runs, []);
+  if (runs.length === 0) {
     return Empty(h).children(
       Empty.Header(h).children(
         Empty.Title(h).children("No runs yet"),
@@ -59,8 +65,8 @@ const RunList = (h: H, model: OverviewModel, automationName: (id: AutomationId) 
     .class("flex flex-col gap-2")
     .attr("aria-label", "Run history")
     .children(
-      model.runs.map((run) => {
-        const selected = run.id === model.selectedRunId;
+      runs.map((run) => {
+        const selected = run.id === data.route.search.run;
         return h.li.key(run.id).children(
           h.button
             .attr("type", "button")
@@ -121,19 +127,19 @@ const Fact = (h: H, label: string, value: string, mono = true) =>
     h.dd.class(mono ? "font-mono" : "font-medium").children(value),
   );
 
-const Logs = (h: H, model: OverviewModel) =>
+const Logs = (h: H, { logs, done }: FollowedRun) =>
   h.div.class("flex flex-col gap-1").children(
-    h.h4.class("text-sm font-medium").children(model.logsDone ? "Logs" : "Logs (live)"),
+    h.h4.class("text-sm font-medium").children(done ? "Logs" : "Logs (live)"),
     h.pre
       .attr("aria-label", "logs")
-      .attr("aria-live", model.logsDone ? undefined : "polite")
+      .attr("aria-live", done ? undefined : "polite")
       .class(preClass)
       .children(
-        model.logs.length === 0
-          ? model.logsDone
+        logs.length === 0
+          ? done
             ? "(no output)"
             : "Waiting for output…"
-          : model.logs.map((chunk) =>
+          : logs.map((chunk) =>
               h.span
                 .key(`log-${chunk.seq}`)
                 .attr("data-stream", chunk.stream)
@@ -146,10 +152,10 @@ const Logs = (h: H, model: OverviewModel) =>
 const RunDetail = (
   h: H,
   model: OverviewModel,
-  run: Run | undefined,
+  followed: FollowedRun | undefined,
   automationName: (id: AutomationId) => string,
 ) => {
-  if (run === undefined) {
+  if (followed === undefined) {
     return h.section
       .attr("aria-label", "Run detail")
       .class("rounded-xl border border-border bg-card p-4 shadow-card")
@@ -160,6 +166,7 @@ const RunDetail = (
           .children("Select a run to see its logs, exit code and event."),
       );
   }
+  const { run } = followed;
   return h.section
     .attr("aria-label", "Run detail")
     .class("flex flex-col gap-4 rounded-xl border border-border bg-card p-4 shadow-card")
@@ -194,9 +201,9 @@ const RunDetail = (
             "rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive",
           )
           .children(run.error),
-      model.runDetailError !== null &&
-        h.p.attr("role", "alert").class("text-sm text-destructive").children(model.runDetailError),
-      Logs(h, model),
+      model.runError !== null &&
+        h.p.attr("role", "alert").class("text-sm text-destructive").children(model.runError),
+      Logs(h, followed),
       h.div
         .class("flex flex-col gap-1")
         .children(
@@ -206,15 +213,38 @@ const RunDetail = (
     );
 };
 
-export const RunsSection = (h: H, model: OverviewModel) => {
+const toRunFilter = (value: string) =>
+  OverviewMessage.ChangedRunFilter({
+    automationId: Option.getOrNull(Schema.decodeUnknownOption(AutomationId)(value)),
+  });
+
+/** The selected run's detail: loading, why it could not be read, or the run as followed. */
+const SelectedRun = (
+  h: H,
+  model: OverviewModel,
+  data: OverviewData,
+  automationName: (id: AutomationId) => string,
+) => {
+  if (data.route.search.run === undefined) return RunDetail(h, model, undefined, automationName);
+  if (isLoading(data.run))
+    return h.p.class("text-sm text-muted-foreground").children("Loading run…");
+  const followed = AsyncResult.value(data.run);
+  const error = failureMessage(data.run);
+  return h.div
+    .class("flex flex-col gap-2")
+    .children(
+      error !== null && h.p.attr("role", "alert").class("text-sm text-destructive").children(error),
+      Option.isSome(followed) && RunDetail(h, model, followed.value, automationName),
+    );
+};
+
+export const RunsSection = (h: H, model: OverviewModel, data: OverviewData) => {
+  const automations = valueOr(data.automations, []);
   const automationName = (id: AutomationId): string =>
-    model.automations.find((automation) => automation.id === id)?.name ?? id;
-  const selectedRun =
-    model.runDetail !== null && model.runDetail.id === model.selectedRunId
-      ? model.runDetail
-      : model.runs.find((run) => run.id === model.selectedRunId);
-  const refreshing = h.isRunning(LoadRuns);
-  const loadingDetail = selectedRun === undefined && h.isRunning(LoadRunDetail);
+    automations.find((automation) => automation.id === id)?.name ?? id;
+  const filter = data.route.search.automation ?? null;
+  const refreshing = AsyncResult.isWaiting(data.runs);
+  const listError = failureMessage(data.runs);
   return h.section
     .attr("aria-label", "Runs")
     .class("flex flex-col gap-4")
@@ -229,42 +259,36 @@ export const RunsSection = (h: H, model: OverviewModel) => {
           h.select
             .id("run-filter")
             .class("h-8 rounded-lg border border-border bg-card px-2 text-sm")
-            .value(model.runFilter ?? "")
-            .on("change", ({ value }) => OverviewMessage.ChangedRunFilter({ value }))
+            .value(filter ?? "")
+            .on("change", ({ value }) => toRunFilter(value))
             .children(
               h.option
                 .attr("value", "")
-                .selected(model.runFilter === null)
+                .selected(filter === null)
                 .children("All automations"),
-              model.automations.map((automation) =>
+              automations.map((automation) =>
                 h.option
                   .key(automation.id)
                   .attr("value", automation.id)
-                  .selected(model.runFilter === automation.id)
+                  .selected(filter === automation.id)
                   .children(automation.name),
               ),
             ),
           Button(h, {
             variant: "outline",
             size: "sm",
-            props: { disabled: refreshing },
+            props: { type: "button", disabled: refreshing },
             onPress: OverviewMessage.ClickedRefreshRuns(),
           }).children(refreshing ? "Refreshing…" : "Refresh"),
         ),
       ),
-      model.runsError !== null &&
-        h.p.attr("role", "alert").class("text-sm text-destructive").children(model.runsError),
+      listError !== null &&
+        h.p.attr("role", "alert").class("text-sm text-destructive").children(listError),
       h.div
         .class("grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]")
         .children(
-          h.div.class("min-w-0").children(RunList(h, model, automationName)),
-          h.div
-            .class("min-w-0")
-            .children(
-              loadingDetail
-                ? h.p.class("text-sm text-muted-foreground").children("Loading run…")
-                : RunDetail(h, model, selectedRun, automationName),
-            ),
+          h.div.class("min-w-0").children(RunList(h, data, automationName)),
+          h.div.class("min-w-0").children(SelectedRun(h, model, data, automationName)),
         ),
     );
 };

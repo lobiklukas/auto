@@ -55,8 +55,16 @@ test("creates an automation, queues a run, follows its logs, and retries it", as
   await expect(automations.getByText("POST /hooks/")).toBeVisible();
   await expect(automations.getByText("GREETING")).toBeVisible();
 
-  await automations.getByRole("button", { name: "Run now" }).click();
+  await automations.getByRole("button", { name: "Copy webhook URL of hello" }).click();
+  await expect(page.getByRole("status")).toContainText("http://127.0.0.1:4319/hooks/aut_");
+
+  await automations.getByRole("button", { name: "Run now: hello" }).click();
+  const runNow = automations.getByRole("form", { name: "Run hello now" });
+  await expect(runNow.getByLabel("Event (JSON)")).toHaveValue("{}");
+  await expectAccessible(page);
+  await runNow.getByRole("button", { name: "Queue run" }).click();
   await expect(page.getByRole("status")).toHaveText("Run queued.");
+  await expect(page).toHaveURL(/\?run=run_/);
   const detail = page.getByRole("region", { name: "Run detail" });
   await expect(detail.getByLabel("logs")).toContainText("run run_");
   await expect(detail.locator('[data-status="succeeded"]')).toBeVisible();
@@ -68,6 +76,8 @@ test("creates an automation, queues a run, follows its logs, and retries it", as
     2,
   );
 
-  await automations.getByRole("button", { name: "Delete" }).click();
+  await automations.getByRole("button", { name: "Delete hello" }).click();
+  await automations.getByRole("button", { name: "Confirm delete hello" }).click();
+  await expect(page.getByRole("status")).toHaveText("Deleted hello.");
   await expect(automations.getByText("No automations yet")).toBeVisible();
 });

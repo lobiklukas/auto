@@ -4,16 +4,20 @@
  */
 import { Schema } from "effect";
 import { Route } from "effect/ui";
-import { AutomationId, RunId } from "../domain/Ids.ts";
+import { AutomationId, DeliveryId, RunId } from "../domain/Ids.ts";
 
 export const AppRoute = Route.union({
-  /** The automations and the runs; `run` selects one. */
-  Overview: Route.make("/", { search: { run: Schema.optional(RunId) } }),
+  /** The automations and the runs, of one automation when `automation` is set; `run` selects one. */
+  Overview: Route.make("/", {
+    search: { automation: Schema.optional(AutomationId), run: Schema.optional(RunId) },
+  }),
   NewAutomation: Route.make("/automations/new"),
   EditAutomation: Route.make("/automations/:id/edit", { params: { id: AutomationId } }),
   Secrets: Route.make("/secrets"),
-  /** The hook requests, of one automation when `automation` is set. */
-  Deliveries: Route.make("/deliveries", { search: { automation: Schema.optional(AutomationId) } }),
+  /** The hook requests, of one automation when `automation` is set; `delivery` selects one. */
+  Deliveries: Route.make("/deliveries", {
+    search: { automation: Schema.optional(AutomationId), delivery: Schema.optional(DeliveryId) },
+  }),
   NotFound: Route.make("/*"),
 });
 export type AppRoute = typeof AppRoute.Type;

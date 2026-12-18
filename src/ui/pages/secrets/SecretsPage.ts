@@ -1,19 +1,15 @@
 /**
  * Shared secrets: the list with what uses each one and when it was last used,
- * create, rotate the value, edit the description, delete (refused while an
- * automation uses it). Values go to the API and are never shown.
+ * create, rotate the value, edit the description, delete (confirmed, and
+ * refused while an automation uses it). Values go to the API and are never
+ * shown.
  */
 import { Layer, Option, Redacted } from "effect";
 import { Component, Head } from "effect/ui";
 import { Html } from "effect/ui/html";
-import type { Secret } from "../../../domain/Secret.ts";
-import {
-  CreateSecret,
-  DeleteSecret,
-  LoadSecrets,
-  LoadSecretUsers,
-  UpdateSecret,
-} from "./commands.ts";
+import { ListAutomations } from "../../automations/ListAutomations.ts";
+import { ListSecrets } from "../../secrets/ListSecrets.ts";
+import { CreateSecret, DeleteSecret, UpdateSecret } from "./commands.ts";
 import { SecretsView } from "./secretViews.ts";
 import {
   emptyNewSecret,
@@ -23,22 +19,19 @@ import {
   SecretsModel,
 } from "./SecretsModel.ts";
 
-const nameOf = (secrets: ReadonlyArray<Secret>, id: string): string =>
-  secrets.find((secret) => secret.id === id)?.name ?? id;
-
-/** The page as defined, requiring its Commands. Tests resolve them by hand. */
+/** The page as defined, requiring its Commands and queries. Tests resolve them by hand. */
 export const SecretsPageNoDeps = Html.component({
   name: "SecretsPage",
   model: SecretsModel,
   message: SecretsMessage,
+  queries: {
+    secrets: { query: ListSecrets, args: () => ({}) },
+    /** To name the automations a secret is used by. */
+    automations: { query: ListAutomations, args: () => ({}) },
+  },
 }).make({
-  init: ($) => $.set(initModel()).run(LoadSecrets.make(), LoadSecretUsers.make()),
+  init: () => initModel(),
   update: {
-    SucceededLoadSecrets: ($, { secrets }) => $.evolve({ secrets, secretsError: null }),
-    FailedLoadSecrets: ($, { reason }) => $.evolve({ secretsError: reason }),
-    SucceededLoadAutomations: ($, { automations }) => $.evolve({ automations }),
-    // Without the automations, a secret's users show as ids.
-    FailedLoadAutomations: ($) => $.model,
     UpdatedNewField: ($, { field, value }) =>
       $.evolve({
         newSecret: (form) => NewSecretValidation.change(form, field, value),
@@ -68,25 +61,16 @@ export const SecretsPageNoDeps = Html.component({
       });
     },
     SucceededCreateSecret: ($, { secret }) =>
-      $.evolve({
-        newSecret: () => emptyNewSecret(),
-        notice: `Created secret ${secret.name}.`,
-      }).run(LoadSecrets.make()),
+      $.evolve({ newSecret: () => emptyNewSecret(), notice: `Created secret ${secret.name}.` }),
     FailedCreateSecret: ($, { reason }) => $.evolve({ createError: reason }),
     ClickedRotate: ($, { id }) =>
       $.evolve({
         edit: { id, mode: "rotate", value: Redacted.make(""), description: "", error: null },
         notice: null,
       }),
-    ClickedEditDescription: ($, { id }) =>
+    ClickedEditDescription: ($, { id, description }) =>
       $.evolve({
-        edit: {
-          id,
-          mode: "describe",
-          value: Redacted.make(""),
-          description: $.model.secrets.find((secret) => secret.id === id)?.description ?? "",
-          error: null,
-        },
+        edit: { id, mode: "describe", value: Redacted.make(""), description, error: null },
         notice: null,
       }),
     ClickedCancelEdit: ($) => $.evolve({ edit: null }),
@@ -110,7 +94,6 @@ export const SecretsPageNoDeps = Html.component({
     },
     SucceededUpdateSecret: ($, { secret }) =>
       $.evolve({
-        secrets: $.model.secrets.map((existing) => (existing.id === secret.id ? secret : existing)),
         edit: null,
         notice:
           $.model.edit?.mode === "rotate"
@@ -120,28 +103,25 @@ export const SecretsPageNoDeps = Html.component({
     FailedUpdateSecret: ($, { reason }) =>
       $.evolve({ edit: (edit) => (edit === null ? null : { ...edit, error: reason }) }),
     ClickedDeleteSecret: ($, { id }) =>
-      $.evolve({ deleteError: null, notice: null }).run(DeleteSecret.make({ id })),
-    SucceededDeleteSecret: ($, { id }) =>
-      $.evolve({
-        secrets: $.model.secrets.filter((secret) => secret.id !== id),
-        notice: `Deleted ${nameOf($.model.secrets, id)}.`,
-      }),
-    // A 409 means its users changed since the list was read: read them again.
-    FailedDeleteSecret: ($, { id, reason, inUse }) => {
-      const failed = $.evolve({ deleteError: { id, reason, inUse } });
-      return inUse ? failed.run(LoadSecrets.make(), LoadSecretUsers.make()) : failed;
-    },
+      $.evolve({ confirmingDelete: id, deleteError: null, notice: null }),
+    ClickedKeepSecret: ($) => $.evolve({ confirmingDelete: null }),
+    ConfirmedDeleteSecret: ($, { id, name }) =>
+      $.evolve({ confirmingDelete: null }).run(DeleteSecret.make({ id, name })),
+    SucceededDeleteSecret: ($, { name }) => $.evolve({ notice: `Deleted ${name}.` }),
+    FailedDeleteSecret: ($, { id, reason, inUse }) =>
+      $.evolve({ deleteError: { id, reason, inUse } }),
   },
   head: () => [Head.title("Secrets")],
-  view: SecretsView,
+  view: (h, model) =>
+    SecretsView(h, model, { secrets: h.queries.secrets, automations: h.queries.automations }),
 });
 
-/** The page with its Commands provided; they need `AutoClient`. */
+/** The page with its Commands and queries provided; they need `AutoClient`. */
 export const SecretsPage = SecretsPageNoDeps.pipe(
   Component.provide(
     Layer.mergeAll(
-      LoadSecrets.layer,
-      LoadSecretUsers.layer,
+      ListSecrets.layer,
+      ListAutomations.layer,
       CreateSecret.layer,
       UpdateSecret.layer,
       DeleteSecret.layer,

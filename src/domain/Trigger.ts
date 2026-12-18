@@ -24,6 +24,9 @@ export type SentryIssueEvent = typeof SentryIssueEvent.Type;
 export const SentryLevel = Schema.Literals(["debug", "info", "warning", "error", "fatal"]);
 export type SentryLevel = typeof SentryLevel.Type;
 
+/** A `minEvents` filter: the issue has seen at least this many events. */
+export const MinEvents = Schema.Int.pipe(Schema.check(Schema.isGreaterThanOrEqualTo(1)));
+
 export const SentryFilters = Schema.Struct({
   /** `regression` = `issue.unresolved` of a regressed issue (substatus `regressed`). */
   on: Schema.Array(SentryIssueEvent).pipe(
@@ -36,7 +39,7 @@ export const SentryFilters = Schema.Struct({
   tags: Schema.optional(Schema.Record(Schema.String, Schema.Array(Schema.String))),
   levels: Schema.optional(Schema.Array(SentryLevel)),
   unhandledOnly: Schema.optional(Schema.Boolean),
-  minEvents: Schema.optional(Schema.Int.pipe(Schema.check(Schema.isGreaterThanOrEqualTo(1)))),
+  minEvents: Schema.optional(MinEvents),
 });
 export type SentryFilters = typeof SentryFilters.Type;
 

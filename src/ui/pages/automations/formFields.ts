@@ -1,14 +1,26 @@
 /**
  * The automation form's controls: text and select fields bound to the
- * `Validation`, checkboxes, and the run settings and env sections.
+ * `Validation`, checkboxes, an editable key-value list (env variables, tag
+ * filters) with each row's problem on its input, and the run settings and env
+ * sections.
  */
 import type { Validation, View } from "effect/ui";
 import type { Html } from "effect/ui/html";
 import { Button } from "@/components/ui/button";
 import { fieldDescriptionId, Input, inputClass } from "@/components/ui/input";
 import { DedupePolicy } from "../../../domain/Automation.ts";
-import { AutomationValidation, type FormField } from "./automationForm.ts";
-import { AutomationFormMessage, type AutomationFormModel } from "./AutomationFormModel.ts";
+import {
+  AutomationValidation,
+  type FormField,
+  type KeyValueList,
+  type KeyValueRow,
+  rowInputId,
+} from "./automationFormState.ts";
+import {
+  AutomationFormMessage,
+  type AutomationFormModel,
+  type FormView,
+} from "./AutomationFormModel.ts";
 
 export type H = Html.H<AutomationFormMessage>;
 
@@ -17,15 +29,28 @@ export const selectClass = "h-8 rounded-lg border border-border bg-card px-2 tex
 const errorOf = (field: Validation.Field<string>): string | null =>
   field._tag === "Invalid" ? (field.errors[0] ?? null) : null;
 
-export const fieldError = (model: AutomationFormModel, field: FormField): string | null =>
+const fieldError = (model: AutomationFormModel, field: FormField): string | null =>
   errorOf(AutomationValidation.validate(model.form).fields[field]);
 
 /** The error, else the hint, under a control; its id is the control's description id. */
-const Description = (h: H, id: string, error: string | null, hint: string | undefined) =>
+export const Description = (h: H, id: string, error: string | null, hint: string | undefined) =>
   error !== null
     ? h.p.attr("id", fieldDescriptionId(id)).class("text-sm text-destructive").children(error)
     : hint !== undefined &&
       h.p.attr("id", fieldDescriptionId(id)).class("text-xs text-muted-foreground").children(hint);
+
+/** `aria-invalid` and `aria-describedby` for a control with this error or hint. */
+export const describedBy = (
+  id: string,
+  error: string | null,
+  hint?: string,
+): {
+  readonly "aria-invalid": "true" | undefined;
+  readonly "aria-describedby": string | undefined;
+} => ({
+  "aria-invalid": error === null ? undefined : "true",
+  "aria-describedby": error === null && hint === undefined ? undefined : fieldDescriptionId(id),
+});
 
 export const TextField = (
   h: H,
@@ -52,6 +77,8 @@ export const TextField = (
   );
 };
 
+export type Choice = { readonly value: string; readonly label: string };
+
 export const SelectField = (
   h: H,
   model: AutomationFormModel,
@@ -59,7 +86,7 @@ export const SelectField = (
     readonly field: FormField;
     readonly id: string;
     readonly label: string;
-    readonly choices: ReadonlyArray<{ readonly value: string; readonly label: string }>;
+    readonly choices: ReadonlyArray<Choice>;
     readonly hint?: string;
   },
 ) => {
@@ -70,11 +97,7 @@ export const SelectField = (
     h.select
       .id(options.id)
       .class(selectClass)
-      .attrs({
-        "aria-invalid": error === null ? undefined : "true",
-        "aria-describedby":
-          error === null && options.hint === undefined ? undefined : fieldDescriptionId(options.id),
-      })
+      .attrs(describedBy(options.id, error, options.hint))
       .value(value)
       .on("change", ({ value }) =>
         AutomationFormMessage.UpdatedField({ field: options.field, value }),
@@ -120,6 +143,76 @@ export const Group = (
   h.fieldset
     .class("flex flex-col gap-3 rounded-lg border border-border p-4")
     .children(h.legend.class("px-1 text-sm font-medium").children(legend), ...content);
+
+/** One editable key-value list: each row's two inputs, its problem, and Remove; then Add. */
+export const KeyValueRows = (
+  h: H,
+  view: FormView,
+  options: {
+    readonly list: KeyValueList;
+    /** e.g. "Variable" for "Variable 1 key". */
+    readonly noun: string;
+    readonly columns: { readonly key: string; readonly value: string };
+    readonly placeholders: { readonly key: string; readonly value: string };
+    readonly add: string;
+  },
+) => {
+  const rows: ReadonlyArray<KeyValueRow> = view.model.rows[options.list];
+  const { list } = options;
+  return h.div.class("flex flex-col gap-2").children(
+    rows.map((row, index) => {
+      const keyId = rowInputId(row.id, "key");
+      const keyError = view.rowErrors.get(keyId) ?? null;
+      const label = `${options.noun} ${index + 1}`;
+      return h.div
+        .key(row.id)
+        .class("grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-start gap-2")
+        .children(
+          h.div.class("flex flex-col gap-1").children(
+            h.input
+              .id(keyId)
+              .class(inputClass)
+              .attrs({
+                "aria-label": `${label} ${options.columns.key}`,
+                placeholder: options.placeholders.key,
+                ...describedBy(keyId, keyError),
+              })
+              .value(row.key)
+              .on("input", ({ value }) =>
+                AutomationFormMessage.UpdatedRow({ list, id: row.id, column: "key", value }),
+              ),
+            Description(h, keyId, keyError, undefined),
+          ),
+          h.input
+            .class(inputClass)
+            .attrs({
+              "aria-label": `${label} ${options.columns.value}`,
+              placeholder: options.placeholders.value,
+            })
+            .value(row.value)
+            .on("input", ({ value }) =>
+              AutomationFormMessage.UpdatedRow({ list, id: row.id, column: "value", value }),
+            ),
+          Button(h, {
+            variant: "ghost",
+            size: "sm",
+            props: { type: "button" },
+            onPress: AutomationFormMessage.ClickedRemoveRow({ list, id: row.id }),
+          })
+            .attr("aria-label", `Remove ${label.toLowerCase()}`)
+            .children("Remove"),
+        );
+    }),
+    h.div.children(
+      Button(h, {
+        variant: "outline",
+        size: "sm",
+        props: { type: "button" },
+        onPress: AutomationFormMessage.ClickedAddRow({ list }),
+      }).children(options.add),
+    ),
+  );
+};
 
 export const RunSettings = (h: H, model: AutomationFormModel) =>
   Group(
@@ -170,49 +263,17 @@ export const RunSettings = (h: H, model: AutomationFormModel) =>
     }),
   );
 
-export const EnvRows = (h: H, model: AutomationFormModel) =>
+export const EnvRows = (h: H, view: FormView) =>
   Group(
     h,
     "Environment variables",
-    model.rows.envRows.length === 0
-      ? h.p.class("text-sm text-muted-foreground").children("No environment variables.")
-      : h.div.class("flex flex-col gap-2").children(
-          model.rows.envRows.map((row, index) =>
-            h.div
-              .key(row.id)
-              .class("grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-center gap-2")
-              .children(
-                h.input
-                  .class(inputClass)
-                  .attrs({ "aria-label": `Variable ${index + 1} key`, placeholder: "KEY" })
-                  .value(row.key)
-                  .on("input", ({ value }) =>
-                    AutomationFormMessage.UpdatedEnvKey({ id: row.id, value }),
-                  ),
-                h.input
-                  .class(inputClass)
-                  .attrs({ "aria-label": `Variable ${index + 1} value`, placeholder: "value" })
-                  .value(row.value)
-                  .on("input", ({ value }) =>
-                    AutomationFormMessage.UpdatedEnvValue({ id: row.id, value }),
-                  ),
-                Button(h, {
-                  variant: "ghost",
-                  size: "sm",
-                  props: { type: "button" },
-                  onPress: AutomationFormMessage.ClickedRemoveEnvRow({ id: row.id }),
-                })
-                  .attr("aria-label", `Remove variable ${index + 1}`)
-                  .children("Remove"),
-              ),
-          ),
-        ),
-    h.div.children(
-      Button(h, {
-        variant: "outline",
-        size: "sm",
-        props: { type: "button" },
-        onPress: AutomationFormMessage.ClickedAddEnvRow(),
-      }).children("Add variable"),
-    ),
+    view.model.rows.env.length === 0 &&
+      h.p.class("text-sm text-muted-foreground").children("No environment variables."),
+    KeyValueRows(h, view, {
+      list: "env",
+      noun: "Variable",
+      columns: { key: "key", value: "value" },
+      placeholders: { key: "KEY", value: "value" },
+      add: "Add variable",
+    }),
   );

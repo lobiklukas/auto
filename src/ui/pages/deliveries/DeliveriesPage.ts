@@ -1,89 +1,82 @@
 /**
  * What came in to the hooks: the deliveries (of one automation, or all) with
  * their status and reason, a delivery's detail (headers, body, the event it
- * handed to its run, the run), and replay.
+ * handed to its run, the run), and replay. The filter and the selected
+ * delivery are the route's search, so a link or a reload shows the same.
  */
-import { Layer, Option, Schema } from "effect";
-import { Component, Head } from "effect/ui";
+import { Layer, Schema } from "effect";
+import { Command, Component, Head, Router } from "effect/ui";
 import { Html } from "effect/ui/html";
-import { AutomationId } from "../../../domain/Ids.ts";
-import {
-  LoadDeliveries,
-  LoadDelivery,
-  LoadDeliveryAutomations,
-  ReplayDelivery,
-} from "./commands.ts";
-import { DeliveriesMessage, DeliveriesModel, initModel } from "./DeliveriesModel.ts";
+import { ListAutomations } from "../../automations/ListAutomations.ts";
+import { GetDelivery } from "../../deliveries/GetDelivery.ts";
+import { ListDeliveries, RefreshDeliveries } from "../../deliveries/ListDeliveries.ts";
+import { AppRoute } from "../../routes.ts";
+import { ReplayDelivery } from "./commands.ts";
+import { DeliveriesMessage, DeliveriesModel, DeliveriesRoute } from "./DeliveriesModel.ts";
 import { DeliveriesView } from "./deliveryViews.ts";
 
-/** The page as defined, requiring its Commands. Tests resolve them by hand. */
+/** The page as defined, requiring its Commands and queries. Tests resolve them by hand. */
 export const DeliveriesPageNoDeps = Html.component({
   name: "DeliveriesPage",
-  /** The automation to show first (the `automation` search param). */
-  props: Schema.Struct({ automationId: Schema.NullOr(AutomationId) }),
+  props: Schema.Struct({ route: DeliveriesRoute }),
   model: DeliveriesModel,
   message: DeliveriesMessage,
+  queries: {
+    /** For the filter, and to name each delivery's automation. */
+    automations: { query: ListAutomations, args: () => ({}) },
+    deliveries: {
+      query: ListDeliveries,
+      args: ({ props }) => ({ automationId: props.route.search.automation ?? null }),
+    },
+    delivery: {
+      query: GetDelivery,
+      args: ({ props }) => {
+        const id = props.route.search.delivery;
+        return id === undefined ? undefined : { id };
+      },
+    },
+  },
 }).make({
-  init: ($) =>
-    $.set(initModel($.props.automationId)).run(
-      LoadDeliveryAutomations.make(),
-      LoadDeliveries.make({ automationId: $.props.automationId }),
-    ),
+  init: () => ({ notice: null, replayError: null }),
   update: {
-    SucceededLoadAutomations: ($, { automations }) => $.evolve({ automations }),
-    FailedLoadAutomations: ($, { reason }) => $.evolve({ listError: reason }),
-    // An answer for a filter left meanwhile is dropped.
-    SucceededLoadDeliveries: ($, { automationId, deliveries }) =>
-      automationId === $.model.filter ? $.evolve({ deliveries, listError: null }) : $.model,
-    FailedLoadDeliveries: ($, { reason }) => $.evolve({ listError: reason }),
-    ChangedFilter: ($, { value }) => {
-      const filter = Option.getOrNull(Schema.decodeUnknownOption(AutomationId)(value));
-      if (filter === $.model.filter) return $.model;
-      return $.evolve({ filter, listError: null }).run(
-        LoadDeliveries.make({ automationId: filter }),
-      );
-    },
-    ClickedRefresh: ($) => {
-      const refreshed = $.evolve({ listError: null, notice: null }).run(
-        LoadDeliveries.make({ automationId: $.model.filter }),
-      );
-      const selected = $.model.selectedId;
-      return selected === null ? refreshed : refreshed.run(LoadDelivery.make({ id: selected }));
-    },
+    ChangedFilter: ($, { automationId }) =>
+      $.evolve({ notice: null }).run(
+        Router.patchSearch(AppRoute, $.props.route, {
+          automation: automationId ?? undefined,
+          delivery: undefined,
+        }).pipe(Command.asNoop),
+      ),
     ClickedDelivery: ($, { id }) =>
-      $.evolve({ selectedId: id, detail: null, detailRun: null, detailError: null }).run(
-        LoadDelivery.make({ id }),
+      $.evolve({ replayError: null }).run(
+        Router.patchSearch(AppRoute, $.props.route, { delivery: id }).pipe(Command.asNoop),
       ),
-    SucceededLoadDelivery: ($, { delivery, run }) =>
-      delivery.id === $.model.selectedId
-        ? $.evolve({ detail: delivery, detailRun: run, detailError: null })
-        : $.model,
-    FailedLoadDelivery: ($, { reason }) => $.evolve({ detailError: reason }),
+    ClickedRefresh: ($) => $.evolve({ notice: null }).run(RefreshDeliveries.make()),
     ClickedReplay: ($, { id }) =>
-      $.evolve({ detailError: null, notice: null }).run(ReplayDelivery.make({ id })),
+      $.evolve({ notice: null, replayError: null }).run(ReplayDelivery.make({ id })),
     SucceededReplay: ($, { delivery }) =>
-      $.evolve({
-        selectedId: delivery.id,
-        detail: delivery,
-        detailRun: null,
-        notice: `Replayed as ${delivery.id}: ${delivery.status}.`,
-      }).run(
-        LoadDelivery.make({ id: delivery.id }),
-        LoadDeliveries.make({ automationId: $.model.filter }),
+      $.evolve({ notice: `Replayed as ${delivery.id}: ${delivery.status}.` }).run(
+        Router.patchSearch(AppRoute, $.props.route, { delivery: delivery.id }).pipe(Command.asNoop),
       ),
-    FailedReplay: ($, { reason }) => $.evolve({ detailError: reason }),
+    FailedReplay: ($, { reason }) => $.evolve({ replayError: reason }),
   },
   head: () => [Head.title("Deliveries")],
-  view: DeliveriesView,
+  view: (h, model) =>
+    DeliveriesView(h, model, {
+      route: h.props.route,
+      automations: h.queries.automations,
+      deliveries: h.queries.deliveries,
+      delivery: h.queries.delivery,
+    }),
 });
 
-/** The page with its Commands provided; they need `AutoClient`. */
+/** The page with its Commands and queries provided; they need `AutoClient`. */
 export const DeliveriesPage = DeliveriesPageNoDeps.pipe(
   Component.provide(
     Layer.mergeAll(
-      LoadDeliveryAutomations.layer,
-      LoadDeliveries.layer,
-      LoadDelivery.layer,
+      ListAutomations.layer,
+      ListDeliveries.layer,
+      GetDelivery.layer,
+      RefreshDeliveries.layer,
       ReplayDelivery.layer,
     ),
   ),

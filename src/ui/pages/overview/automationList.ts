@@ -1,15 +1,36 @@
-/** The automations list: each card with its trigger URL and its actions (run, edit, deliveries, delete). */
+/**
+ * The automations list: each card with its webhook path and its actions (run
+ * now, copy the webhook URL, edit, deliveries, delete), and the "Run now"
+ * form under the card it was opened on.
+ */
+import type { AsyncResult } from "effect/reactivity";
+import type { View } from "effect/ui";
 import type { Html } from "effect/ui/html";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonClass } from "@/components/ui/button";
 import { Empty } from "@/components/ui/empty";
+import { isLoading, valueOr } from "@/lib/results";
+import type { AutoClientError } from "../../../client/AutoClient.ts";
 import type { Automation } from "../../../domain/Automation.ts";
 import { apiPaths } from "../../../routes.ts";
+import type { FollowedRun } from "../../runs/FollowRun.ts";
 import { AppRoute } from "../../routes.ts";
-import { LoadAutomations, TriggerRun } from "./commands.ts";
-import { OverviewMessage, type OverviewModel } from "./OverviewModel.ts";
+import type { Run } from "../../../domain/Run.ts";
+import { DeleteAutomation } from "./commands.ts";
+import { OverviewMessage, type OverviewModel, type OverviewRoute } from "./OverviewModel.ts";
 
 type H = Html.H<OverviewMessage>;
+
+/** The page's route and what its queries hold. */
+export type OverviewData = {
+  readonly route: OverviewRoute;
+  readonly automations: AsyncResult.AsyncResult<ReadonlyArray<Automation>, AutoClientError>;
+  readonly runs: AsyncResult.AsyncResult<ReadonlyArray<Run>, AutoClientError>;
+  readonly run: AsyncResult.AsyncResult<FollowedRun, AutoClientError>;
+};
+
+/** The "Run now" form of an automation, placed by the page. */
+type RunNowSlot<R> = (automation: Automation) => View.Child<OverviewMessage, R>;
 
 const linkClass = buttonClass({ variant: "outline", size: "sm" });
 
@@ -21,8 +42,51 @@ const policySummary = (automation: Automation): string =>
     `dedupe ${automation.dedupe}`,
   ].join(" · ");
 
-const AutomationCard = (h: H, automation: Automation) => {
-  const triggering = h.isRunning(TriggerRun, { automationId: automation.id });
+/** Delete asks first: it also cancels the automation's queued runs. */
+const DeleteControls = (h: H, model: OverviewModel, automation: Automation) => {
+  if (model.confirmingDelete === automation.id) {
+    return [
+      Button(h, {
+        variant: "destructive",
+        size: "sm",
+        props: { type: "button" },
+        onPress: OverviewMessage.ConfirmedDeleteAutomation({
+          id: automation.id,
+          name: automation.name,
+        }),
+      })
+        .attr("aria-label", `Confirm delete ${automation.name}`)
+        .children("Confirm delete"),
+      Button(h, {
+        variant: "ghost",
+        size: "sm",
+        props: { type: "button" },
+        onPress: OverviewMessage.ClickedKeepAutomation(),
+      })
+        .attr("aria-label", `Keep ${automation.name}`)
+        .children("Keep"),
+    ];
+  }
+  const deleting = h.isRunning(DeleteAutomation);
+  return [
+    Button(h, {
+      variant: "destructive",
+      size: "sm",
+      props: { type: "button", disabled: deleting },
+      onPress: OverviewMessage.ClickedDeleteAutomation({ id: automation.id }),
+    })
+      .attr("aria-label", `Delete ${automation.name}`)
+      .children("Delete"),
+  ];
+};
+
+const AutomationCard = <R>(
+  h: H,
+  model: OverviewModel,
+  automation: Automation,
+  runNowForm: RunNowSlot<R>,
+) => {
+  const runNowOpen = model.runNowFor === automation.id;
   return h.article
     .class("rounded-xl border border-border bg-card p-4 shadow-card flex flex-col gap-3")
     .children(
@@ -37,16 +101,15 @@ const AutomationCard = (h: H, automation: Automation) => {
             h.p.class("mt-1 text-xs text-muted-foreground").children(policySummary(automation)),
           ),
         h.div.class("flex shrink-0 flex-wrap justify-end gap-2").children(
-          // A Sentry hook needs a body signed with the client secret, which the UI never holds.
-          automation.trigger.kind === "http" &&
-            Button(h, {
-              variant: "outline",
-              size: "sm",
-              props: { type: "button", disabled: triggering },
-              onPress: OverviewMessage.ClickedTriggerRun({ automationId: automation.id }),
-            })
-              .attr("aria-busy", triggering ? "true" : undefined)
-              .children(triggering ? "Queueing…" : "Run now"),
+          Button(h, {
+            variant: "outline",
+            size: "sm",
+            props: { type: "button" },
+            onPress: OverviewMessage.ClickedRunNow({ automationId: automation.id }),
+          })
+            .attr("aria-expanded", runNowOpen ? "true" : "false")
+            .attr("aria-label", `Run now: ${automation.name}`)
+            .children("Run now"),
           h.a
             .class(linkClass)
             .attr("href", AppRoute.EditAutomation.href({ params: { id: automation.id } }))
@@ -57,12 +120,7 @@ const AutomationCard = (h: H, automation: Automation) => {
             .attr("href", AppRoute.Deliveries.href({ search: { automation: automation.id } }))
             .attr("aria-label", `Deliveries of ${automation.name}`)
             .children("Deliveries"),
-          Button(h, {
-            variant: "destructive",
-            size: "sm",
-            props: { type: "button" },
-            onPress: OverviewMessage.ClickedDeleteAutomation({ id: automation.id }),
-          }).children("Delete"),
+          ...DeleteControls(h, model, automation),
         ),
       ),
       h.div
@@ -79,24 +137,37 @@ const AutomationCard = (h: H, automation: Automation) => {
                   ),
               ),
         ),
-      h.div
-        .class("flex items-center gap-2 rounded-lg bg-muted/60 px-3 py-2")
-        .children(
-          h.span
-            .class("shrink-0 text-xs font-medium text-muted-foreground")
-            .children(`Trigger (${automation.trigger.kind})`),
-          h.code
-            .class("break-all font-mono text-xs")
-            .children(`POST ${apiPaths.hook(automation.id)}`),
-        ),
+      h.div.class("flex flex-wrap items-center gap-2 rounded-lg bg-muted/60 px-3 py-2").children(
+        h.span
+          .class("shrink-0 text-xs font-medium text-muted-foreground")
+          .children(`Trigger (${automation.trigger.kind})`),
+        h.code
+          .class("min-w-0 flex-1 break-all font-mono text-xs")
+          .children(`POST ${apiPaths.hook(automation.id)}`),
+        Button(h, {
+          variant: "ghost",
+          size: "sm",
+          props: { type: "button" },
+          onPress: OverviewMessage.ClickedCopyHookUrl({ automationId: automation.id }),
+        })
+          .attr("aria-label", `Copy webhook URL of ${automation.name}`)
+          .children("Copy webhook URL"),
+      ),
+      runNowOpen && runNowForm(automation),
     );
 };
 
-export const AutomationList = (h: H, model: OverviewModel) => {
-  if (h.isRunning(LoadAutomations) && model.automations.length === 0) {
+export const AutomationList = <R>(
+  h: H,
+  model: OverviewModel,
+  data: OverviewData,
+  runNowForm: RunNowSlot<R>,
+) => {
+  if (isLoading(data.automations)) {
     return h.p.class("text-sm text-muted-foreground").children("Loading automations…");
   }
-  if (model.automations.length === 0) {
+  const automations = valueOr(data.automations, []);
+  if (automations.length === 0) {
     return Empty(h).children(
       Empty.Header(h).children(
         Empty.Title(h).children("No automations yet"),
@@ -106,14 +177,12 @@ export const AutomationList = (h: H, model: OverviewModel) => {
       ),
     );
   }
-  return h.ul
-    .class("flex flex-col gap-3")
-    .children(
-      model.automations.map((automation) =>
-        h.li
-          .key(automation.id)
-          .attr("data-automation-id", automation.id)
-          .children(AutomationCard(h, automation)),
-      ),
-    );
+  return h.ul.class("flex flex-col gap-3").children(
+    automations.map((automation) =>
+      h.li
+        .key(automation.id)
+        .attr("data-automation-id", automation.id)
+        .children(AutomationCard(h, model, automation, runNowForm)),
+    ),
+  );
 };

@@ -1,32 +1,67 @@
 /**
- * The secrets an automation receives: every shared secret with a checkbox,
- * and for a chosen one the env variable it is set as (its name by default).
- * Values are never shown; only names and descriptions are.
+ * Choosing secrets: the bindings (every shared secret with a checkbox, and
+ * for a chosen one the env variable it is set as, its name by default) and
+ * the trigger's secret selects. Values are never shown; only names and
+ * descriptions are.
  */
 import { inputClass } from "@/components/ui/input";
+import type { Secret } from "../../../domain/Secret.ts";
 import { AppRoute } from "../../routes.ts";
-import { AutomationFormMessage, type AutomationFormModel } from "./AutomationFormModel.ts";
-import { Group, type H } from "./formFields.ts";
+import { bindingInputId } from "./automationFormState.ts";
+import { AutomationFormMessage, type FormView } from "./AutomationFormModel.ts";
+import { type Choice, Description, describedBy, Group, type H } from "./formFields.ts";
 
-/** The listed secrets, then any binding to a secret the list lacks (deleted meanwhile). */
-const secretChoices = (model: AutomationFormModel) => {
-  const listed = model.secrets.map((secret) => ({
-    name: secret.name,
-    description: secret.description,
-  }));
-  const missing = model.rows.bindings
-    .filter((binding) => !model.secrets.some((secret) => secret.name === binding.secret))
-    .map((binding) => ({ name: binding.secret, description: "This secret no longer exists." }));
-  return [...listed, ...missing];
+export type SecretChoice = {
+  readonly name: string;
+  readonly description: string;
+  /** Chosen, but not among the listed secrets. */
+  readonly missing: boolean;
 };
 
-export const SecretBindings = (h: H, model: AutomationFormModel) => {
-  const choices = secretChoices(model);
+const MISSING = "Not in the secret list: deleted, or the list did not load.";
+
+/**
+ * The listed secrets, then each `chosen` name the list lacks, so a control
+ * always shows what it holds and sends.
+ */
+export const secretChoices = (
+  secrets: ReadonlyArray<Secret>,
+  chosen: ReadonlyArray<string>,
+): ReadonlyArray<SecretChoice> => [
+  ...secrets.map((secret) => ({
+    name: secret.name,
+    description: secret.description,
+    missing: false,
+  })),
+  ...[...new Set(chosen)]
+    .filter((name) => name !== "" && !secrets.some((secret) => secret.name === name))
+    .map((name) => ({ name, description: MISSING, missing: true })),
+];
+
+/** The options of a secret select: `none` first, then the choices, a missing one marked. */
+export const secretOptions = (
+  secrets: ReadonlyArray<Secret>,
+  selected: string,
+  none: string,
+): ReadonlyArray<Choice> => [
+  { value: "", label: none },
+  ...secretChoices(secrets, [selected]).map((choice) => ({
+    value: choice.name,
+    label: choice.missing ? `${choice.name} (missing)` : choice.name,
+  })),
+];
+
+export const SecretBindings = (h: H, view: FormView) => {
+  const { bindings } = view.model.rows;
+  const choices = secretChoices(
+    view.secrets,
+    bindings.map((binding) => binding.secret),
+  );
   return Group(
     h,
     "Secrets",
-    model.secretsError !== null &&
-      h.p.attr("role", "alert").class("text-sm text-destructive").children(model.secretsError),
+    view.secretsError !== null &&
+      h.p.attr("role", "alert").class("text-sm text-destructive").children(view.secretsError),
     choices.length === 0
       ? h.p
           .class("text-sm text-muted-foreground")
@@ -37,12 +72,14 @@ export const SecretBindings = (h: H, model: AutomationFormModel) => {
           )
       : h.ul.class("flex flex-col gap-2").children(
           choices.map((choice) => {
-            const binding = model.rows.bindings.find((row) => row.secret === choice.name);
+            const binding = bindings.find((row) => row.secret === choice.name);
             const checkboxId = `secret-${choice.name}`;
+            const envId = bindingInputId(choice.name);
+            const envError = view.rowErrors.get(envId) ?? null;
             const hasDescription = choice.description !== "";
             return h.li
               .key(choice.name)
-              .class("grid items-center gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]")
+              .class("grid items-start gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]")
               .children(
                 h.div.class("flex min-w-0 items-start gap-2").children(
                   h.input
@@ -60,28 +97,35 @@ export const SecretBindings = (h: H, model: AutomationFormModel) => {
                         selected: checked,
                       }),
                     ),
-                  h.div
-                    .class("min-w-0 text-sm")
-                    .children(
-                      h.label.attr("for", checkboxId).class("font-mono").children(choice.name),
-                      hasDescription &&
-                        h.p
-                          .id(`${checkboxId}-description`)
-                          .class("text-xs text-muted-foreground")
-                          .children(choice.description),
-                    ),
+                  h.div.class("min-w-0 text-sm").children(
+                    h.label.attr("for", checkboxId).class("font-mono").children(choice.name),
+                    hasDescription &&
+                      h.p
+                        .id(`${checkboxId}-description`)
+                        .class(
+                          choice.missing
+                            ? "text-xs text-destructive"
+                            : "text-xs text-muted-foreground",
+                        )
+                        .children(choice.description),
+                  ),
                 ),
                 binding !== undefined &&
-                  h.input
-                    .class(inputClass)
-                    .attrs({
-                      "aria-label": `Env name for ${choice.name}`,
-                      placeholder: choice.name,
-                    })
-                    .value(binding.env)
-                    .on("input", ({ value }) =>
-                      AutomationFormMessage.UpdatedBindingEnv({ secret: choice.name, value }),
-                    ),
+                  h.div.class("flex flex-col gap-1").children(
+                    h.input
+                      .id(envId)
+                      .class(inputClass)
+                      .attrs({
+                        "aria-label": `Env name for ${choice.name}`,
+                        placeholder: choice.name,
+                        ...describedBy(envId, envError),
+                      })
+                      .value(binding.env)
+                      .on("input", ({ value }) =>
+                        AutomationFormMessage.UpdatedBindingEnv({ secret: choice.name, value }),
+                      ),
+                    Description(h, envId, envError, undefined),
+                  ),
               );
           }),
         ),

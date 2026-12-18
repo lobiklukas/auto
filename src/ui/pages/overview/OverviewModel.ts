@@ -1,29 +1,34 @@
-/** The overview page's messages and Model: the automations, and the runs with the selected run's logs. */
+/**
+ * The overview page's messages and Model. The automations, the runs and the
+ * followed run are its query results; the run filter and the selected run
+ * are its route's search.
+ */
 import { Schema } from "effect";
 import { UiSchema } from "effect/ui";
-import { Automation } from "../../../domain/Automation.ts";
 import { HookResponse } from "../../../domain/Delivery.ts";
 import { AutomationId, RunId } from "../../../domain/Ids.ts";
-import { Run, RunLogChunk, RunLogPage } from "../../../domain/Run.ts";
+import { Run } from "../../../domain/Run.ts";
+import { AppRoute } from "../../routes.ts";
+
+/** The page's props: its route, whose search holds the run filter and the selected run. */
+export const OverviewRoute = AppRoute.subset(["Overview"]);
+export type OverviewRoute = typeof OverviewRoute.Type;
 
 export const OverviewMessage = UiSchema.TaggedEnum({
-  SucceededLoadAutomations: { automations: Schema.Array(Automation) },
-  FailedLoadAutomations: { reason: Schema.String },
   ClickedRefreshAutomations: {},
-  SucceededLoadRuns: { automationId: Schema.NullOr(AutomationId), runs: Schema.Array(Run) },
-  FailedLoadRuns: { reason: Schema.String },
   ClickedRefreshRuns: {},
-  ChangedRunFilter: { value: Schema.String },
-  ClickedDeleteAutomation: { id: AutomationId },
-  SucceededDeleteAutomation: { id: AutomationId },
-  FailedDeleteAutomation: { reason: Schema.String },
-  ClickedTriggerRun: { automationId: AutomationId },
-  SucceededTriggerRun: { response: HookResponse },
-  FailedTriggerRun: { reason: Schema.String },
+  ChangedRunFilter: { automationId: Schema.NullOr(AutomationId) },
   ClickedRun: { id: RunId },
-  SucceededLoadRunDetail: { run: Run, logs: RunLogPage },
-  FailedLoadRunDetail: { reason: Schema.String },
-  TickedRunPoll: {},
+  ClickedRunNow: { automationId: AutomationId },
+  QueuedRunNowForm: { response: HookResponse },
+  ClosedRunNowForm: {},
+  ClickedCopyHookUrl: { automationId: AutomationId },
+  CopiedHookUrl: { url: Schema.String, copied: Schema.Boolean },
+  ClickedDeleteAutomation: { id: AutomationId },
+  ClickedKeepAutomation: {},
+  ConfirmedDeleteAutomation: { id: AutomationId, name: Schema.String },
+  SucceededDeleteAutomation: { id: AutomationId, name: Schema.String },
+  FailedDeleteAutomation: { reason: Schema.String },
   ClickedCancelRun: { id: RunId },
   SucceededCancelRun: { run: Run },
   FailedCancelRun: { reason: Schema.String },
@@ -34,35 +39,20 @@ export const OverviewMessage = UiSchema.TaggedEnum({
 export type OverviewMessage = typeof OverviewMessage.Type;
 
 export const OverviewModel = Schema.Struct({
-  automations: Schema.Array(Automation),
-  automationsError: Schema.NullOr(Schema.String),
-  runs: Schema.Array(Run),
-  runsError: Schema.NullOr(Schema.String),
-  runFilter: Schema.NullOr(AutomationId),
-  selectedRunId: Schema.NullOr(RunId),
-  /** The selected run as last fetched, and the log chunks read so far. */
-  runDetail: Schema.NullOr(Run),
-  logs: Schema.Array(RunLogChunk),
-  /** The selected run is finished and every chunk is read: polling stops. */
-  logsDone: Schema.Boolean,
-  runDetailError: Schema.NullOr(Schema.String),
+  /** The automation whose "Run now" form is open. */
+  runNowFor: Schema.NullOr(AutomationId),
+  /** The automation whose Delete waits for a confirmation. */
+  confirmingDelete: Schema.NullOr(AutomationId),
+  automationError: Schema.NullOr(Schema.String),
+  runError: Schema.NullOr(Schema.String),
   notice: Schema.NullOr(Schema.String),
 });
 export type OverviewModel = typeof OverviewModel.Type;
 
-export const initModel = (selectedRunId: RunId | null): OverviewModel => ({
-  automations: [],
-  automationsError: null,
-  runs: [],
-  runsError: null,
-  runFilter: null,
-  selectedRunId,
-  runDetail: null,
-  logs: [],
-  logsDone: false,
-  runDetailError: null,
+export const initModel = (): OverviewModel => ({
+  runNowFor: null,
+  confirmingDelete: null,
+  automationError: null,
+  runError: null,
   notice: null,
 });
-
-/** The last log `seq` the Model holds; the next poll asks for chunks after it. */
-export const logCursor = (model: OverviewModel): number => model.logs.at(-1)?.seq ?? 0;

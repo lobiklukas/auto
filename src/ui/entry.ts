@@ -14,6 +14,8 @@ import { Session, sessionHttpClient } from "./session/Session.ts";
 const root = document.getElementById("root");
 
 if (root !== null) {
+  // The HTTP client signs the session out on a 401, so `Session` sits below it, and the entry
+  // that provides the HTTP client provides both, rather than the root.
   const client = AutoClient.layerNoDeps({ baseUrl: "" }).pipe(Layer.provide(sessionHttpClient));
   const platform = Layer.mergeAll(
     client,

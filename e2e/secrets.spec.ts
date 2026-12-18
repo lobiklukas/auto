@@ -13,6 +13,7 @@ test("creates, rotates, describes and deletes secrets, never showing a value", a
   await page.getByLabel("New value").fill("ghp_rotated");
   await page.getByRole("button", { name: "Save value" }).click();
   await expect(page.getByRole("status")).toHaveText("Rotated GH_TOKEN.");
+  await expect(page.getByText("ghp_rotated")).toHaveCount(0);
 
   await list.getByRole("button", { name: "Edit description of GH_TOKEN" }).click();
   await page.getByLabel("New description").fill("GitHub, for PRs");
@@ -34,10 +35,12 @@ test("creates, rotates, describes and deletes secrets, never showing a value", a
     .click();
   await expect(list.getByText("uses-gh")).toBeVisible();
   await list.getByRole("button", { name: "Delete GH_TOKEN" }).click();
+  await list.getByRole("button", { name: "Confirm delete GH_TOKEN" }).click();
   await expect(page.getByRole("alert")).toHaveText(
     "GH_TOKEN is used by uses-gh: remove it from them first.",
   );
   await list.getByRole("button", { name: "Delete SPARE" }).click();
+  await list.getByRole("button", { name: "Confirm delete SPARE" }).click();
   await expect(page.getByRole("status")).toHaveText("Deleted SPARE.");
   await expect(list.getByRole("heading", { name: "SPARE" })).toHaveCount(0);
 });

@@ -30,7 +30,10 @@ test("binds secrets in the form, then edits the automation into a Sentry trigger
   await edit.getByLabel("Client secret").selectOption("SENTRY_CLIENT_SECRET");
   await edit.getByLabel("API token").selectOption("SENTRY_AUTH_TOKEN");
   await edit.getByRole("checkbox", { name: "Regressions (issue unresolved)" }).check();
+  await edit.getByRole("checkbox", { name: "Any project" }).uncheck();
   await edit.getByLabel("Projects").fill("pat-*");
+  await edit.getByRole("checkbox", { name: "Any environment" }).uncheck();
+  await edit.getByRole("checkbox", { name: "Any level" }).uncheck();
   await edit.getByRole("checkbox", { name: "fatal" }).check();
   await edit.getByRole("button", { name: "Add tag filter" }).click();
   await edit.getByLabel("Tag 1 name").fill("branch");
@@ -46,4 +49,19 @@ test("binds secrets in the form, then edits the automation into a Sentry trigger
   ).toBeChecked();
   await expect(edit.getByRole("checkbox", { name: "fatal" })).toBeChecked();
   await expect(edit.getByLabel("Tag 1 values")).toHaveValue("main, next");
+  // An environment filter listing nothing stays set (it matches nothing).
+  await expect(edit.getByRole("checkbox", { name: "Any environment" })).not.toBeChecked();
+  await expect(edit.getByLabel("Environments")).toHaveValue("");
+
+  // A Sentry hook needs a signed body, but an operator can run it by hand.
+  await page.goto("./");
+  await automations.getByRole("button", { name: "Run now: sentry-fix" }).click();
+  const runNow = automations.getByRole("form", { name: "Run sentry-fix now" });
+  await runNow.getByLabel("Event (JSON)").fill('{"issue":"PAT-CM-C"}');
+  await runNow.getByLabel("Dedupe key").fill("sentry:7904415565");
+  await runNow.getByRole("button", { name: "Queue run" }).click();
+  await expect(page.getByRole("status")).toHaveText("Run queued.");
+  await expect(page.getByRole("region", { name: "Run detail" }).getByLabel("event")).toContainText(
+    "PAT-CM-C",
+  );
 });

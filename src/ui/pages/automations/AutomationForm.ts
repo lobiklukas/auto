@@ -1,0 +1,198 @@
+/**
+ * The automation form: creates an automation, or edits one (every field is
+ * sent, as the form shows the whole automation): its workflow and run policy,
+ * env, secret bindings and trigger. It emits `Saved` once the API took it.
+ */
+import { Effect, Option, Result, Schema } from "effect";
+import { Command, Component } from "effect/ui";
+import { Html } from "effect/ui/html";
+import { Button } from "@/components/ui/button";
+import { failureMessage, valueOr } from "@/lib/results";
+import { AutoClient } from "../../../client/AutoClient.ts";
+import { Automation, AutomationInput } from "../../../domain/Automation.ts";
+import { AutomationId } from "../../../domain/Ids.ts";
+import { AutomationsTag } from "../../automations/ListAutomations.ts";
+import { ListSecrets, SecretsTag } from "../../secrets/ListSecrets.ts";
+import {
+  AutomationValidation,
+  automationInputOf,
+  type FormRows,
+  formOf,
+  type KeyValueList,
+  type KeyValueRow,
+  rowErrors,
+} from "./automationFormState.ts";
+import {
+  AutomationFormEvents,
+  AutomationFormMessage,
+  AutomationFormModel,
+} from "./AutomationFormModel.ts";
+import { EnvRows, RunSettings } from "./formFields.ts";
+import { SecretBindings } from "./secretFields.ts";
+import { TriggerFields } from "./triggerFields.ts";
+
+/** Creates the automation (`id` null), or replaces every field of an existing one. */
+export class SaveAutomation extends Command.Service<SaveAutomation>()(
+  "auto/automationForm/SaveAutomation",
+  {
+    args: { id: Schema.NullOr(AutomationId), input: AutomationInput },
+    success: AutomationFormMessage,
+    // A secret's `usedBy` follows the bindings.
+    invalidates: () => [AutomationsTag, SecretsTag],
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const client = yield* AutoClient;
+      return ({ id, input }) =>
+        (id === null ? client.createAutomation(input) : client.updateAutomation(id, input)).pipe(
+          Effect.match({
+            onSuccess: () => AutomationFormMessage.SucceededSaveAutomation(),
+            onFailure: (error) =>
+              AutomationFormMessage.FailedSaveAutomation({ reason: error.message }),
+          }),
+        );
+    }),
+  );
+}
+
+const toggled = <A>(values: ReadonlyArray<A>, value: A, selected: boolean): ReadonlyArray<A> =>
+  selected
+    ? values.includes(value)
+      ? values
+      : [...values, value]
+    : values.filter((existing) => existing !== value);
+
+const withList = (
+  rows: FormRows,
+  list: KeyValueList,
+  change: (entries: ReadonlyArray<KeyValueRow>) => ReadonlyArray<KeyValueRow>,
+): FormRows =>
+  list === "env" ? { ...rows, env: change(rows.env) } : { ...rows, tags: change(rows.tags) };
+
+/** The form as defined, requiring its Command and query. Tests resolve them by hand. */
+export const AutomationFormNoDeps = Html.component({
+  name: "AutomationForm",
+  /** The automation to edit; null creates one. */
+  props: Schema.Struct({ automation: Schema.NullOr(Automation) }),
+  model: AutomationFormModel,
+  message: AutomationFormMessage,
+  events: AutomationFormEvents,
+  queries: { secrets: { query: ListSecrets, args: () => ({}) } },
+}).make({
+  init: ($) => ({ ...formOf($.props.automation), submitError: null }),
+  update: {
+    UpdatedField: ($, { field, value }) =>
+      $.evolve({
+        form: (form) => AutomationValidation.change(form, field, value),
+        submitError: null,
+      }),
+    ToggledEnabled: ($, { enabled }) => $.evolve({ rows: (rows) => ({ ...rows, enabled }) }),
+    UpdatedRow: ($, { list, id, column, value }) =>
+      $.evolve({
+        rows: (rows) =>
+          withList(rows, list, (entries) =>
+            entries.map((row) => (row.id === id ? { ...row, [column]: value } : row)),
+          ),
+      }),
+    ClickedAddRow: ($, { list }) =>
+      $.evolve({
+        rows: (rows) => ({
+          ...withList(rows, list, (entries) => [
+            ...entries,
+            { id: `row-${rows.nextRowId}`, key: "", value: "" },
+          ]),
+          nextRowId: rows.nextRowId + 1,
+        }),
+      }),
+    ClickedRemoveRow: ($, { list, id }) =>
+      $.evolve({
+        rows: (rows) => withList(rows, list, (entries) => entries.filter((row) => row.id !== id)),
+      }),
+    ToggledSecret: ($, { secret, selected }) =>
+      $.evolve({
+        rows: (rows) => ({
+          ...rows,
+          bindings: selected
+            ? rows.bindings.some((row) => row.secret === secret)
+              ? rows.bindings
+              : [...rows.bindings, { secret, env: "" }]
+            : rows.bindings.filter((row) => row.secret !== secret),
+        }),
+      }),
+    UpdatedBindingEnv: ($, { secret, value }) =>
+      $.evolve({
+        rows: (rows) => ({
+          ...rows,
+          bindings: rows.bindings.map((row) =>
+            row.secret === secret ? { ...row, env: value } : row,
+          ),
+        }),
+      }),
+    ToggledOn: ($, { event, selected }) =>
+      $.evolve({ rows: (rows) => ({ ...rows, on: toggled(rows.on, event, selected) }) }),
+    ToggledListFilter: ($, { filter, set }) =>
+      $.evolve({
+        rows: (rows) => ({ ...rows, setFilters: toggled(rows.setFilters, filter, set) }),
+      }),
+    ToggledLevel: ($, { level, selected }) =>
+      $.evolve({ rows: (rows) => ({ ...rows, levels: toggled(rows.levels, level, selected) }) }),
+    ToggledUnhandledOnly: ($, { selected }) =>
+      $.evolve({ rows: (rows) => ({ ...rows, unhandledOnly: selected }) }),
+    SubmittedAutomationForm: ($) => {
+      const form = AutomationValidation.submit($.model.form);
+      const submitted = $.evolve({ form: () => form, submitError: null });
+      return Option.match(AutomationValidation.validate(form).value, {
+        onNone: () => submitted,
+        onSome: (values) =>
+          Result.match(automationInputOf(values, $.model.rows), {
+            // Each problem shows on its input.
+            onFailure: () => submitted,
+            onSuccess: (input) =>
+              submitted.run(SaveAutomation.make({ id: $.props.automation?.id ?? null, input })),
+          }),
+      });
+    },
+    SucceededSaveAutomation: ($) => $.emit(AutomationFormEvents.Saved()),
+    FailedSaveAutomation: ($, { reason }) => $.evolve({ submitError: reason }),
+  },
+  view: (h, model) => {
+    const editing = h.props.automation !== null;
+    const title = editing ? "Edit automation" : "Create automation";
+    const view = {
+      model,
+      secrets: valueOr(h.queries.secrets, []),
+      secretsError: failureMessage(h.queries.secrets),
+      rowErrors: model.form.submitted
+        ? rowErrors(model.form.values, model.rows)
+        : new Map<string, string>(),
+    };
+    const saving = h.isRunning(SaveAutomation);
+    return h.form
+      .attr("aria-label", title)
+      .attr("novalidate", "")
+      .class("flex flex-col gap-4 rounded-xl border border-border bg-card p-5 shadow-card")
+      .on("submit", AutomationFormMessage.SubmittedAutomationForm())
+      .children(
+        h.h2.class("text-lg font-medium").children(title),
+        RunSettings(h, model),
+        EnvRows(h, view),
+        SecretBindings(h, view),
+        TriggerFields(h, view),
+        model.submitError !== null &&
+          h.p.attr("role", "alert").class("text-sm text-destructive").children(model.submitError),
+        h.div
+          .class("flex items-center gap-3")
+          .children(
+            Button(h, { props: { type: "submit", disabled: saving } }).children(
+              saving ? "Saving…" : editing ? "Save automation" : "Create automation",
+            ),
+          ),
+      );
+  },
+});
+
+/** The form with its Command and query provided; they need `AutoClient`. */
+export const AutomationForm = AutomationFormNoDeps.pipe(
+  Component.provide([SaveAutomation.layer, ListSecrets.layer]),
+);

@@ -1,100 +1,27 @@
-/** The overview page's Commands: every API call it makes, each answered with an `OverviewMessage`. */
+/** The overview page's writes, each answered with an `OverviewMessage`. */
 import { Effect, Schema } from "effect";
 import { Command } from "effect/ui";
 import { AutoClient } from "../../../client/AutoClient.ts";
 import { AutomationId, RunId } from "../../../domain/Ids.ts";
+import { apiPaths } from "../../../routes.ts";
+import { AutomationsTag } from "../../automations/ListAutomations.ts";
+import { RunsTag } from "../../runs/ListRuns.ts";
 import { OverviewMessage } from "./OverviewModel.ts";
 
-/** The event "Run now" sends to the hook. */
-const MANUAL_EVENT = { name: "auto" };
-
-export class LoadAutomations extends Command.Service<LoadAutomations>()("auto/LoadAutomations", {
-  success: OverviewMessage,
-}) {
-  static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const client = yield* AutoClient;
-      return () =>
-        client.listAutomations().pipe(
-          Effect.match({
-            onSuccess: (automations) => OverviewMessage.SucceededLoadAutomations({ automations }),
-            onFailure: (error) => OverviewMessage.FailedLoadAutomations({ reason: error.message }),
-          }),
-        );
-    }),
-  );
-}
-
-export class LoadRuns extends Command.Service<LoadRuns>()("auto/LoadRuns", {
-  args: { automationId: Schema.NullOr(AutomationId) },
-  success: OverviewMessage,
-}) {
-  static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const client = yield* AutoClient;
-      return ({ automationId }) =>
-        client.listRuns(automationId === null ? {} : { automationId }).pipe(
-          Effect.match({
-            onSuccess: (runs) => OverviewMessage.SucceededLoadRuns({ automationId, runs }),
-            onFailure: (error) => OverviewMessage.FailedLoadRuns({ reason: error.message }),
-          }),
-        );
-    }),
-  );
-}
-
+/** Its queued runs are cancelled, so the runs are read again too. */
 export class DeleteAutomation extends Command.Service<DeleteAutomation>()("auto/DeleteAutomation", {
-  args: { id: AutomationId },
+  args: { id: AutomationId, name: Schema.String },
   success: OverviewMessage,
+  invalidates: () => [AutomationsTag, RunsTag],
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const client = yield* AutoClient;
-      return ({ id }) =>
+      return ({ id, name }) =>
         client.deleteAutomation(id).pipe(
           Effect.match({
-            onSuccess: () => OverviewMessage.SucceededDeleteAutomation({ id }),
+            onSuccess: () => OverviewMessage.SucceededDeleteAutomation({ id, name }),
             onFailure: (error) => OverviewMessage.FailedDeleteAutomation({ reason: error.message }),
-          }),
-        );
-    }),
-  );
-}
-
-export class TriggerRun extends Command.Service<TriggerRun>()("auto/TriggerRun", {
-  args: { automationId: AutomationId },
-  success: OverviewMessage,
-  group: ["automationId"],
-}) {
-  static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const client = yield* AutoClient;
-      return ({ automationId }) =>
-        client.trigger(automationId, { body: JSON.stringify(MANUAL_EVENT) }).pipe(
-          Effect.match({
-            onSuccess: (response) => OverviewMessage.SucceededTriggerRun({ response }),
-            onFailure: (error) => OverviewMessage.FailedTriggerRun({ reason: error.message }),
-          }),
-        );
-    }),
-  );
-}
-
-/** The run and its log chunks after `after`: the first load of a run and every poll. */
-export class LoadRunDetail extends Command.Service<LoadRunDetail>()("auto/LoadRunDetail", {
-  args: { id: RunId, after: Schema.Int },
-  success: OverviewMessage,
-}) {
-  static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const client = yield* AutoClient;
-      return ({ id, after }) =>
-        Effect.all([client.getRun(id), client.getRunLogs(id, after)], {
-          concurrency: "unbounded",
-        }).pipe(
-          Effect.match({
-            onSuccess: ([run, logs]) => OverviewMessage.SucceededLoadRunDetail({ run, logs }),
-            onFailure: (error) => OverviewMessage.FailedLoadRunDetail({ reason: error.message }),
           }),
         );
     }),
@@ -104,6 +31,7 @@ export class LoadRunDetail extends Command.Service<LoadRunDetail>()("auto/LoadRu
 export class CancelRun extends Command.Service<CancelRun>()("auto/CancelRun", {
   args: { id: RunId },
   success: OverviewMessage,
+  invalidates: () => [RunsTag],
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
@@ -122,6 +50,7 @@ export class CancelRun extends Command.Service<CancelRun>()("auto/CancelRun", {
 export class RetryRun extends Command.Service<RetryRun>()("auto/RetryRun", {
   args: { id: RunId },
   success: OverviewMessage,
+  invalidates: () => [RunsTag],
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
@@ -136,3 +65,23 @@ export class RetryRun extends Command.Service<RetryRun>()("auto/RetryRun", {
     }),
   );
 }
+
+/**
+ * Copies an automation's absolute webhook URL (what Sentry asks for), and
+ * gives it back to show; the copy starts inside the click, as the clipboard
+ * requires.
+ */
+export const CopyHookUrl = Command.make(
+  "auto/CopyHookUrl",
+  { args: { automationId: AutomationId } },
+  ({ automationId }) =>
+    Effect.suspend(() => {
+      const url = new URL(apiPaths.hook(automationId), document.baseURI).href;
+      return Effect.tryPromise(() => navigator.clipboard.writeText(url)).pipe(
+        Effect.match({
+          onSuccess: () => OverviewMessage.CopiedHookUrl({ url, copied: true }),
+          onFailure: () => OverviewMessage.CopiedHookUrl({ url, copied: false }),
+        }),
+      );
+    }),
+);

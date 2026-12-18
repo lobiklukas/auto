@@ -1,50 +1,17 @@
-/** The secrets page's Commands, each answered with a `SecretsMessage`. */
+/** The secrets page's writes, each answered with a `SecretsMessage`; each makes the secrets list stale. */
 import { Effect } from "effect";
 import { Command } from "effect/ui";
 import { AutoClient } from "../../../client/AutoClient.ts";
 import { SecretId } from "../../../domain/Ids.ts";
-import { SecretInput, SecretUpdate } from "../../../domain/Secret.ts";
+import { SecretInput, SecretName, SecretUpdate } from "../../../domain/Secret.ts";
+import { AutomationsTag } from "../../automations/ListAutomations.ts";
+import { SecretsTag } from "../../secrets/ListSecrets.ts";
 import { SecretsMessage } from "./SecretsModel.ts";
-
-export class LoadSecrets extends Command.Service<LoadSecrets>()("auto/secrets/LoadSecrets", {
-  success: SecretsMessage,
-}) {
-  static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const client = yield* AutoClient;
-      return () =>
-        client.listSecrets().pipe(
-          Effect.match({
-            onSuccess: (secrets) => SecretsMessage.SucceededLoadSecrets({ secrets }),
-            onFailure: (error) => SecretsMessage.FailedLoadSecrets({ reason: error.message }),
-          }),
-        );
-    }),
-  );
-}
-
-/** The automations, to name the ones each secret is used by. */
-export class LoadSecretUsers extends Command.Service<LoadSecretUsers>()(
-  "auto/secrets/LoadSecretUsers",
-  { success: SecretsMessage },
-) {
-  static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const client = yield* AutoClient;
-      return () =>
-        client.listAutomations().pipe(
-          Effect.match({
-            onSuccess: (automations) => SecretsMessage.SucceededLoadAutomations({ automations }),
-            onFailure: (error) => SecretsMessage.FailedLoadAutomations({ reason: error.message }),
-          }),
-        );
-    }),
-  );
-}
 
 export class CreateSecret extends Command.Service<CreateSecret>()("auto/secrets/CreateSecret", {
   args: { input: SecretInput },
   success: SecretsMessage,
+  invalidates: () => [SecretsTag],
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
@@ -64,6 +31,7 @@ export class CreateSecret extends Command.Service<CreateSecret>()("auto/secrets/
 export class UpdateSecret extends Command.Service<UpdateSecret>()("auto/secrets/UpdateSecret", {
   args: { id: SecretId, update: SecretUpdate },
   success: SecretsMessage,
+  invalidates: () => [SecretsTag],
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
@@ -79,18 +47,20 @@ export class UpdateSecret extends Command.Service<UpdateSecret>()("auto/secrets/
   );
 }
 
+/** A 409 means its users changed since the lists were read, so they are read again either way. */
 export class DeleteSecret extends Command.Service<DeleteSecret>()("auto/secrets/DeleteSecret", {
-  args: { id: SecretId },
+  args: { id: SecretId, name: SecretName },
   success: SecretsMessage,
   group: ["id"],
+  invalidates: () => [SecretsTag, AutomationsTag],
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const client = yield* AutoClient;
-      return ({ id }) =>
+      return ({ id, name }) =>
         client.deleteSecret(id).pipe(
           Effect.match({
-            onSuccess: () => SecretsMessage.SucceededDeleteSecret({ id }),
+            onSuccess: () => SecretsMessage.SucceededDeleteSecret({ name }),
             onFailure: (error) =>
               SecretsMessage.FailedDeleteSecret({
                 id,

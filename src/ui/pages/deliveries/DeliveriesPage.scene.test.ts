@@ -1,16 +1,13 @@
 import { describe, it } from "@effect/vitest";
 import { Effect } from "effect";
+import { Command, Router } from "effect/ui";
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
 import type { Delivery } from "../../../domain/Delivery.ts";
 import { DeliveryId } from "../../../domain/Ids.ts";
 import { testAutomation, testDelivery, testRun } from "../../../domain/testing.ts";
-import {
-  LoadDeliveries,
-  LoadDelivery,
-  LoadDeliveryAutomations,
-  ReplayDelivery,
-} from "./commands.ts";
+import { AppRoute } from "../../routes.ts";
+import { ReplayDelivery } from "./commands.ts";
 import { DeliveriesMessage } from "./DeliveriesModel.ts";
 import { DeliveriesPageNoDeps } from "./DeliveriesPage.ts";
 
@@ -31,24 +28,17 @@ const ignored: Delivery = {
   reason: "levels: warning is not one of error, fatal",
 };
 
-const loadedScene = HtmlScene.make(DeliveriesPageNoDeps, { automationId: automation.id }).pipe(
+const filtered = AppRoute.Deliveries({ search: { automation: automation.id } });
+const selected = (delivery: Delivery) =>
+  AppRoute.Deliveries({ search: { automation: automation.id, delivery: delivery.id } });
+
+/** What the page writes to the URL; the Router answers with the new route as props. */
+const patched = (route: typeof filtered, patch: Router.SearchPatch<typeof filtered>) =>
+  Router.patchSearch(AppRoute, route, patch).pipe(Command.asNoop);
+
+const loadedScene = HtmlScene.make(DeliveriesPageNoDeps, { route: filtered }).pipe(
   Effect.map((s) =>
-    s
-      .expectExact(
-        LoadDeliveryAutomations.make(),
-        LoadDeliveries.make({ automationId: automation.id }),
-      )
-      .resolve(
-        LoadDeliveryAutomations,
-        DeliveriesMessage.SucceededLoadAutomations({ automations: [automation] }),
-      )
-      .resolve(
-        LoadDeliveries,
-        DeliveriesMessage.SucceededLoadDeliveries({
-          automationId: automation.id,
-          deliveries: [ignored, accepted],
-        }),
-      ),
+    s.loaded("automations", [automation]).loaded("deliveries", [ignored, accepted]),
   ),
 );
 
@@ -63,11 +53,10 @@ describe("DeliveriesPage", () => {
         .expect(HtmlLocator.role("list", { name: "Delivery history" }))
         .toExist()
         .change(HtmlLocator.label("Filter by automation"), "")
-        .expectExact(LoadDeliveries.make({ automationId: null }))
-        .resolve(
-          LoadDeliveries,
-          DeliveriesMessage.SucceededLoadDeliveries({ automationId: null, deliveries: [] }),
-        )
+        .expectExact(patched(filtered, { automation: undefined, delivery: undefined }))
+        .resolve(Router.PatchSearch, "navigated")
+        .props({ route: AppRoute.Deliveries({ search: {} }) })
+        .loaded("deliveries", [])
         .expect(Locator.text("No deliveries yet"))
         .toExist();
     }),
@@ -84,8 +73,14 @@ describe("DeliveriesPage", () => {
       };
       const s = yield* loadedScene;
       s.click(HtmlLocator.role("button", { name: /accepted/ }))
-        .expectExact(LoadDelivery.make({ id: accepted.id }))
-        .resolve(LoadDelivery, DeliveriesMessage.SucceededLoadDelivery({ delivery: accepted, run }))
+        .expectExact(patched(filtered, { delivery: accepted.id }))
+        .resolve(Router.PatchSearch, "navigated")
+        .props({ route: selected(accepted) })
+        .expect(Locator.text("Loading delivery…"))
+        .toExist()
+        .loaded("delivery", { delivery: accepted, run })
+        .expect(HtmlLocator.role("button", { name: /accepted/ }))
+        .toHaveAttribute("aria-pressed", "true")
         .expect(HtmlLocator.label("Headers"))
         .toHaveText(/sentry-hook-resource/)
         .expect(HtmlLocator.label("Event"))
@@ -95,24 +90,8 @@ describe("DeliveriesPage", () => {
         .click(HtmlLocator.role("button", { name: "Replay" }))
         .expectExact(ReplayDelivery.make({ id: accepted.id }))
         .resolve(ReplayDelivery, DeliveriesMessage.SucceededReplay({ delivery: replayed }))
-        .expectExact(
-          LoadDelivery.make({ id: replayed.id }),
-          LoadDeliveries.make({ automationId: automation.id }),
-        )
-        .resolve(
-          LoadDelivery,
-          DeliveriesMessage.SucceededLoadDelivery({
-            delivery: { ...replayed, status: "accepted", runId: run.id, event: sentryEvent },
-            run,
-          }),
-        )
-        .resolve(
-          LoadDeliveries,
-          DeliveriesMessage.SucceededLoadDeliveries({
-            automationId: automation.id,
-            deliveries: [replayed, ignored, accepted],
-          }),
-        )
+        .expectExact(patched(selected(accepted), { delivery: replayed.id }))
+        .resolve(Router.PatchSearch, "navigated")
         .expect(HtmlLocator.role("status"))
         .toHaveText(`Replayed as ${replayed.id}: pending.`);
     }),
@@ -121,12 +100,10 @@ describe("DeliveriesPage", () => {
   it.effect("cannot replay a rejected delivery", () =>
     Effect.gen(function* () {
       const rejected: Delivery = { ...ignored, status: "rejected", body: null };
-      const s = yield* loadedScene;
-      s.click(HtmlLocator.role("button", { name: /ignored/ }))
-        .resolve(
-          LoadDelivery,
-          DeliveriesMessage.SucceededLoadDelivery({ delivery: rejected, run: null }),
-        )
+      const s = yield* HtmlScene.make(DeliveriesPageNoDeps, { route: selected(rejected) });
+      s.loaded("automations", [automation])
+        .loaded("deliveries", [rejected])
+        .loaded("delivery", { delivery: rejected, run: null })
         .expect(HtmlLocator.role("button", { name: "Replay" }))
         .toBeDisabled();
     }),

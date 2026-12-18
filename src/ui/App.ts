@@ -16,18 +16,16 @@ import { SecretsPage } from "./pages/secrets/SecretsPage.ts";
 import { AppRoute } from "./routes.ts";
 import { Session } from "./session/Session.ts";
 
-const AppNavigation = Router.navigable(AppRoute);
-
 export const AppMessage = UiSchema.TaggedEnum({
   ChangedRoute: { route: AppRoute },
   ChangedSession: { signedOut: Schema.Boolean },
   ClickedLogout: {},
+  SucceededLogout: {},
   FailedLogout: { reason: Schema.String },
-  SavedAutomation: {},
 });
 export type AppMessage = typeof AppMessage.Type;
 
-/** Drops the session cookie; the session then reports the sign-out. */
+/** Drops the session cookie and signs the session out, which the session subscription reports. */
 export class Logout extends Command.Service<Logout>()("auto/Logout", { success: AppMessage }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
@@ -36,10 +34,10 @@ export class Logout extends Command.Service<Logout>()("auto/Logout", { success: 
       return () =>
         client.logout().pipe(
           Effect.andThen(session.setSignedOut(true)),
-          Effect.as(AppMessage.ChangedSession({ signedOut: true })),
-          Effect.catch((error) =>
-            Effect.succeed(AppMessage.FailedLogout({ reason: error.message })),
-          ),
+          Effect.match({
+            onSuccess: () => AppMessage.SucceededLogout(),
+            onFailure: (error) => AppMessage.FailedLogout({ reason: error.message }),
+          }),
         );
     }),
   );
@@ -59,31 +57,20 @@ const NAV: ReadonlyArray<{
   { label: "Secrets", href: AppRoute.Secrets.href(), tags: ["Secrets"] },
 ];
 
+// Keyed by the path alone: a page that keeps state in the search reads it from its route.
 const pageOf = (h: Html.H<AppMessage>, route: AppRoute) =>
   AppRoute.match(route, {
-    Overview: (overview) =>
-      OverviewPage(h, {
-        key: AppRoute.print(overview),
-        props: { initialRunId: overview.search.run ?? null },
-      }),
+    Overview: (page) => OverviewPage(h, { key: AppRoute.printPath(page), props: { route: page } }),
     NewAutomation: (page) =>
-      AutomationFormPage(h, {
-        key: AppRoute.printPath(page),
-        props: { automationId: null },
-        onEmit: { Saved: () => AppMessage.SavedAutomation() },
-      }),
+      AutomationFormPage(h, { key: AppRoute.printPath(page), props: { automationId: null } }),
     EditAutomation: (page) =>
       AutomationFormPage(h, {
         key: AppRoute.printPath(page),
         props: { automationId: page.params.id },
-        onEmit: { Saved: () => AppMessage.SavedAutomation() },
       }),
     Secrets: (page) => SecretsPage(h, { key: AppRoute.printPath(page) }),
     Deliveries: (page) =>
-      DeliveriesPage(h, {
-        key: AppRoute.print(page),
-        props: { automationId: page.search.automation ?? null },
-      }),
+      DeliveriesPage(h, { key: AppRoute.printPath(page), props: { route: page } }),
     NotFound: () =>
       h.section
         .class("flex flex-col gap-2")
@@ -114,8 +101,8 @@ export const AppNoDeps = AppDef.make({
     ChangedRoute: ($, { route }) => $.evolve({ route }),
     ChangedSession: ($, { signedOut }) => $.evolve({ signedOut, logoutError: null }),
     ClickedLogout: ($) => $.evolve({ logoutError: null }).run(Logout.make()),
+    SucceededLogout: ($) => $.model,
     FailedLogout: ($, { reason }) => $.evolve({ logoutError: reason }),
-    SavedAutomation: ($) => $.run(AppNavigation.Overview.push().pipe(Command.asNoop)),
   },
   subscriptions: ({ model }) => [
     Router.subscription(AppRoute, model.route, (route) => AppMessage.ChangedRoute({ route })),

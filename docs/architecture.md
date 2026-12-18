@@ -8,7 +8,9 @@ hosts it. The contract every part implements is [`plans/contract.md`](plans/cont
 1. The UI (`src/ui`, Effect UI: one page per route in `src/ui/pages/`, the login page while the API
    answers 401) and the `auto` CLI (`src/cli`) call the portable HTTP API
    (`src/api.ts` → `src/http/*`) through one typed client, `AutoClient` (`src/client`): automations,
-   secrets, runs, logs, deliveries, cancel, retry, and the hook.
+   secrets, runs, logs, deliveries, cancel, retry, manual runs, and the hook. The UI reads through
+   `Query` services (`src/ui/{automations,secrets,runs,deliveries}/`, one per read, tagged so a write
+   invalidates what it changed); a page's filter and selection are its route's search.
 2. `POST /hooks/:automationId` hands the raw request to `Deliveries`. The automation's trigger handler
    (`src/core/triggers/`) verifies it; the request is stored as a delivery (rejected ones without the
    body) and evaluated — before the response for `http`, through `Background` for async kinds. The

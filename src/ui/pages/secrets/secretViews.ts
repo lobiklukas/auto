@@ -1,13 +1,17 @@
 /** The secrets page's view: the create form and the list with each secret's inline editor. */
 import { Redacted } from "effect";
+import type { AsyncResult } from "effect/reactivity";
 import type { Validation } from "effect/ui";
 import type { Html } from "effect/ui/html";
 import { Button } from "@/components/ui/button";
 import { Empty } from "@/components/ui/empty";
 import { fieldDescriptionId, Input, inputClass } from "@/components/ui/input";
 import { formatTimestamp } from "@/lib/format";
+import { failureMessage, isLoading, valueOr } from "@/lib/results";
+import type { AutoClientError } from "../../../client/AutoClient.ts";
+import type { Automation } from "../../../domain/Automation.ts";
 import type { Secret } from "../../../domain/Secret.ts";
-import { CreateSecret, DeleteSecret, LoadSecrets, UpdateSecret } from "./commands.ts";
+import { CreateSecret, DeleteSecret, UpdateSecret } from "./commands.ts";
 import {
   NewSecretValidation,
   type SecretEdit,
@@ -17,6 +21,12 @@ import {
 } from "./SecretsModel.ts";
 
 type H = Html.H<SecretsMessage>;
+
+/** What the page's queries hold. */
+export type SecretsData = {
+  readonly secrets: AsyncResult.AsyncResult<ReadonlyArray<Secret>, AutoClientError>;
+  readonly automations: AsyncResult.AsyncResult<ReadonlyArray<Automation>, AutoClientError>;
+};
 
 const errorOf = <A>(field: Validation.Field<A>): string | null =>
   field._tag === "Invalid" ? (field.errors[0] ?? null) : null;
@@ -124,9 +134,48 @@ const EditForm = (h: H, secret: Secret, edit: SecretEdit) => {
     );
 };
 
-const SecretRow = (h: H, model: SecretsModel, secret: Secret) => {
-  const users = usedByNames(model, secret);
+/** Delete asks first: a deleted value cannot be brought back. */
+const DeleteControls = (h: H, model: SecretsModel, secret: Secret) => {
+  if (model.confirmingDelete === secret.id) {
+    return [
+      Button(h, {
+        variant: "destructive",
+        size: "sm",
+        props: { type: "button" },
+        onPress: SecretsMessage.ConfirmedDeleteSecret({ id: secret.id, name: secret.name }),
+      })
+        .attr("aria-label", `Confirm delete ${secret.name}`)
+        .children("Confirm delete"),
+      Button(h, {
+        variant: "ghost",
+        size: "sm",
+        props: { type: "button" },
+        onPress: SecretsMessage.ClickedKeepSecret(),
+      })
+        .attr("aria-label", `Keep ${secret.name}`)
+        .children("Keep"),
+    ];
+  }
   const deleting = h.isRunning(DeleteSecret, { id: secret.id });
+  return [
+    Button(h, {
+      variant: "destructive",
+      size: "sm",
+      props: { type: "button", disabled: deleting },
+      onPress: SecretsMessage.ClickedDeleteSecret({ id: secret.id }),
+    })
+      .attr("aria-label", `Delete ${secret.name}`)
+      .children(deleting ? "Deleting…" : "Delete"),
+  ];
+};
+
+const SecretRow = (
+  h: H,
+  model: SecretsModel,
+  automations: ReadonlyArray<Automation>,
+  secret: Secret,
+) => {
+  const users = usedByNames(automations, secret);
   const deleteError = model.deleteError?.id === secret.id ? model.deleteError : null;
   return h.article
     .class("flex flex-col gap-3 rounded-xl border border-border bg-card p-4 shadow-card")
@@ -152,18 +201,14 @@ const SecretRow = (h: H, model: SecretsModel, secret: Secret) => {
             variant: "outline",
             size: "sm",
             props: { type: "button" },
-            onPress: SecretsMessage.ClickedEditDescription({ id: secret.id }),
+            onPress: SecretsMessage.ClickedEditDescription({
+              id: secret.id,
+              description: secret.description,
+            }),
           })
             .attr("aria-label", `Edit description of ${secret.name}`)
             .children("Edit description"),
-          Button(h, {
-            variant: "destructive",
-            size: "sm",
-            props: { type: "button", disabled: deleting },
-            onPress: SecretsMessage.ClickedDeleteSecret({ id: secret.id }),
-          })
-            .attr("aria-label", `Delete ${secret.name}`)
-            .children(deleting ? "Deleting…" : "Delete"),
+          ...DeleteControls(h, model, secret),
         ),
       ),
       h.dl
@@ -191,11 +236,12 @@ const SecretRow = (h: H, model: SecretsModel, secret: Secret) => {
     );
 };
 
-const SecretList = (h: H, model: SecretsModel) => {
-  if (h.isRunning(LoadSecrets) && model.secrets.length === 0) {
+const SecretList = (h: H, model: SecretsModel, data: SecretsData) => {
+  if (isLoading(data.secrets)) {
     return h.p.class("text-sm text-muted-foreground").children("Loading secrets…");
   }
-  if (model.secrets.length === 0) {
+  const secrets = valueOr(data.secrets, []);
+  if (secrets.length === 0) {
     return Empty(h).children(
       Empty.Header(h).children(
         Empty.Title(h).children("No secrets yet"),
@@ -205,16 +251,21 @@ const SecretList = (h: H, model: SecretsModel) => {
       ),
     );
   }
+  // Without the automations, a secret's users show as ids.
+  const automations = valueOr(data.automations, []);
   return h.ul
     .attr("aria-label", "Secret list")
     .class("flex flex-col gap-3")
     .children(
-      model.secrets.map((secret) => h.li.key(secret.id).children(SecretRow(h, model, secret))),
+      secrets.map((secret) =>
+        h.li.key(secret.id).children(SecretRow(h, model, automations, secret)),
+      ),
     );
 };
 
-export const SecretsView = (h: H, model: SecretsModel) =>
-  h.section
+export const SecretsView = (h: H, model: SecretsModel, data: SecretsData) => {
+  const secretsError = failureMessage(data.secrets);
+  return h.section
     .attr("aria-label", "Secrets")
     .class("flex flex-col gap-4")
     .children(
@@ -229,9 +280,10 @@ export const SecretsView = (h: H, model: SecretsModel) =>
           .attr("role", "status")
           .class("rounded-lg border border-border bg-card px-3 py-2 text-sm")
           .children(model.notice),
-      model.secretsError !== null &&
-        h.p.attr("role", "alert").class("text-sm text-destructive").children(model.secretsError),
+      secretsError !== null &&
+        h.p.attr("role", "alert").class("text-sm text-destructive").children(secretsError),
       h.div
         .class("grid gap-6 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]")
-        .children(h.div.children(SecretList(h, model)), h.div.children(CreateForm(h, model))),
+        .children(h.div.children(SecretList(h, model, data)), h.div.children(CreateForm(h, model))),
     );
+};

@@ -37,7 +37,15 @@ describe("App", () => {
         .subscription(session, AppMessage.ChangedSession({ signedOut: false }))
         .click(HtmlLocator.role("button", { name: "Log out" }))
         .expectExact(Logout.make())
-        .resolve(Logout, AppMessage.ChangedSession({ signedOut: true }))
+        .resolve(Logout, AppMessage.FailedLogout({ reason: "server down" }))
+        .expect(HtmlLocator.role("alert"))
+        .toHaveText("server down")
+        .click(HtmlLocator.role("button", { name: "Log out" }))
+        .resolve(Logout, AppMessage.SucceededLogout())
+        .expect(HtmlLocator.role("alert"))
+        .toBeAbsent()
+        // The session reports the sign-out once, through its subscription.
+        .subscription(session, AppMessage.ChangedSession({ signedOut: true }))
         .expect(HtmlLocator.role("button", { name: "Log out" }))
         .toBeAbsent();
     }),

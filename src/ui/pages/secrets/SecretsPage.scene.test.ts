@@ -2,15 +2,10 @@ import { describe, it } from "@effect/vitest";
 import { Effect, Redacted } from "effect";
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
+import { AutoClientError } from "../../../client/AutoClient.ts";
 import { SecretId } from "../../../domain/Ids.ts";
 import { testAutomation, testSecret } from "../../../domain/testing.ts";
-import {
-  CreateSecret,
-  DeleteSecret,
-  LoadSecrets,
-  LoadSecretUsers,
-  UpdateSecret,
-} from "./commands.ts";
+import { CreateSecret, DeleteSecret, UpdateSecret } from "./commands.ts";
 import { SecretsMessage } from "./SecretsModel.ts";
 import { SecretsPageNoDeps } from "./SecretsPage.ts";
 
@@ -25,18 +20,25 @@ const used = testSecret({
 const unused = testSecret({ id: "sec_00000000000000000000000002", name: "SPARE" });
 
 const loadedScene = HtmlScene.make(SecretsPageNoDeps, {}).pipe(
-  Effect.map((s) =>
-    s
-      .expectExact(LoadSecrets.make(), LoadSecretUsers.make())
-      .resolve(LoadSecrets, SecretsMessage.SucceededLoadSecrets({ secrets: [used, unused] }))
-      .resolve(
-        LoadSecretUsers,
-        SecretsMessage.SucceededLoadAutomations({ automations: [automation] }),
-      ),
-  ),
+  Effect.map((s) => s.loaded("secrets", [used, unused]).loaded("automations", [automation])),
 );
 
 describe("SecretsPage", () => {
+  it.effect("shows that the secrets are loading, then why they could not be read", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(SecretsPageNoDeps, {});
+      s.expect(Locator.text("Loading secrets…"))
+        .toExist()
+        .keepPending("automations")
+        .loadFailed(
+          "secrets",
+          new AutoClientError({ message: "server down", status: 503, code: "Unavailable" }),
+        )
+        .expect(HtmlLocator.role("alert"))
+        .toHaveText("server down");
+    }),
+  );
+
   it.effect("lists each secret with what uses it and when it was last used, never a value", () =>
     Effect.gen(function* () {
       const s = yield* loadedScene;
@@ -80,11 +82,7 @@ describe("SecretsPage", () => {
           }),
         )
         .resolve(CreateSecret, SecretsMessage.SucceededCreateSecret({ secret: created }))
-        .expectExact(LoadSecrets.make())
-        .resolve(
-          LoadSecrets,
-          SecretsMessage.SucceededLoadSecrets({ secrets: [used, unused, created] }),
-        )
+        .loaded("secrets", [used, unused, created])
         .expect(HtmlLocator.role("status"))
         .toHaveText("Created secret NEW_TOKEN.")
         .expect(HtmlLocator.label("Value"))
@@ -119,16 +117,23 @@ describe("SecretsPage", () => {
             secret: { ...unused, description: "kept for later" },
           }),
         )
+        .loaded("secrets", [used, { ...unused, description: "kept for later" }])
         .expect(Locator.text("kept for later"))
         .toExist();
     }),
   );
 
-  it.effect("deletes an unused secret, and names the automations that still use one", () =>
+  it.effect("deletes an unused secret once confirmed, and names the automations using one", () =>
     Effect.gen(function* () {
       const s = yield* loadedScene;
       s.click(HtmlLocator.role("button", { name: "Delete GH_TOKEN" }))
-        .expectExact(DeleteSecret.make({ id: SecretId.make(used.id) }))
+        .expectNone()
+        .click(HtmlLocator.role("button", { name: "Keep GH_TOKEN" }))
+        .expect(HtmlLocator.role("button", { name: "Confirm delete GH_TOKEN" }))
+        .toBeAbsent()
+        .click(HtmlLocator.role("button", { name: "Delete GH_TOKEN" }))
+        .click(HtmlLocator.role("button", { name: "Confirm delete GH_TOKEN" }))
+        .expectExact(DeleteSecret.make({ id: SecretId.make(used.id), name: "GH_TOKEN" }))
         .resolve(
           DeleteSecret,
           SecretsMessage.FailedDeleteSecret({
@@ -137,16 +142,12 @@ describe("SecretsPage", () => {
             inUse: true,
           }),
         )
-        .expectExact(LoadSecrets.make(), LoadSecretUsers.make())
-        .resolve(LoadSecrets, SecretsMessage.SucceededLoadSecrets({ secrets: [used, unused] }))
-        .resolve(
-          LoadSecretUsers,
-          SecretsMessage.SucceededLoadAutomations({ automations: [automation] }),
-        )
         .expect(HtmlLocator.role("alert"))
         .toHaveText("GH_TOKEN is used by Nightly build: remove it from them first.")
         .click(HtmlLocator.role("button", { name: "Delete SPARE" }))
-        .resolve(DeleteSecret, SecretsMessage.SucceededDeleteSecret({ id: unused.id }))
+        .click(HtmlLocator.role("button", { name: "Confirm delete SPARE" }))
+        .resolve(DeleteSecret, SecretsMessage.SucceededDeleteSecret({ name: "SPARE" }))
+        .loaded("secrets", [used])
         .expect(HtmlLocator.role("status"))
         .toHaveText("Deleted SPARE.")
         .expect(HtmlLocator.role("heading", { name: "SPARE" }))
