@@ -86,6 +86,7 @@ export const gitRepo = Effect.gen(function* () {
 
 export const claimedRun = (options: {
   readonly repo: string;
+  readonly autoDir?: string;
   readonly runId?: string;
   readonly attempt?: number;
   readonly event?: unknown;
@@ -99,7 +100,7 @@ export const claimedRun = (options: {
     name: "test automation",
     repo: options.repo,
     ref: null,
-    autoDir: ".auto",
+    autoDir: options.autoDir ?? ".auto",
     env: options.env ?? [],
     secrets: [],
     trigger: { kind: "http" },

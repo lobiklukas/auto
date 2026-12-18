@@ -14,3 +14,4 @@ playwright-report
 .auto-state
 /data
 !.env.example
+.tmp
