@@ -3,7 +3,7 @@
  * examples/hello-auto in `oven/bun:1.4.5`; examples/compose-auto, which
  * starts a compose project through the socket and leaves it for cleanup; and
  * a git repository's checkout committed to in an image built from its
- * Dockerfile.
+ * Dockerfile, with a cache volume.
  *
  * The run dirs live under the repository's `.tmp/`, since the container mounts
  * them at their host paths and a VM-backed daemon (colima, Docker Desktop)
@@ -20,6 +20,7 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { mintRunId } from "../src/core/ids.ts";
 import { DockerCli, DockerCliLive } from "../src/executor/docker/cli.ts";
+import { cacheMount } from "../src/executor/docker/containerArgs.ts";
 import { executeRun } from "../src/executor/execute.ts";
 import {
   claimedRun,
@@ -78,7 +79,10 @@ const executeInDocker = (options: {
     return { runId, root, calls: yield* client.calls, leftovers };
   });
 
-/** A workflow that commits on a branch of its own, then tries to write into the mirror it borrows objects from. */
+/**
+ * A workflow that commits on a branch of its own, tries to write into the
+ * mirror it borrows objects from, and writes into its cache volume.
+ */
 const COMMITTING_WORKFLOW = `set -e
 # A VM-backed daemon (colima, Docker Desktop) shows the host's files under another owner.
 git config --global --add safe.directory '*'
@@ -89,7 +93,10 @@ echo fixed > version
 git commit -qam fix
 echo "branch=$(git branch --show-current) origin=$(git remote get-url origin) main=$(git rev-parse --short origin/main)"
 if touch "$(cat .git/objects/info/alternates)/probe" 2>/dev/null; then echo mirror=writable; else echo mirror=read-only; fi
+touch /cache/written && echo cache=writable
 `;
+
+const CACHE = "work";
 
 /** A git repository whose \`.auto\` builds an image with git and runs COMMITTING_WORKFLOW in it. */
 const committingRepo = Effect.gen(function* () {
@@ -106,7 +113,7 @@ const committingRepo = Effect.gen(function* () {
   yield* fs.writeFileString(path.join(dir, ".auto", "workflow.sh"), COMMITTING_WORKFLOW);
   yield* fs.writeFileString(
     path.join(dir, ".auto", "auto.config.mjs"),
-    `export default ${JSON.stringify({ runtime: "container", dockerfile: ".auto/Dockerfile", run: "sh .auto/workflow.sh" })};\n`,
+    `export default ${JSON.stringify({ runtime: "container", dockerfile: ".auto/Dockerfile", cache: [`${CACHE}:/cache`], run: "sh .auto/workflow.sh" })};\n`,
   );
   yield* sh(dir, "git init -q -b main && echo 1 > version && git add . && git commit -qm one");
   return { dir, url: `file://${dir}` };
@@ -163,14 +170,19 @@ describe.skipIf(!dockerAvailable)("container runtime on Docker", () => {
         expect(finishes(calls).map((call) => call.outcome.status)).toEqual(["succeeded"]);
         const main = yield* sh(repo.dir, "git rev-parse --short HEAD");
         expect(shippedText(calls, "stdout")).toContain(
-          `branch=fix origin=${repo.url} main=${main}\nmirror=read-only\n`,
+          `branch=fix origin=${repo.url} main=${main}\nmirror=read-only\ncache=writable\n`,
         );
         const image = /starting container \S+ from (auto-image:\S+)/.exec(
           shippedText(calls, "system"),
         )?.[1];
         expect(image).toBeDefined();
-        // The built image is the one thing a run leaves (by design, as a cache): the test removes it.
+        // The built image and the cache volume are what a run keeps by design: the test removes them.
         yield* sh(REPO_ROOT, `docker image rm --force ${image}`);
+        const { volume } = cacheMount(
+          claimedRun({ repo: repo.url }).automation.id,
+          `${CACHE}:/cache`,
+        );
+        yield* sh(REPO_ROOT, `docker volume rm ${volume}`);
         const checkout = `${root}/state/checkouts/${runId}`;
         expect(yield* sh(checkout, "git log -1 --format=%s fix")).toBe("fix");
         expect(leftovers).toEqual(nothingLeft);
