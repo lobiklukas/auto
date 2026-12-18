@@ -65,7 +65,7 @@ export const AutomationValidation = Validation.make({
   dedupe: { rules: [Validation.Rule.oneOf(DedupePolicy.literals)] },
 });
 
-export type AutomationFormState = typeof AutomationValidation.State.Type;
+type AutomationFormState = typeof AutomationValidation.State.Type;
 type AutomationFormValues = AutomationFormState["values"];
 
 export const FormField = Schema.Literals([
@@ -151,12 +151,12 @@ export type AppMessage = typeof AppMessage.Type;
 
 // MODEL
 
-export const EnvRow = Schema.Struct({
+const EnvRow = Schema.Struct({
   id: Schema.String,
   key: Schema.String,
   value: Schema.String,
 });
-export type EnvRow = typeof EnvRow.Type;
+type EnvRow = typeof EnvRow.Type;
 
 export const AppModel = Schema.Struct({
   automations: Schema.Array(Automation),

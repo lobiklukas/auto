@@ -32,7 +32,7 @@ import {
 import { AutomationForm, AutomationList } from "./views/automations.ts";
 import { RunsSection } from "./views/runs.ts";
 
-export const RUN_POLL_INTERVAL = "1 second";
+const RUN_POLL_INTERVAL = "1 second";
 
 /** Whether the selected run still needs polling: it is not finished, or its logs are not all read. */
 const isPolling = (model: AppModel): boolean =>

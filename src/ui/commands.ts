@@ -7,7 +7,7 @@ import { AutomationId, RunId } from "../domain/Ids.ts";
 import { AppMessage } from "./AppModel.ts";
 
 /** The event "Run now" sends to the hook. */
-export const MANUAL_EVENT = { name: "auto" };
+const MANUAL_EVENT = { name: "auto" };
 
 export class LoadAutomations extends Command.Service<LoadAutomations>()("auto/LoadAutomations", {
   success: AppMessage,
