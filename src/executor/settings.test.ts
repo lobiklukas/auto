@@ -35,7 +35,7 @@ describe("executorSettingsLayer", () => {
         workerId: "box-42",
         slots: 2,
         stateRoot: "/srv/auto/.auto-state",
-        mirrorsRoot: "/srv/auto/mirrors",
+        mirrorsRoot: "/srv/auto/.auto-state/mirrors",
         containerUser: "1000:100",
         repoRoot: "/srv/auto",
         portRangeStart: 20_000,
@@ -89,6 +89,9 @@ describe("executorSettingsLayer", () => {
         expect(
           yield* read({ AUTO_MIRRORS_DIR: "mirrors", AUTO_STATE_RETENTION: "36 hours" }),
         ).toEqual(Exit.succeed({ mirrorsRoot: "/srv/auto/mirrors", retentionHours: 36 }));
+        expect(yield* read({ AUTO_STATE_ROOT: "/var/auto" })).toEqual(
+          Exit.succeed({ mirrorsRoot: "/var/auto/mirrors", retentionHours: 168 }),
+        );
         expect(yield* read({ AUTO_STATE_RETENTION: "1 day" })).toSatisfy(Exit.isSuccess);
         expect(yield* read({ AUTO_STATE_RETENTION: "23 hours" })).toSatisfy(Exit.isFailure);
         expect(yield* read({ AUTO_STATE_RETENTION: "soon" })).toSatisfy(Exit.isFailure);

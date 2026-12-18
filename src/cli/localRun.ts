@@ -14,6 +14,7 @@ import { ExecutorClient, type Outcome } from "../executor/client.ts";
 import { DockerCliLive } from "../executor/docker/cli.ts";
 import { executeRun } from "../executor/execute.ts";
 import { MirrorsLive } from "../executor/mirrors.ts";
+import { MIRRORS_DIR } from "../executor/runDirs.ts";
 import { RuntimesLive } from "../executor/runtimes.ts";
 import { baseEnvOf, ExecutorSettings } from "../executor/settings.ts";
 import { WorkspacesLive } from "../executor/workspace.ts";
@@ -46,7 +47,7 @@ export const localSettings = (input: LocalSettingsInput) =>
         workerId: LOCAL_WORKER_ID,
         slots: 1,
         stateRoot,
-        mirrorsRoot: path.join(stateRoot, "mirrors"),
+        mirrorsRoot: path.join(stateRoot, MIRRORS_DIR),
         // Unused: no janitor prunes a local run's dirs.
         stateRetention: Duration.days(7),
         janitorInterval: Duration.days(1),

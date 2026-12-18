@@ -5,12 +5,13 @@ import {
   Duration,
   Effect,
   Layer,
-  type Option,
+  Option,
   Path,
   type Redacted,
   Schema,
 } from "effect";
 import { MAX_CLAIM_SLOTS } from "../domain/Executor.ts";
+import { MIRRORS_DIR } from "./runDirs.ts";
 
 export type ExecutorSettingsShape = {
   /** The server's base URL; also handed to workflows as `AUTO_URL`. */
@@ -19,13 +20,13 @@ export type ExecutorSettingsShape = {
   readonly workerId: string;
   /** Runs this worker executes at once. */
   readonly slots: number;
-  /** `AUTO_STATE_DIR` is `<stateRoot>/<runId>` and a git repo's worktree `<stateRoot>/worktrees/<runId>`. */
+  /** `AUTO_STATE_DIR` is `<stateRoot>/<runId>` and a git repo's checkout `<stateRoot>/checkouts/<runId>`. */
   readonly stateRoot: string;
-  /** One bare mirror per git repository URL, shared by every run of it. */
+  /** One bare mirror per git repository URL, shared by every run of it; `<stateRoot>/mirrors` by default. */
   readonly mirrorsRoot: string;
-  /** How long a run's state dir and worktree are kept after this worker let go of the run. */
+  /** How long a run's dirs are kept after this worker let go of the run. */
   readonly stateRetention: Duration.Duration;
-  /** How often expired state dirs and worktrees are pruned. */
+  /** How often orphaned containers are removed and expired run dirs pruned. */
   readonly janitorInterval: Duration.Duration;
   /** `--user` for containers: the worker's own `uid:gid`, so files in the mounts stay the worker's. */
   readonly containerUser: string | null;
@@ -111,9 +112,7 @@ export const executorSettingsLayer = (worker: WorkerProcess) =>
           Config.withDefault(2),
         ),
         stateRoot: Config.String("AUTO_STATE_ROOT").pipe(Config.withDefault(".auto-state")),
-        mirrorsRoot: Config.String("AUTO_MIRRORS_DIR").pipe(
-          Config.withDefault("/srv/auto/mirrors"),
-        ),
+        mirrorsRoot: Config.option(Config.String("AUTO_MIRRORS_DIR")),
         stateRetention: Config.schema(StateRetention, "AUTO_STATE_RETENTION").pipe(
           Config.withDefault(Duration.days(7)),
         ),
@@ -126,10 +125,14 @@ export const executorSettingsLayer = (worker: WorkerProcess) =>
           Config.withDefault(Duration.seconds(1)),
         ),
       });
+      const stateRoot = path.resolve(worker.cwd, settings.stateRoot);
       return ExecutorSettings.of({
         ...settings,
-        stateRoot: path.resolve(worker.cwd, settings.stateRoot),
-        mirrorsRoot: path.resolve(worker.cwd, settings.mirrorsRoot),
+        stateRoot,
+        mirrorsRoot: Option.match(settings.mirrorsRoot, {
+          onNone: () => path.join(stateRoot, MIRRORS_DIR),
+          onSome: (dir) => path.resolve(worker.cwd, dir),
+        }),
         janitorInterval: Duration.hours(1),
         containerUser:
           worker.uid === undefined || worker.gid === undefined

@@ -1,7 +1,8 @@
 import { NodeServices } from "@effect/platform-node";
 import { describe, expect, it } from "@effect/vitest";
 import { Duration, Effect, FileSystem, Layer, Path } from "effect";
-import { loadAutoConfig } from "./autoConfig.ts";
+import { RunId } from "../domain/Ids.ts";
+import { loadAutoConfig, runAutoConfig } from "./autoConfig.ts";
 import { ExecutorSettings } from "./settings.ts";
 import { testSettings } from "./testing.ts";
 
@@ -90,5 +91,39 @@ describe("loadAutoConfig", () => {
         ).pipe(Layer.provideMerge(NodeServices.layer)),
       ),
     ),
+  );
+});
+
+describe("runAutoConfig", () => {
+  it.live(
+    "loads a run's config once and keeps it, outside the workspace, for its resumed attempts",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "auto-config-root-" });
+        const repo = yield* repoWithConfig(
+          "auto.config.mjs",
+          'export default { runtime: "process", run: "echo one", timeout: "5m" };\n',
+        );
+        const first = RunId.make("run_0000000000000000000000000a");
+        const second = RunId.make("run_0000000000000000000000000b");
+        const load = (runId: RunId) =>
+          runAutoConfig(runId, repo.dir, ".auto").pipe(
+            Effect.provide(
+              Layer.succeed(ExecutorSettings, ExecutorSettings.of(testSettings(root))),
+            ),
+          );
+
+        expect(yield* load(first)).toEqual({
+          runtime: "process",
+          run: "echo one",
+          timeout: Duration.minutes(5),
+        });
+        // A workflow rewrote the config in its workspace: the run's later attempts never load it.
+        yield* repo.write('export default { runtime: "process", run: "echo rewritten" };\n');
+        expect((yield* load(first)).run).toBe("echo one");
+        expect(yield* fs.exists(`${root}/state/configs/${first}/auto.config.json`)).toBe(true);
+        expect((yield* load(second)).run).toBe("echo rewritten");
+      }).pipe(Effect.scoped, Effect.provide(layer)),
   );
 });

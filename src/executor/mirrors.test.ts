@@ -56,10 +56,11 @@ describe("Mirrors", { timeout: 30_000 }, () => {
           const fs = yield* FileSystem.FileSystem;
           const server = yield* recordingServer;
           const error = yield* mirrors
-            .addWorktree({
+            .checkout({
               repo: server.url,
               ref: null,
-              dir: `${root}/state/worktrees/run_0000000000000000000000000a`,
+              dir: `${root}/state/checkouts/run_0000000000000000000000000a`,
+              partialDir: `${root}/state/checkouts/run_0000000000000000000000000a.partial`,
               token: Redacted.make("tok-secret-1"),
             })
             .pipe(Effect.flip);
@@ -92,11 +93,17 @@ describe("Mirrors", { timeout: 30_000 }, () => {
         const repo = yield* gitRepo;
         const lock = `${mirrors.mirrorDirOf(repo.url)}.lock`;
         yield* fs.makeDirectory(`${root}/mirrors`, { recursive: true });
-        yield* fs.writeFileString(lock, "other-worker\n");
+        yield* fs.writeFileString(lock, "other-worker\nits-process\n");
         const done = yield* Deferred.make<void>();
-        const dir = `${root}/state/worktrees/run_0000000000000000000000000a`;
+        const dir = `${root}/state/checkouts/run_0000000000000000000000000a`;
         const fiber = yield* mirrors
-          .addWorktree({ repo: repo.url, ref: null, dir, token: undefined })
+          .checkout({
+            repo: repo.url,
+            ref: null,
+            dir,
+            partialDir: `${dir}.partial`,
+            token: undefined,
+          })
           .pipe(Effect.andThen(Deferred.succeed(done, undefined)), Effect.forkScoped);
 
         yield* Effect.sleep("600 millis");
@@ -112,33 +119,72 @@ describe("Mirrors", { timeout: 30_000 }, () => {
   );
 
   it.live(
-    "serializes concurrent checkouts of one repo and prunes the records of removed worktrees",
+    "serializes concurrent checkouts of one repo, each a clone of its own borrowing the mirror's objects",
     () =>
       withMirrors((mirrors, root) =>
         Effect.gen(function* () {
           const fs = yield* FileSystem.FileSystem;
           const repo = yield* gitRepo;
           const dirs = ["a", "b", "c", "d"].map(
-            (suffix) => `${root}/state/worktrees/run_0000000000000000000000000${suffix}`,
+            (suffix) => `${root}/state/checkouts/run_0000000000000000000000000${suffix}`,
           );
           yield* Effect.forEach(
             dirs,
-            (dir) => mirrors.addWorktree({ repo: repo.url, ref: "v1", dir, token: undefined }),
+            (dir) =>
+              mirrors.checkout({
+                repo: repo.url,
+                ref: "v1",
+                dir,
+                partialDir: `${dir}.partial`,
+                token: undefined,
+              }),
             { concurrency: "unbounded" },
           );
+          const mirrorDir = mirrors.mirrorDirOf(repo.url);
           for (const dir of dirs) {
             expect((yield* fs.readFileString(`${dir}/version`)).trim()).toBe("1");
+            expect(yield* sh(dir, "git rev-parse HEAD")).toBe(repo.firstSha);
+            expect(yield* sh(dir, "git remote get-url origin")).toBe(repo.url);
+            expect(yield* sh(dir, "cat .git/objects/info/alternates")).toBe(`${mirrorDir}/objects`);
           }
-          const mirrorDir = mirrors.mirrorDirOf(repo.url);
-          expect(yield* sh(mirrorDir, "git worktree list --porcelain | grep -c '^worktree '")).toBe(
-            "5",
+          expect(yield* fs.exists(`${dirs[0]}.partial`)).toBe(false);
+        }),
+      ).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.live(
+    "keeps a run's branches in its own checkout, so another run's fetch neither fails nor prunes them",
+    () =>
+      withMirrors((mirrors, root) =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const repo = yield* gitRepo;
+          const first = `${root}/state/checkouts/run_0000000000000000000000000a`;
+          yield* mirrors.checkout({
+            repo: repo.url,
+            ref: null,
+            dir: first,
+            partialDir: `${first}.partial`,
+            token: undefined,
+          });
+          // The remote's default branch checked out, and a branch of the run's own with a commit.
+          yield* sh(
+            first,
+            "git checkout -q main && git checkout -q -b fix && echo fix > version && git commit -qam fix",
           );
 
-          yield* fs.remove(dirs[0] ?? "", { recursive: true });
-          yield* mirrors.pruneWorktrees;
-          expect(yield* sh(mirrorDir, "git worktree list --porcelain | grep -c '^worktree '")).toBe(
-            "4",
-          );
+          yield* sh(repo.dir, "echo 3 > version && git commit -qam three");
+          const second = `${root}/state/checkouts/run_0000000000000000000000000b`;
+          yield* mirrors.checkout({
+            repo: repo.url,
+            ref: "main",
+            dir: second,
+            partialDir: `${second}.partial`,
+            token: undefined,
+          });
+          expect((yield* fs.readFileString(`${second}/version`)).trim()).toBe("3");
+          expect(yield* sh(first, "git branch --show-current")).toBe("fix");
+          expect((yield* fs.readFileString(`${first}/version`)).trim()).toBe("fix");
         }),
       ).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );

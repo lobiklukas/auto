@@ -36,48 +36,44 @@ const withWorkspaces = <A, E, R>(
 
 // Real git processes, slow under a loaded test run.
 describe("Workspaces", { timeout: 30_000 }, () => {
-  it.live(
-    "checks out a git repo's default branch, a branch, or a sha as a worktree of one mirror",
-    () =>
-      withWorkspaces((workspaces, root) =>
-        Effect.gen(function* () {
-          const fs = yield* FileSystem.FileSystem;
-          const path = yield* Path.Path;
-          const repo = yield* gitRepo;
-          const versionAt = (ref: string | null, runId: string) =>
-            Effect.gen(function* () {
-              const lines: Array<string> = [];
-              const workspace = yield* workspaces.prepare({
-                run: claimedRun({ repo: repo.url, runId }).run,
-                automation: automationFor(repo.url, ref),
-                secrets: [],
-                log: (line) => Effect.sync(() => lines.push(line)),
-              });
-              const version = (yield* fs.readFileString(
-                path.join(workspace.dir, "version"),
-              )).trim();
-              return { version, workspace, lines };
+  it.live("checks out a git repo's default branch, a branch, or a sha from one mirror", () =>
+    withWorkspaces((workspaces, root) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const repo = yield* gitRepo;
+        const versionAt = (ref: string | null, runId: string) =>
+          Effect.gen(function* () {
+            const lines: Array<string> = [];
+            const workspace = yield* workspaces.prepare({
+              run: claimedRun({ repo: repo.url, runId }).run,
+              automation: automationFor(repo.url, ref),
+              secrets: [],
+              log: (line) => Effect.sync(() => lines.push(line)),
             });
+            const version = (yield* fs.readFileString(path.join(workspace.dir, "version"))).trim();
+            return { version, workspace, lines };
+          });
 
-          const head = yield* versionAt(null, "run_0000000000000000000000000a");
-          expect(head.version).toBe("2");
-          expect(head.lines).toEqual([`checking out ${repo.url}`]);
-          expect(head.workspace.dir).toBe(`${root}/state/worktrees/run_0000000000000000000000000a`);
-          const branch = yield* versionAt("v1", "run_0000000000000000000000000b");
-          expect(branch.version).toBe("1");
-          expect((yield* versionAt(repo.firstSha, "run_0000000000000000000000000c")).version).toBe(
-            "1",
-          );
-          // One mirror for every run of the repo, and the worktrees are kept after prepare.
-          expect(yield* fs.readDirectory(`${root}/mirrors`)).toHaveLength(1);
-          expect(branch.workspace.mirrorDir).toBe(head.workspace.mirrorDir);
-          expect(yield* fs.exists(head.workspace.dir)).toBe(true);
-        }),
-      ).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+        const head = yield* versionAt(null, "run_0000000000000000000000000a");
+        expect(head.version).toBe("2");
+        expect(head.lines).toEqual([`checking out ${repo.url}`]);
+        expect(head.workspace.dir).toBe(`${root}/state/checkouts/run_0000000000000000000000000a`);
+        const branch = yield* versionAt("v1", "run_0000000000000000000000000b");
+        expect(branch.version).toBe("1");
+        expect((yield* versionAt(repo.firstSha, "run_0000000000000000000000000c")).version).toBe(
+          "1",
+        );
+        // One mirror for every run of the repo, and the checkouts are kept after prepare.
+        expect(yield* fs.readDirectory(`${root}/mirrors`)).toHaveLength(1);
+        expect(branch.workspace.mirrorDir).toBe(head.workspace.mirrorDir);
+        expect(yield* fs.exists(head.workspace.dir)).toBe(true);
+      }),
+    ).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
   it.live(
-    "reuses a run's worktree as it is when the run resumes, and fetches new commits for a new run",
+    "reuses a run's checkout as it is when the run resumes, and fetches new commits for a new run",
     () =>
       withWorkspaces((workspaces) =>
         Effect.gen(function* () {
@@ -101,7 +97,7 @@ describe("Workspaces", { timeout: 30_000 }, () => {
 
           const resumed = yield* prepare(2);
           expect(resumed.dir).toBe(first.dir);
-          expect(resumed.lines).toEqual([`attempt 2: reusing the worktree ${first.dir} as it is`]);
+          expect(resumed.lines).toEqual([`attempt 2: reusing the checkout ${first.dir} as it is`]);
           expect(yield* fs.readFileString(`${first.dir}/progress`)).toBe("half done\n");
           expect((yield* fs.readFileString(`${first.dir}/version`)).trim()).toBe("2");
 

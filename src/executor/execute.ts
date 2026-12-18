@@ -19,7 +19,7 @@ import {
   Stream,
 } from "effect";
 import type { ClaimedRun } from "../domain/Executor.ts";
-import { loadAutoConfig } from "./autoConfig.ts";
+import { runAutoConfig } from "./autoConfig.ts";
 import { ExecutorClient, ExecutorClientError, isTransient, type Outcome } from "./client.ts";
 import { workflowEnv } from "./env.ts";
 import { type LogShipper, makeLogShipper, maskSecrets } from "./logShipper.ts";
@@ -66,7 +66,7 @@ const runWorkflow = Effect.fn("executor.runWorkflow")(
       secrets: claimed.secrets,
       log,
     });
-    const config = yield* loadAutoConfig(workspace.dir, automation.autoDir);
+    const config = yield* runAutoConfig(run.id, workspace.dir, automation.autoDir);
     const adapter = yield* runtimes.forConfig(config);
     const env = workflowEnv({
       claimed,

@@ -2,89 +2,86 @@ import { NodeServices } from "@effect/platform-node";
 import { describe, expect, it } from "@effect/vitest";
 import { Duration, Effect, FileSystem, Layer } from "effect";
 import { TestClock } from "effect/testing";
-import { Mirrors, MirrorsLive } from "./mirrors.ts";
+import { RunId } from "../domain/Ids.ts";
 import { pruneExpiredRuns, renewRunDirs } from "./retention.ts";
 import { ExecutorSettings } from "./settings.ts";
-import { gitRepo, sh, testSettings } from "./testing.ts";
-import { RunId } from "../domain/Ids.ts";
+import { testSettings } from "./testing.ts";
 
 const OLD = RunId.make("run_0000000000000000000000000a");
 const FRESH = RunId.make("run_0000000000000000000000000b");
 const HELD = RunId.make("run_0000000000000000000000000c");
 const DAY = Duration.toMillis(Duration.days(1));
 
-/** A state root with the dirs of three runs and a worktree of `OLD` in a real mirror; the clock at day 10. */
-const fixture = Effect.gen(function* () {
+/** The dirs of three runs under a state root, and the clock at day 10: OLD and HELD let go on day 1, FRESH on day 9. */
+const retentionFixture = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const root = yield* fs.makeTempDirectoryScoped({ prefix: "auto-retention-" });
   const settings = testSettings(root, {
     stateRetention: Duration.days(7),
     janitorInterval: Duration.hours(1),
   });
-  const layer = MirrorsLive.pipe(Layer.provideMerge(Layer.succeed(ExecutorSettings, settings)));
-  const repo = yield* gitRepo;
-  const mirrorDir = yield* Effect.gen(function* () {
-    const mirrors = yield* Mirrors;
-    yield* mirrors.addWorktree({
-      repo: repo.url,
-      ref: null,
-      dir: `${root}/state/worktrees/${OLD}`,
-      token: undefined,
-    });
-    return mirrors.mirrorDirOf(repo.url);
-  }).pipe(Effect.provide(layer));
-  for (const run of [OLD, FRESH, HELD]) yield* fs.makeDirectory(`${root}/state/${run}`);
-  yield* fs.makeDirectory(`${root}/state/not-a-run`);
-  yield* TestClock.setTime(10 * DAY);
-  // OLD and HELD were let go on day 1, FRESH on day 9.
-  for (const dir of [
-    `state/${OLD}`,
-    `state/worktrees/${OLD}`,
-    `state/${HELD}`,
-    "state/not-a-run",
-  ]) {
-    yield* fs.utimes(`${root}/${dir}`, new Date(DAY), new Date(DAY));
+  const dirsOf = (run: RunId) => [
+    `${root}/state/${run}`,
+    `${root}/state/checkouts/${run}`,
+    `${root}/state/configs/${run}`,
+  ];
+  for (const run of [OLD, FRESH, HELD]) {
+    for (const dir of dirsOf(run)) yield* fs.makeDirectory(dir, { recursive: true });
   }
-  yield* fs.utimes(`${root}/state/${FRESH}`, new Date(9 * DAY), new Date(9 * DAY));
-  return { root, layer, mirrorDir };
+  yield* fs.makeDirectory(`${root}/state/not-a-run`);
+  // A checkout a crash left half-made.
+  yield* fs.makeDirectory(`${root}/state/checkouts/${OLD}.partial`);
+  yield* TestClock.setTime(10 * DAY);
+  for (const dir of [
+    ...dirsOf(OLD),
+    ...dirsOf(HELD),
+    `${root}/state/checkouts/${OLD}.partial`,
+    `${root}/state/not-a-run`,
+  ]) {
+    yield* fs.utimes(dir, new Date(DAY), new Date(DAY));
+  }
+  for (const dir of dirsOf(FRESH)) yield* fs.utimes(dir, new Date(9 * DAY), new Date(9 * DAY));
+  return { root, layer: Layer.succeed(ExecutorSettings, settings), OLD, FRESH, HELD };
 });
 
-const worktreeCount = (mirrorDir: string) =>
-  sh(mirrorDir, "git worktree list --porcelain | grep -c '^worktree '");
-
-// Real git processes, slow under a loaded test run.
-describe("pruneExpiredRuns", { timeout: 30_000 }, () => {
+describe("pruneExpiredRuns", () => {
   it.effect(
-    "removes the state dirs and worktrees of runs let go longer ago than the retention, unless held",
+    "removes the state dirs, checkouts and configs of runs let go longer ago than the retention, unless held",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
-        const { root, layer, mirrorDir } = yield* fixture;
-        expect(yield* worktreeCount(mirrorDir)).toBe("2");
+        const { root, layer } = yield* retentionFixture;
 
         const pruned = yield* pruneExpiredRuns(new Set([HELD])).pipe(Effect.provide(layer));
-        expect(pruned).toEqual({ states: [OLD], worktrees: [OLD] });
+        expect(pruned).toEqual({
+          states: [OLD],
+          checkouts: expect.arrayContaining([OLD, `${OLD}.partial`]),
+          configs: [OLD],
+        });
         expect((yield* fs.readDirectory(`${root}/state`)).toSorted()).toEqual(
-          [FRESH, HELD, "not-a-run", "worktrees"].toSorted(),
+          [FRESH, HELD, "checkouts", "configs", "not-a-run"].toSorted(),
         );
-        // git worktree prune dropped the removed worktree's record in the mirror.
-        expect(yield* worktreeCount(mirrorDir)).toBe("1");
+        expect((yield* fs.readDirectory(`${root}/state/checkouts`)).toSorted()).toEqual(
+          [FRESH, HELD].toSorted(),
+        );
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
   it.effect("counts the retention from the last renewal of a run's dirs", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
-      const { root, layer } = yield* fixture;
+      const { root, layer } = yield* retentionFixture;
       yield* renewRunDirs(OLD).pipe(Effect.provide(layer));
       yield* TestClock.adjust(Duration.days(6));
       yield* pruneExpiredRuns(new Set()).pipe(Effect.provide(layer));
       expect(yield* fs.exists(`${root}/state/${OLD}`)).toBe(true);
-      expect(yield* fs.exists(`${root}/state/worktrees/${OLD}`)).toBe(true);
+      expect(yield* fs.exists(`${root}/state/checkouts/${OLD}`)).toBe(true);
+      expect(yield* fs.exists(`${root}/state/configs/${OLD}`)).toBe(true);
       yield* TestClock.adjust(Duration.days(2));
       yield* pruneExpiredRuns(new Set()).pipe(Effect.provide(layer));
       expect(yield* fs.exists(`${root}/state/${OLD}`)).toBe(false);
-      expect(yield* fs.exists(`${root}/state/worktrees/${OLD}`)).toBe(false);
+      expect(yield* fs.exists(`${root}/state/checkouts/${OLD}`)).toBe(false);
+      expect(yield* fs.exists(`${root}/state/configs/${OLD}`)).toBe(false);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });

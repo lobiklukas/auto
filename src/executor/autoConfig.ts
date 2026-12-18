@@ -9,7 +9,9 @@
  */
 import { AutoConfig } from "@auto/sdk";
 import { Effect, FileSystem, Path, Schema } from "effect";
+import type { RunId } from "../domain/Ids.ts";
 import { runToCompletion } from "./process.ts";
+import { runConfigDir } from "./runDirs.ts";
 import { ExecutorSettings } from "./settings.ts";
 
 export class AutoConfigError extends Schema.TaggedError<AutoConfigError>()("AutoConfigError", {
@@ -70,4 +72,47 @@ export const loadAutoConfig = Effect.fn("loadAutoConfig")(function* (
     ),
   );
   return decoded.default;
+});
+
+const KeptConfig = Schema.fromJsonString(AutoConfig);
+
+/**
+ * The run's config: loaded from the workspace once, then kept in the run's
+ * config dir for the attempts that resume the run. The config runs on the
+ * worker's host and an attempt's workflow can rewrite the workspace, so a
+ * later attempt never loads it from there again.
+ */
+export const runAutoConfig = Effect.fn("runAutoConfig")(function* (
+  runId: RunId,
+  workdir: string,
+  autoDir: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const settings = yield* ExecutorSettings;
+  const dir = runConfigDir(path, settings.stateRoot, runId);
+  const file = path.join(dir, "auto.config.json");
+  const failure = (reason: string) =>
+    new AutoConfigError({ message: `the config kept for ${runId}: ${reason}` });
+
+  if (yield* fs.exists(file).pipe(Effect.mapError((error) => failure(error.message)))) {
+    const kept = yield* fs
+      .readFileString(file)
+      .pipe(Effect.mapError((error) => failure(error.message)));
+    return yield* Schema.decodeUnknownEffect(KeptConfig)(kept).pipe(
+      Effect.mapError((issue) => failure(issue.message)),
+    );
+  }
+  const config = yield* loadAutoConfig(workdir, autoDir);
+  const encoded = yield* Schema.encodeEffect(KeptConfig)(config).pipe(
+    Effect.mapError((issue) => failure(issue.message)),
+  );
+  // Written aside and renamed, so a crash never leaves a partial config to resume with.
+  const partial = `${file}.partial`;
+  yield* fs.makeDirectory(dir, { recursive: true }).pipe(
+    Effect.andThen(fs.writeFileString(partial, encoded, { mode: 0o600 })),
+    Effect.andThen(fs.rename(partial, file)),
+    Effect.mapError((error) => failure(error.message)),
+  );
+  return config;
 });

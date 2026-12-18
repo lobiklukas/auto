@@ -5,7 +5,6 @@ import { TestClock } from "effect/testing";
 import { RunId } from "../domain/Ids.ts";
 import { fakeDockerCli } from "./docker/testing.ts";
 import { runJanitor } from "./janitor.ts";
-import { MirrorsLive } from "./mirrors.ts";
 import { ExecutorSettings } from "./settings.ts";
 import { testSettings } from "./testing.ts";
 
@@ -43,9 +42,7 @@ describe("runJanitor", () => {
         );
         yield* runJanitor(held).pipe(
           Effect.provide(
-            Layer.merge(docker.layer, MirrorsLive).pipe(
-              Layer.provideMerge(Layer.succeed(ExecutorSettings, testSettings(root))),
-            ),
+            Layer.merge(docker.layer, Layer.succeed(ExecutorSettings, testSettings(root))),
           ),
           Effect.forkScoped,
         );

@@ -76,7 +76,7 @@ export const containerRunArgs = (spec: ContainerSpec): ReadonlyArray<string> => 
   ...(spec.resources?.memory === undefined ? [] : ["--memory", spec.resources.memory]),
   ...samePath(spec.workdir),
   ...samePath(spec.stateDir),
-  ...(spec.mirrorDir === null ? [] : samePath(spec.mirrorDir)),
+  ...(spec.mirrorDir === null ? [] : samePath(spec.mirrorDir, "read-only")),
   ...spec.caches.flatMap((cache) => [
     "--mount",
     `type=volume,source=${cache.volume},target=${cache.path}`,

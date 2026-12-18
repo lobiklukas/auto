@@ -27,7 +27,7 @@ const spec: ContainerSpec = {
 };
 
 describe("containerRunArgs", () => {
-  it("starts an idle, labelled container as the worker's user with the run's dirs at their host paths", () => {
+  it("starts an idle, labelled container as the worker's user with the run's dirs at their host paths and the mirror read-only", () => {
     expect(containerRunArgs(spec)).toEqual([
       "run",
       "--detach",
@@ -46,7 +46,7 @@ describe("containerRunArgs", () => {
       "--mount",
       `type=bind,source=${spec.stateDir},target=${spec.stateDir}`,
       "--mount",
-      "type=bind,source=/srv/auto/mirrors/app-0123.git,target=/srv/auto/mirrors/app-0123.git",
+      "type=bind,source=/srv/auto/mirrors/app-0123.git,target=/srv/auto/mirrors/app-0123.git,readonly",
       "--env-file",
       spec.envFile,
       "--workdir",

@@ -1,13 +1,15 @@
 /**
- * One bare mirror per git repository URL under the mirrors root, and a
- * detached `git worktree` per run. A mirror is fetched and changed under a
- * lock: an in-process mutex, plus a lock file for the other workers sharing
- * the disk. The repository URL and any token are passed to each command and
- * never stored in the mirror's config.
+ * One bare mirror per git repository URL under the mirrors root, and a clone
+ * of it per run that shares its objects (`git clone --shared`) but has refs,
+ * a config and hooks of its own. A run container gets the mirror read-only,
+ * so nothing it does reaches the git the worker runs in the mirror. A mirror
+ * is fetched under a lock: an in-process mutex, plus a lock file for the
+ * other workers sharing the disk. The repository URL and any token are passed
+ * to each fetch and never stored in the mirror's config.
  */
 import { Context, Duration, Effect, FileSystem, Layer, Path, Redacted, Schema } from "effect";
 import { ChildProcessSpawner } from "effect/process";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { withFileLock } from "./fileLock.ts";
 import { makeKeyedMutex } from "./keyedMutex.ts";
 import { runToCompletion } from "./process.ts";
@@ -26,22 +28,26 @@ const FETCH_REFSPECS = [
   "+refs/tags/*:refs/tags/*",
 ];
 
+/** How long a lock file may go without its holder refreshing it before it is taken over. */
+const LOCK_STALE_AFTER = Duration.minutes(2);
+
 export type MirrorsShape = {
   /** The mirror directory of a repository URL. */
   readonly mirrorDirOf: (repo: string) => string;
   /**
-   * Fetches `repo` into its mirror, then adds a detached worktree of `ref`
-   * (the default branch when null) at `dir`. A `token` authenticates an
-   * http(s) fetch for that one command.
+   * Fetches `repo` into its mirror, then makes `dir` a clone of the mirror
+   * detached at `ref` (the default branch when null), whose `origin` is
+   * `repo` and whose `origin/<branch>` refs are the mirror's branches. A
+   * `token` authenticates an http(s) fetch for that one command.
    */
-  readonly addWorktree: (input: {
+  readonly checkout: (input: {
     readonly repo: string;
     readonly ref: string | null;
     readonly dir: string;
+    /** Where the clone is made before it is renamed to `dir`, so `dir` exists only once complete. */
+    readonly partialDir: string;
     readonly token: Redacted.Redacted<string> | undefined;
   }) => Effect.Effect<void, MirrorError>;
-  /** `git worktree prune` in every mirror, so removed worktrees leave no records. */
-  readonly pruneWorktrees: Effect.Effect<void>;
 };
 
 export class Mirrors extends Context.Service<Mirrors, MirrorsShape>()("auto/executor/Mirrors") {}
@@ -85,8 +91,9 @@ export const MirrorsLive: Layer.Layer<
     const path = yield* Path.Path;
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const mutex = yield* makeKeyedMutex;
-    // A holder runs at most a fetch and a worktree add, each within the git timeout.
-    const staleAfter = Duration.sum(Duration.times(settings.gitTimeout, 2), Duration.minutes(1));
+    const holder = { workerId: settings.workerId, process: yield* Effect.sync(randomUUID) };
+    // A holder runs at most a fetch and a clone, each within the git timeout.
+    const waitAtMost = Duration.sum(Duration.times(settings.gitTimeout, 2), Duration.minutes(2));
 
     const git = Effect.fn("Mirrors.git")(function* (
       args: ReadonlyArray<string>,
@@ -117,9 +124,9 @@ export const MirrorsLive: Layer.Layer<
         mirrorDir,
         withFileLock({
           path: `${mirrorDir}.lock`,
-          holder: settings.workerId,
-          staleAfter,
-          waitAtMost: Duration.sum(staleAfter, Duration.minutes(1)),
+          holder,
+          staleAfter: LOCK_STALE_AFTER,
+          waitAtMost,
           onFailure: (reason) => new MirrorError({ message: reason }),
           effect,
         }),
@@ -128,21 +135,21 @@ export const MirrorsLive: Layer.Layer<
     const fsError = (error: { readonly message: string }) =>
       new MirrorError({ message: error.message });
 
-    const addWorktree: MirrorsShape["addWorktree"] = Effect.fn("Mirrors.addWorktree")(function* ({
-      repo,
-      ref,
-      dir,
-      token,
-    }) {
+    /** Fetches `repo` into its mirror and clones that into `partial`; answers the commit of `ref`. */
+    const fetchAndClone = (
+      repo: string,
+      ref: string | null,
+      partial: string,
+      token: Redacted.Redacted<string> | undefined,
+    ) => {
       const mirrorDir = mirrorDirOf(repo);
-      yield* fs
-        .makeDirectory(settings.mirrorsRoot, { recursive: true })
-        .pipe(Effect.mapError(fsError));
-      yield* locked(
+      return locked(
         mirrorDir,
         Effect.gen(function* () {
           if (!(yield* fs.exists(mirrorDir).pipe(Effect.mapError(fsError)))) {
             yield* git(["init", "--bare", "--quiet", mirrorDir], settings.mirrorsRoot);
+            // Never gc: a run's clone borrows the mirror's objects, even ones the remote dropped.
+            yield* git(["config", "gc.auto", "0"], mirrorDir);
           }
           yield* git(
             ["fetch", "--prune", "--quiet", "--", repo, ...FETCH_REFSPECS],
@@ -163,33 +170,34 @@ export const MirrorsLive: Layer.Layer<
               () => new MirrorError({ message: `ref ${ref ?? "HEAD"} not found in ${repo}` }),
             ),
           );
-          // A worktree left half-made by a crash is replaced.
-          yield* fs.remove(dir, { recursive: true }).pipe(Effect.ignore);
-          yield* git(["worktree", "prune"], mirrorDir);
-          yield* fs
-            .makeDirectory(path.dirname(dir), { recursive: true })
-            .pipe(Effect.mapError(fsError));
-          yield* git(["worktree", "add", "--detach", "--quiet", dir, commit], mirrorDir);
+          yield* git(
+            ["clone", "--shared", "--no-checkout", "--quiet", "--", mirrorDir, partial],
+            settings.mirrorsRoot,
+          );
+          return commit;
         }),
       );
-    });
+    };
 
-    const pruneWorktrees = Effect.gen(function* () {
-      const names = yield* fs
-        .readDirectory(settings.mirrorsRoot)
-        .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
-      yield* Effect.forEach(
-        names.filter((name) => name.endsWith(".git")),
-        (name) => {
-          const mirrorDir = path.join(settings.mirrorsRoot, name);
-          return locked(mirrorDir, git(["worktree", "prune"], mirrorDir)).pipe(
-            Effect.catch((error) => Effect.logWarning(`could not prune ${name}: ${error.message}`)),
-          );
-        },
-        { discard: true },
+    const checkout: MirrorsShape["checkout"] = Effect.fn("Mirrors.checkout")(function* ({
+      repo,
+      ref,
+      dir,
+      partialDir: partial,
+      token,
+    }) {
+      yield* Effect.forEach([dir, partial], (leftover) =>
+        fs.remove(leftover, { recursive: true, force: true }).pipe(Effect.mapError(fsError)),
       );
+      yield* Effect.forEach([settings.mirrorsRoot, path.dirname(dir)], (parent) =>
+        fs.makeDirectory(parent, { recursive: true }).pipe(Effect.mapError(fsError)),
+      );
+      const commit = yield* fetchAndClone(repo, ref, partial, token);
+      yield* git(["remote", "set-url", "origin", repo], partial);
+      yield* git(["checkout", "--quiet", "--detach", commit], partial);
+      yield* fs.rename(partial, dir).pipe(Effect.mapError(fsError));
     });
 
-    return Mirrors.of({ mirrorDirOf, addWorktree, pruneWorktrees });
+    return Mirrors.of({ mirrorDirOf, checkout });
   }),
 );

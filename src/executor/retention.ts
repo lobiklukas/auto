@@ -1,14 +1,12 @@
 /**
- * A run's state dir and worktree outlive the run by `stateRetention`, counted
- * from their modification time: the worker renews both when an attempt starts
- * and when it lets go of the run. Expired ones of runs the worker does not
- * hold are pruned, and `git worktree prune` drops their records in the
- * mirrors.
+ * A run's dirs (state, checkout, loaded config) outlive the run by
+ * `stateRetention`, counted from their modification time: the worker renews
+ * them when an attempt starts and when it lets go of the run. Expired ones of
+ * runs the worker does not hold are pruned.
  */
 import { Clock, Duration, Effect, FileSystem, Option, Path, Schema } from "effect";
 import { RunId } from "../domain/Ids.ts";
-import { Mirrors } from "./mirrors.ts";
-import { runStateDir, runWorktreeDir, WORKTREES_DIR } from "./runDirs.ts";
+import { CHECKOUTS_DIR, CONFIGS_DIR, runDirs, runOfDirName } from "./runDirs.ts";
 import { ExecutorSettings } from "./settings.ts";
 
 const isRunId = Schema.is(RunId);
@@ -18,15 +16,15 @@ export const renewRunDirs = Effect.fn("renewRunDirs")(function* (runId: RunId) {
   const settings = yield* ExecutorSettings;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const now = yield* Clock.currentTimeMillis;
+  const now = new Date(yield* Clock.currentTimeMillis);
   yield* Effect.forEach(
-    [runStateDir(path, settings.stateRoot, runId), runWorktreeDir(path, settings.stateRoot, runId)],
-    (dir) => fs.utimes(dir, new Date(now), new Date(now)).pipe(Effect.ignore),
+    runDirs(path, settings.stateRoot, runId),
+    (dir) => fs.utimes(dir, now, now).pipe(Effect.ignore),
     { discard: true },
   );
 });
 
-/** Removes the expired run dirs under `root` whose run is not `held`; answers the removed ids. */
+/** Removes the expired run dirs under `root` whose run is not `held`; answers the removed names. */
 const pruneIn = Effect.fn("pruneIn")(function* (
   root: string,
   cutoff: number,
@@ -37,35 +35,40 @@ const pruneIn = Effect.fn("pruneIn")(function* (
   const names = yield* fs
     .readDirectory(root)
     .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
-  const pruned: Array<string> = [];
-  for (const name of names) {
-    if (!isRunId(name) || held.has(name)) continue;
-    const dir = path.join(root, name);
-    const modified = yield* fs.stat(dir).pipe(
-      Effect.map((info) => Option.map(info.mtime, (mtime) => mtime.getTime())),
-      Effect.orElseSucceed(() => Option.none<number>()),
-    );
-    if (Option.isNone(modified) || modified.value >= cutoff) continue;
-    yield* fs.remove(dir, { recursive: true }).pipe(
-      Effect.andThen(Effect.sync(() => pruned.push(name))),
-      Effect.catch((error) => Effect.logWarning(`could not prune ${dir}: ${error.message}`)),
-    );
-  }
-  return pruned;
+  const expired = yield* Effect.filter(
+    names.filter((name) => {
+      const runId = runOfDirName(name);
+      return isRunId(runId) && !held.has(runId);
+    }),
+    (name) =>
+      fs.stat(path.join(root, name)).pipe(
+        Effect.map((info) => Option.exists(info.mtime, (mtime) => mtime.getTime() < cutoff)),
+        Effect.orElseSucceed(() => false),
+      ),
+  );
+  return yield* Effect.filter(expired, (name) =>
+    fs.remove(path.join(root, name), { recursive: true }).pipe(
+      Effect.as(true),
+      Effect.catch((error) =>
+        Effect.logWarning(`could not prune ${path.join(root, name)}: ${error.message}`).pipe(
+          Effect.as(false),
+        ),
+      ),
+    ),
+  );
 });
 
 export const pruneExpiredRuns = Effect.fn("pruneExpiredRuns")(function* (held: ReadonlySet<RunId>) {
   const settings = yield* ExecutorSettings;
   const path = yield* Path.Path;
-  const mirrors = yield* Mirrors;
   const cutoff = (yield* Clock.currentTimeMillis) - Duration.toMillis(settings.stateRetention);
   const states = yield* pruneIn(settings.stateRoot, cutoff, held);
-  const worktrees = yield* pruneIn(path.join(settings.stateRoot, WORKTREES_DIR), cutoff, held);
-  yield* mirrors.pruneWorktrees;
-  if (states.length + worktrees.length > 0) {
+  const checkouts = yield* pruneIn(path.join(settings.stateRoot, CHECKOUTS_DIR), cutoff, held);
+  const configs = yield* pruneIn(path.join(settings.stateRoot, CONFIGS_DIR), cutoff, held);
+  if (states.length + checkouts.length + configs.length > 0) {
     yield* Effect.log(
-      `pruned the state dirs of ${states.length} and the worktrees of ${worktrees.length} expired runs`,
+      `pruned the state dirs of ${states.length}, the checkouts of ${checkouts.length} and the configs of ${configs.length} expired runs`,
     );
   }
-  return { states, worktrees };
+  return { states, checkouts, configs };
 });
