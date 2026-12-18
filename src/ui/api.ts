@@ -1,9 +1,16 @@
 /**
- * The UI's HTTP client for the same-origin `auto` API. Every method decodes
- * its response with the domain Schema and turns any failure into `ApiError`.
+ * The UI's HTTP client for the same-origin `auto` API. Request bodies are
+ * encoded and responses decoded with the domain Schemas; every failure becomes
+ * `ApiError`, carrying the API's `{ error }` message for an error status.
  */
-import { Context, Effect, Layer, Schema } from "effect";
-import { Automation, type AutomationInput } from "../domain/Automation.ts";
+import { Context, Effect, Layer, Schema, SchemaIssue } from "effect";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import type * as HttpBody from "effect/http/HttpBody";
+import * as HttpClient from "effect/http/HttpClient";
+import type * as HttpClientError from "effect/http/HttpClientError";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import { Automation, AutomationInput } from "../domain/Automation.ts";
 import { HookResponse } from "../domain/Delivery.ts";
 import type { AutomationId, RunId } from "../domain/Ids.ts";
 import { Run, RunLogPage } from "../domain/Run.ts";
@@ -13,46 +20,11 @@ export class ApiError extends Schema.TaggedError<ApiError>()("auto/ui/ApiError",
   message: Schema.String,
 }) {}
 
-export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
-
+const formatIssue = SchemaIssue.makeFormatterDefault();
 const OkResponse = Schema.Struct({ ok: Schema.Boolean });
 const ErrorResponse = Schema.Struct({ error: Schema.String });
-
-const errorMessage = (cause: unknown): string =>
-  cause instanceof Error ? cause.message : String(cause);
-
-const readBody = (response: Response): Effect.Effect<unknown, ApiError> =>
-  Effect.tryPromise({
-    try: async () => {
-      const text = await response.text();
-      if (text.trim() === "") return undefined;
-      const parsed: unknown = JSON.parse(text);
-      return parsed;
-    },
-    catch: (cause) =>
-      new ApiError({ message: `could not read the response: ${errorMessage(cause)}` }),
-  });
-
-const decodeJson = <S extends Schema.ConstraintDecoder<unknown>>(
-  schema: S,
-  response: Response,
-): Effect.Effect<S["Type"], ApiError> =>
-  Effect.gen(function* () {
-    const body = yield* readBody(response);
-    if (!response.ok) {
-      const decoded = Schema.decodeUnknownOption(ErrorResponse)(body);
-      const message =
-        decoded._tag === "Some"
-          ? decoded.value.error
-          : `request failed with status ${response.status}`;
-      return yield* new ApiError({ message });
-    }
-    return yield* Schema.decodeUnknownEffect(schema)(body).pipe(
-      Effect.mapError(
-        (issue) => new ApiError({ message: `unexpected response: ${issue.message}` }),
-      ),
-    );
-  });
+const AutomationList = Schema.Array(Automation);
+const RunList = Schema.Array(Run);
 
 export interface ApiClientService {
   readonly listAutomations: () => Effect.Effect<ReadonlyArray<Automation>, ApiError>;
@@ -74,58 +46,101 @@ export interface ApiClientService {
   ) => Effect.Effect<HookResponse, ApiError>;
 }
 
+/** An error status answered with the API's `{ error }` message; anything else with its own. */
+const toApiError = (
+  error: HttpClientError.HttpClientError | HttpBody.HttpBodyError | Schema.SchemaError,
+): Effect.Effect<ApiError> => {
+  switch (error._tag) {
+    case "SchemaError":
+      return Effect.succeed(new ApiError({ message: `unexpected response: ${error.message}` }));
+    case "HttpBodyError":
+      return Effect.succeed(
+        new ApiError({
+          message:
+            error.reason._tag === "SchemaError"
+              ? `invalid request: ${formatIssue(error.reason.issue)}`
+              : "the request is not JSON",
+        }),
+      );
+    case "HttpClientError": {
+      const reason = error.reason;
+      if (reason._tag !== "StatusCodeError") {
+        return Effect.succeed(new ApiError({ message: error.message }));
+      }
+      return HttpClientResponse.schemaBodyJson(ErrorResponse)(reason.response).pipe(
+        Effect.map((body) => new ApiError({ message: body.error })),
+        Effect.orElseSucceed(
+          () => new ApiError({ message: `request failed with status ${reason.response.status}` }),
+        ),
+      );
+    }
+  }
+};
+
+const make = Effect.gen(function* () {
+  const http = HttpClient.filterStatusOk(yield* HttpClient.HttpClient);
+
+  /** Sends the request and decodes its 2xx JSON body with `schema`. */
+  const send = <A>(
+    request: Effect.Effect<HttpClientRequest.HttpClientRequest, HttpBody.HttpBodyError>,
+    schema: Schema.ConstraintDecoder<A>,
+  ): Effect.Effect<A, ApiError> =>
+    request.pipe(
+      Effect.flatMap(http.execute),
+      Effect.flatMap(HttpClientResponse.schemaBodyJson(schema)),
+      Effect.catch((error) => Effect.flip(toApiError(error))),
+    );
+
+  const post = <S extends Schema.ConstraintCodec<unknown, unknown, never, never>>(
+    path: string,
+    bodySchema: S,
+    body: S["Type"],
+  ) => HttpClientRequest.schemaBodyJson(bodySchema)(HttpClientRequest.post(path), body);
+
+  return ApiClient.of({
+    listAutomations: Effect.fn("ApiClient.listAutomations")(() =>
+      send(Effect.succeed(HttpClientRequest.get(apiPaths.automations())), AutomationList),
+    ),
+    createAutomation: Effect.fn("ApiClient.createAutomation")((input) =>
+      send(post(apiPaths.automations(), AutomationInput, input), Automation),
+    ),
+    deleteAutomation: Effect.fn("ApiClient.deleteAutomation")((id) =>
+      send(Effect.succeed(HttpClientRequest.delete(apiPaths.automation(id))), OkResponse),
+    ),
+    listRuns: Effect.fn("ApiClient.listRuns")((automationId) =>
+      send(
+        Effect.succeed(
+          HttpClientRequest.get(apiPaths.runs(automationId === undefined ? {} : { automationId })),
+        ),
+        RunList,
+      ),
+    ),
+    getRun: Effect.fn("ApiClient.getRun")((id) =>
+      send(Effect.succeed(HttpClientRequest.get(apiPaths.run(id))), Run),
+    ),
+    getRunLogs: Effect.fn("ApiClient.getRunLogs")((id, after) =>
+      send(Effect.succeed(HttpClientRequest.get(apiPaths.runLogs(id, { after }))), RunLogPage),
+    ),
+    cancelRun: Effect.fn("ApiClient.cancelRun")((id) =>
+      send(Effect.succeed(HttpClientRequest.post(apiPaths.runCancel(id))), Run),
+    ),
+    retryRun: Effect.fn("ApiClient.retryRun")((id) =>
+      send(Effect.succeed(HttpClientRequest.post(apiPaths.runRetry(id))), Run),
+    ),
+    trigger: Effect.fn("ApiClient.trigger")((automationId, event) =>
+      send(post(apiPaths.hook(automationId), Schema.Unknown, event), HookResponse),
+    ),
+  });
+});
+
 export class ApiClient extends Context.Service<ApiClient, ApiClientService>()("auto/ui/ApiClient") {
-  static readonly layerWithFetch = (fetchFn: FetchLike): Layer.Layer<ApiClient> => {
-    const request = (path: string, init?: RequestInit): Effect.Effect<Response, ApiError> =>
-      Effect.tryPromise({
-        try: () => fetchFn(path, init),
-        catch: (cause) => new ApiError({ message: errorMessage(cause) }),
-      });
+  /** Over any `HttpClient`; relative paths resolve against the page's origin in the browser. */
+  static readonly layerNoDeps: Layer.Layer<ApiClient, never, HttpClient.HttpClient> = Layer.effect(
+    ApiClient,
+    make,
+  );
 
-    const jsonInit = (method: string, body: unknown): RequestInit => ({
-      method,
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(body),
-    });
-
-    const client = ApiClient.of({
-      listAutomations: () =>
-        request(apiPaths.automations()).pipe(
-          Effect.flatMap((response) => decodeJson(Schema.Array(Automation), response)),
-        ),
-      createAutomation: (input) =>
-        request(apiPaths.automations(), jsonInit("POST", input)).pipe(
-          Effect.flatMap((response) => decodeJson(Automation, response)),
-        ),
-      deleteAutomation: (id) =>
-        request(apiPaths.automation(id), { method: "DELETE" }).pipe(
-          Effect.flatMap((response) => decodeJson(OkResponse, response)),
-        ),
-      listRuns: (automationId) =>
-        request(apiPaths.runs(automationId === undefined ? {} : { automationId })).pipe(
-          Effect.flatMap((response) => decodeJson(Schema.Array(Run), response)),
-        ),
-      getRun: (id) =>
-        request(apiPaths.run(id)).pipe(Effect.flatMap((response) => decodeJson(Run, response))),
-      getRunLogs: (id, after) =>
-        request(apiPaths.runLogs(id, { after })).pipe(
-          Effect.flatMap((response) => decodeJson(RunLogPage, response)),
-        ),
-      cancelRun: (id) =>
-        request(apiPaths.runCancel(id), { method: "POST" }).pipe(
-          Effect.flatMap((response) => decodeJson(Run, response)),
-        ),
-      retryRun: (id) =>
-        request(apiPaths.runRetry(id), { method: "POST" }).pipe(
-          Effect.flatMap((response) => decodeJson(Run, response)),
-        ),
-      trigger: (automationId, event) =>
-        request(apiPaths.hook(automationId), jsonInit("POST", event)).pipe(
-          Effect.flatMap((response) => decodeJson(HookResponse, response)),
-        ),
-    });
-    return Layer.succeed(ApiClient, client);
-  };
-
-  static readonly layer = ApiClient.layerWithFetch((input, init) => globalThis.fetch(input, init));
+  static readonly layer: Layer.Layer<ApiClient> = ApiClient.layerNoDeps.pipe(
+    Layer.provide(FetchHttpClient.layer),
+  );
 }

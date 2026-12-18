@@ -1,6 +1,9 @@
 import { assert, describe, it } from "@effect/vitest";
-import { Effect } from "effect";
-import { ApiClient, type FetchLike } from "@/api";
+import { Effect, Layer } from "effect";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import { ApiClient } from "@/api";
 import { automationJson, testAutomation, testDelivery, testLogChunk, testRun } from "./testing.ts";
 
 const jsonResponse = (body: unknown, status = 200): Response =>
@@ -15,20 +18,50 @@ type Request = {
   readonly body: unknown;
 };
 
-/** A fetch that records requests and answers each with `answer(path)`. */
-const recordingFetch = (answer: (path: string, method: string | undefined) => Response) => {
+/**
+ * `ApiClient.layer`'s fetch-based client with `answer` in place of `fetch`. The
+ * browser resolves the API paths against the page; here they resolve against
+ * a test origin.
+ */
+const clientWithFetch = (answer: (path: string, init: RequestInit | undefined) => Response) => {
+  const fetch: typeof globalThis.fetch = Object.assign(
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(input instanceof Request ? input.url : input);
+      return answer(`${url.pathname}${url.search}`, init);
+    },
+    { preconnect: globalThis.fetch.preconnect },
+  );
+  const http = Layer.effect(
+    HttpClient.HttpClient,
+    Effect.gen(function* () {
+      const client = yield* HttpClient.HttpClient;
+      return client.pipe(HttpClient.mapRequest(HttpClientRequest.prependUrl("http://auto.test")));
+    }),
+  );
+  return ApiClient.layerNoDeps.pipe(
+    Layer.provide(http),
+    Layer.provide(FetchHttpClient.layer),
+    Layer.provide(Layer.succeed(FetchHttpClient.Fetch, fetch)),
+  );
+};
+
+/** A client that records requests and answers each with `answer(path, method)`. */
+const recordingClient = (answer: (path: string, method: string | undefined) => Response) => {
   const requests: Array<Request> = [];
-  const fetch: FetchLike = async (input, init) => {
-    const body: unknown = init?.body === undefined ? undefined : JSON.parse(String(init.body));
-    requests.push({ path: input, method: init?.method, body });
-    return answer(input, init?.method);
-  };
-  return { fetch, requests };
+  const layer = clientWithFetch((path, init) => {
+    const body: unknown =
+      init?.body instanceof Uint8Array
+        ? JSON.parse(new TextDecoder().decode(init.body))
+        : undefined;
+    requests.push({ path, method: init?.method, body });
+    return answer(path, init?.method);
+  });
+  return { layer, requests };
 };
 
 describe("ApiClient", () => {
   it.effect("decodes the automations list", () => {
-    const { fetch, requests } = recordingFetch(() => jsonResponse([automationJson]));
+    const { layer, requests } = recordingClient(() => jsonResponse([automationJson]));
     return Effect.gen(function* () {
       const client = yield* ApiClient;
       assert.deepStrictEqual(yield* client.listAutomations(), [testAutomation()]);
@@ -36,38 +69,50 @@ describe("ApiClient", () => {
         requests.map((request) => request.path),
         ["/api/automations"],
       );
-    }).pipe(Effect.provide(ApiClient.layerWithFetch(fetch)));
+    }).pipe(Effect.provide(layer));
   });
 
   it.effect("posts a new automation and decodes the result", () => {
-    const { fetch, requests } = recordingFetch(() => jsonResponse(automationJson, 201));
+    const { layer, requests } = recordingClient(() => jsonResponse(automationJson, 201));
     const input = { name: "Nightly build", repo: "/repos/nightly", concurrency: 2, env: [] };
     return Effect.gen(function* () {
       const client = yield* ApiClient;
       assert.deepStrictEqual(yield* client.createAutomation(input), testAutomation());
       assert.deepStrictEqual(requests, [{ path: "/api/automations", method: "POST", body: input }]);
-    }).pipe(Effect.provide(ApiClient.layerWithFetch(fetch)));
+    }).pipe(Effect.provide(layer));
   });
 
   it.effect("turns an API error body into an ApiError", () =>
     Effect.gen(function* () {
       const client = yield* ApiClient;
-      const error = yield* Effect.flip(client.createAutomation({ name: "", repo: "/r" }));
-      assert.strictEqual(error.message, "name is required");
+      const error = yield* Effect.flip(
+        client.createAutomation({ name: "n", repo: "/r", secrets: [{ secret: "NOPE" }] }),
+      );
+      assert.strictEqual(error.message, "unknown secret NOPE");
     }).pipe(
       Effect.provide(
-        ApiClient.layerWithFetch(async () =>
-          jsonResponse({ error: "name is required", code: "InvalidAutomation" }, 400),
+        clientWithFetch(() =>
+          jsonResponse({ error: "unknown secret NOPE", code: "InvalidAutomation" }, 400),
         ),
       ),
     ),
   );
 
+  it.effect("rejects an input its schema does not encode without calling the API", () => {
+    const { layer, requests } = recordingClient(() => jsonResponse(automationJson, 201));
+    return Effect.gen(function* () {
+      const client = yield* ApiClient;
+      const error = yield* Effect.flip(client.createAutomation({ name: "", repo: "/r" }));
+      assert.match(error.message, /^invalid request: name is required/);
+      assert.deepStrictEqual(requests, []);
+    }).pipe(Effect.provide(layer));
+  });
+
   it.effect("reads runs, a run's logs after a seq, and cancels and retries runs", () => {
     const run = testRun({ status: "running" });
     const retried = testRun({ id: "run_00000000000000000000000001", status: "queued" });
     const page = { chunks: [testLogChunk(4, "hello\n")], lastSeq: 4, done: false };
-    const { fetch, requests } = recordingFetch((path) => {
+    const { layer, requests } = recordingClient((path) => {
       if (path === "/api/runs" || path.startsWith("/api/runs?")) return jsonResponse([run]);
       if (path.includes("/logs")) return jsonResponse(page);
       if (path.endsWith("/retry")) return jsonResponse(retried, 201);
@@ -93,13 +138,13 @@ describe("ApiClient", () => {
           `POST /api/runs/${run.id}/retry`,
         ],
       );
-    }).pipe(Effect.provide(ApiClient.layerWithFetch(fetch)));
+    }).pipe(Effect.provide(layer));
   });
 
   it.effect("fires the hook and decodes the delivery with its queued run", () => {
     const run = testRun({ status: "queued" });
     const answer = { delivery: testDelivery(run), run };
-    const { fetch, requests } = recordingFetch(() => jsonResponse(answer, 202));
+    const { layer, requests } = recordingClient(() => jsonResponse(answer, 202));
     return Effect.gen(function* () {
       const client = yield* ApiClient;
       const automationId = testAutomation().id;
@@ -107,7 +152,7 @@ describe("ApiClient", () => {
       assert.deepStrictEqual(requests, [
         { path: `/hooks/${automationId}`, method: "POST", body: { name: "auto" } },
       ]);
-    }).pipe(Effect.provide(ApiClient.layerWithFetch(fetch)));
+    }).pipe(Effect.provide(layer));
   });
 
   it.effect("rejects a malformed response with a decoding error", () =>
@@ -115,6 +160,6 @@ describe("ApiClient", () => {
       const client = yield* ApiClient;
       const error = yield* Effect.flip(client.listAutomations());
       assert.match(error.message, /unexpected response/);
-    }).pipe(Effect.provide(ApiClient.layerWithFetch(async () => jsonResponse([{ id: 1 }])))),
+    }).pipe(Effect.provide(clientWithFetch(() => jsonResponse([{ id: 1 }])))),
   );
 });
