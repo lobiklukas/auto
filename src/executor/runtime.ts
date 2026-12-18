@@ -58,32 +58,31 @@ const lines = (
 
 const makeProcessRuntime = Effect.gen(function* () {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  const adapter: RuntimeAdapter = {
-    runtime: "process",
-    start: (spec) =>
-      spawner
-        .spawn(
-          ChildProcess.make("sh", ["-c", spec.command], {
-            cwd: spec.cwd,
-            env: spec.env,
-            extendEnv: false,
-            forceKillAfter: FORCE_KILL_AFTER,
-          }),
-        )
-        .pipe(
-          Effect.mapError(
-            (error) =>
-              new RuntimeError({ message: `could not start the process: ${error.message}` }),
-          ),
-          Effect.map((handle) => ({
-            output: Stream.merge(lines(handle.stdout, "stdout"), lines(handle.stderr, "stderr")),
-            exitCode: handle.exitCode.pipe(
-              Effect.map(Number),
-              Effect.mapError((error) => new RuntimeError({ message: error.message })),
-            ),
-          })),
+  const start = Effect.fn("ProcessRuntime.start")(function* (spec: ProcessSpec) {
+    const handle = yield* spawner
+      .spawn(
+        ChildProcess.make("sh", ["-c", spec.command], {
+          cwd: spec.cwd,
+          env: spec.env,
+          extendEnv: false,
+          forceKillAfter: FORCE_KILL_AFTER,
+        }),
+      )
+      .pipe(
+        Effect.mapError(
+          (error) => new RuntimeError({ message: `could not start the process: ${error.message}` }),
         ),
-  };
+      );
+    const running: RunningProcess = {
+      output: Stream.merge(lines(handle.stdout, "stdout"), lines(handle.stderr, "stderr")),
+      exitCode: handle.exitCode.pipe(
+        Effect.map(Number),
+        Effect.mapError((error) => new RuntimeError({ message: error.message })),
+      ),
+    };
+    return running;
+  });
+  const adapter: RuntimeAdapter = { runtime: "process", start };
   return adapter;
 });
 
@@ -92,15 +91,12 @@ export const RuntimesLive: Layer.Layer<Runtimes, never, ChildProcessSpawner.Chil
     Runtimes,
     Effect.gen(function* () {
       const processRuntime = yield* makeProcessRuntime;
-      return Runtimes.of({
-        forConfig: (config) =>
-          config.runtime === "process"
-            ? Effect.succeed(processRuntime)
-            : Effect.fail(
-                new RuntimeError({
-                  message: `runtime "${config.runtime}" is not supported by this executor yet; use "process"`,
-                }),
-              ),
+      const forConfig = Effect.fn("Runtimes.forConfig")(function* (config: AutoConfig) {
+        if (config.runtime === "process") return processRuntime;
+        return yield* new RuntimeError({
+          message: `runtime "${config.runtime}" is not supported by this executor yet; use "process"`,
+        });
       });
+      return Runtimes.of({ forConfig });
     }),
   );

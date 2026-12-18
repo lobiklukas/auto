@@ -27,7 +27,7 @@ describe("loadAutoConfig", () => {
       expect(config).toEqual({
         runtime: "process",
         run: "bun run .auto/workflow.ts",
-        timeout: "30s",
+        timeout: Duration.seconds(30),
       });
     }).pipe(Effect.provide(layer)),
   );
@@ -38,7 +38,11 @@ describe("loadAutoConfig", () => {
         "auto.config.mjs",
         'export default { runtime: "process", run: "echo one" };\n',
       );
-      expect((yield* loadAutoConfig(repo.dir, ".auto")).run).toBe("echo one");
+      expect(yield* loadAutoConfig(repo.dir, ".auto")).toEqual({
+        runtime: "process",
+        run: "echo one",
+        timeout: Duration.seconds(60),
+      });
       yield* repo.write('export default { runtime: "process", run: "echo two" };\n');
       expect((yield* loadAutoConfig(repo.dir, ".auto")).run).toBe("echo two");
     }).pipe(Effect.scoped, Effect.provide(layer)),
@@ -57,6 +61,14 @@ describe("loadAutoConfig", () => {
       const invalid = yield* repoWithConfig("auto.config.js", "export default { run: 1 };\n");
       expect((yield* Effect.flip(loadAutoConfig(invalid.dir, ".auto"))).message).toMatch(
         /^invalid \.auto\/auto\.config\.js: /,
+      );
+
+      const tooLong = yield* repoWithConfig(
+        "auto.config.js",
+        'export default { runtime: "process", run: "echo", timeout: "13h" };\n',
+      );
+      expect((yield* Effect.flip(loadAutoConfig(tooLong.dir, ".auto"))).message).toContain(
+        'invalid timeout "13h"',
       );
     }).pipe(Effect.scoped, Effect.provide(layer)),
   );

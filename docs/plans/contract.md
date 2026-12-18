@@ -241,7 +241,7 @@ decode (including a field rule or a limit out of range) is `400` with code `Inva
 ```ts
 AutoConfig = {
   runtime: "process" | "container" | "sandbox",     // "isolate" is removed (never implemented); "process" = host process
-  setup?: string, run: string, timeout?: string,    // timeout max 12h
+  setup?: string, run: string, timeout?: string,    // e.g. "30s", "5m", "3h"; default 60s, max 12h (decodes to a Duration)
   image?: string, dockerfile?: string,              // container: exactly one of them
   resources?: { cpus?: number, memory?: string },   // container limits, e.g. { cpus: 2, memory: "12g" }
   docker?: boolean,                                 // container: mount the Docker socket (compose, testcontainers)
