@@ -5,7 +5,7 @@
  * carrying the API's `{ error, code }` and the HTTP status when the server
  * answered with an error status.
  */
-import { Context, Duration, Effect, flow, Layer, type Redacted, Schema, SchemaIssue } from "effect";
+import { Context, Duration, Effect, flow, Layer, Redacted, Schema, SchemaIssue } from "effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import type * as HttpBody from "effect/http/HttpBody";
 import * as HttpClient from "effect/http/HttpClient";
@@ -43,6 +43,7 @@ export const REQUEST_TIMEOUT = Duration.seconds(15);
 const formatIssue = SchemaIssue.makeFormatterDefault();
 const ErrorBody = Schema.Struct({ error: Schema.String, code: Schema.String });
 const OkResponse = Schema.Struct({ ok: Schema.Boolean });
+const SessionLogin = Schema.Struct({ token: Schema.String });
 const AutomationList = Schema.Array(Automation);
 const SecretList = Schema.Array(Secret);
 const RunList = Schema.Array(Run);
@@ -61,6 +62,10 @@ export type HookPayload = {
 };
 
 export interface AutoClientService {
+  /** Exchanges the admin token for the HttpOnly session cookie (`POST /api/session`). */
+  readonly login: (token: Redacted.Redacted<string>) => Effect.Effect<void, AutoClientError>;
+  /** Expires the session cookie. */
+  readonly logout: () => Effect.Effect<void, AutoClientError>;
   readonly listAutomations: () => Effect.Effect<ReadonlyArray<Automation>, AutoClientError>;
   readonly getAutomation: (id: AutomationId) => Effect.Effect<Automation, AutoClientError>;
   readonly createAutomation: (input: AutomationInput) => Effect.Effect<Automation, AutoClientError>;
@@ -215,6 +220,17 @@ export const makeAutoClient = (options: AutoClientOptions) =>
     ) => sendEncoded(HttpClientRequest.schemaBodyJson(bodySchema)(request, body), schema);
 
     return AutoClient.of({
+      login: Effect.fn("AutoClient.login")((adminToken) =>
+        sendBody(
+          HttpClientRequest.post(apiPaths.session()),
+          SessionLogin,
+          { token: Redacted.value(adminToken) },
+          OkResponse,
+        ).pipe(Effect.asVoid),
+      ),
+      logout: Effect.fn("AutoClient.logout")(() =>
+        send(HttpClientRequest.delete(apiPaths.session()), OkResponse).pipe(Effect.asVoid),
+      ),
       listAutomations: Effect.fn("AutoClient.listAutomations")(() =>
         send(HttpClientRequest.get(apiPaths.automations()), AutomationList),
       ),
