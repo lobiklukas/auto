@@ -24,7 +24,10 @@ test("lists an automation's deliveries, shows one with its run, and replays it",
   await expect(detail.getByLabel("Body")).toContainText('"name": "auto"');
   await expect(detail.getByLabel("Headers")).toContainText("content-type");
   await expect(detail.getByLabel("Event")).toContainText('"name": "auto"');
-  await expect(detail.getByRole("link", { name: /^run_.* \(succeeded\)$/ })).toBeVisible();
+  // The run's status as of the click; the fake executor may not have finished it yet.
+  await expect(
+    detail.getByRole("link", { name: /^run_\w+ \((queued|running|succeeded)\)$/ }),
+  ).toBeVisible();
 
   await detail.getByRole("button", { name: "Replay" }).click();
   await expect(page.getByRole("status")).toContainText("Replayed as dlv_");

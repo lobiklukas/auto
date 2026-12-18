@@ -37,14 +37,16 @@ const AutomationCard = (h: H, automation: Automation) => {
             h.p.class("mt-1 text-xs text-muted-foreground").children(policySummary(automation)),
           ),
         h.div.class("flex shrink-0 flex-wrap justify-end gap-2").children(
-          Button(h, {
-            variant: "outline",
-            size: "sm",
-            props: { type: "button", disabled: triggering },
-            onPress: OverviewMessage.ClickedTriggerRun({ automationId: automation.id }),
-          })
-            .attr("aria-busy", triggering ? "true" : undefined)
-            .children(triggering ? "Queueing…" : "Run now"),
+          // A Sentry hook needs a body signed with the client secret, which the UI never holds.
+          automation.trigger.kind === "http" &&
+            Button(h, {
+              variant: "outline",
+              size: "sm",
+              props: { type: "button", disabled: triggering },
+              onPress: OverviewMessage.ClickedTriggerRun({ automationId: automation.id }),
+            })
+              .attr("aria-busy", triggering ? "true" : undefined)
+              .children(triggering ? "Queueing…" : "Run now"),
           h.a
             .class(linkClass)
             .attr("href", AppRoute.EditAutomation.href({ params: { id: automation.id } }))
