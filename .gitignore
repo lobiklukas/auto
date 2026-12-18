@@ -13,3 +13,4 @@ test-results
 playwright-report
 .auto-state
 /data
+!.env.example

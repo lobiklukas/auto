@@ -1,0 +1,65 @@
+# auto on one Linux VM: the server (API + UI + SQLite), an executor worker,
+# and Caddy for TLS. Run from this directory with a filled-in .env (see
+# .env.example and README.md).
+name: auto
+
+services:
+  server:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+    image: auto:local
+    restart: unless-stopped
+    environment:
+      AUTO_ADMIN_TOKEN: ${AUTO_ADMIN_TOKEN:?set AUTO_ADMIN_TOKEN in .env}
+      AUTO_EXECUTOR_TOKEN: ${AUTO_EXECUTOR_TOKEN:?set AUTO_EXECUTOR_TOKEN in .env}
+      AUTO_SECRET_KEY: ${AUTO_SECRET_KEY:?set AUTO_SECRET_KEY in .env}
+      AUTO_PUBLIC_URL: https://${AUTO_DOMAIN:?set AUTO_DOMAIN in .env}
+      AUTO_LEASE_MS: ${AUTO_LEASE_MS:-60000}
+    volumes:
+      - /srv/auto/data:/srv/auto/data
+    expose:
+      - "8080"
+    # In-flight requests get 20 s and background work 10 s after SIGTERM
+    # (REQUEST_DRAIN in src/platform/bun/main.ts, BACKGROUND_DRAIN in server.ts).
+    stop_grace_period: 40s
+
+  worker:
+    image: auto:local
+    # Built by `server`; never pulled from a registry.
+    pull_policy: never
+    command: ["bun", "src/executor/main.ts"]
+    restart: unless-stopped
+    depends_on:
+      server:
+        condition: service_healthy
+    environment:
+      AUTO_URL: http://server:8080
+      AUTO_EXECUTOR_TOKEN: ${AUTO_EXECUTOR_TOKEN:?set AUTO_EXECUTOR_TOKEN in .env}
+      AUTO_WORKER_ID: vm-worker
+      AUTO_WORKER_SLOTS: "2"
+    volumes:
+      - /srv/auto/state:/srv/auto/state
+    healthcheck:
+      disable: true
+    stop_grace_period: 60s
+
+  caddy:
+    image: caddy:2.10.2-alpine
+    restart: unless-stopped
+    depends_on:
+      - server
+    environment:
+      AUTO_DOMAIN: ${AUTO_DOMAIN:?set AUTO_DOMAIN in .env}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  caddy-data:
+  caddy-config:
