@@ -44,6 +44,16 @@ run = "bun run build"
 [tasks.dev]
 run = "bun run dev"
 
+[tasks.serve]
+description = "Build the UI and run the self-hosted server (SQLite, port 8080)"
+depends = ["build"]
+run = "bun src/platform/bun/main.ts"
+
+[tasks.worker]
+description = "Run an executor worker against the self-hosted server"
+run = "bun src/executor/main.ts"
+env = { AUTO_URL = "{{ get_env(name='AUTO_URL', default='http://localhost:8080') }}" }
+
 [tasks.deploy]
 run = "bun run deploy"
 
