@@ -27,13 +27,15 @@ const execute = (
     readonly slot?: number;
     readonly root?: string;
     readonly heartbeat?: (beat: number) => HeartbeatReply;
+    readonly failedFinishes?: number;
   } = {},
 ) =>
   Effect.gen(function* () {
     const root = options.root ?? (yield* tempRoot);
-    const client = yield* fakeExecutorClient(
-      options.heartbeat === undefined ? {} : { heartbeat: options.heartbeat },
-    );
+    const client = yield* fakeExecutorClient({
+      ...(options.heartbeat === undefined ? {} : { heartbeat: options.heartbeat }),
+      failedFinishes: options.failedFinishes ?? 0,
+    });
     yield* executeRun(claimed, options.slot ?? 0).pipe(
       Effect.provide(executorLayer(testSettings(root), client.layer)),
     );
@@ -209,6 +211,14 @@ describe("executeRun", () => {
         heartbeat: (beat) => (beat >= 2 ? "lost" : "ok"),
       });
       expect(finishes(calls)).toEqual([]);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("retries a finish that fails on the network", () =>
+    Effect.gen(function* () {
+      const repo = yield* workflowRepo({ run: "echo done" });
+      const calls = yield* execute(claimedRun({ repo }), { failedFinishes: 2 });
+      expect(finishes(calls).map((call) => call.outcome.status)).toEqual(["succeeded"]);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 

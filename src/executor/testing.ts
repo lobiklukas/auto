@@ -8,7 +8,7 @@ import { Automation } from "../domain/Automation.ts";
 import type { ClaimedRun, FinishRequest, LogChunkInput } from "../domain/Executor.ts";
 import { AutomationId, RunId } from "../domain/Ids.ts";
 import { LeaseLost, Run } from "../domain/Run.ts";
-import { ExecutorClient } from "./client.ts";
+import { ExecutorClient, ExecutorClientError } from "./client.ts";
 import { RuntimesLive } from "./runtime.ts";
 import { ExecutorSettings, type ExecutorSettingsShape } from "./settings.ts";
 import { WorkspacesLive } from "./workspace.ts";
@@ -101,18 +101,21 @@ export type HeartbeatReply = "ok" | "cancel" | "lost";
 
 /**
  * An `ExecutorClient` over memory. `claims` are handed out one batch per
- * claim; `heartbeat` answers the n-th beat of a run (from 1) as given.
+ * claim; `heartbeat` answers the n-th beat of a run (from 1) as given; the
+ * first `failedFinishes` finish calls fail as a network error would.
  */
 export const fakeExecutorClient = (
   options: {
     readonly claims?: ReadonlyArray<ReadonlyArray<ClaimedRun>>;
     readonly heartbeat?: (beat: number) => HeartbeatReply;
+    readonly failedFinishes?: number;
   } = {},
 ) =>
   Effect.gen(function* () {
     const calls = yield* Ref.make<ReadonlyArray<ClientCall>>([]);
     const claims = yield* Ref.make(options.claims ?? []);
     const beats = yield* Ref.make<ReadonlyMap<RunId, number>>(new Map());
+    const failedFinishes = yield* Ref.make(options.failedFinishes ?? 0);
     const record = (call: ClientCall) => Ref.update(calls, (all) => [...all, call]);
     const layer = Layer.succeed(
       ExecutorClient,
@@ -146,9 +149,12 @@ export const fakeExecutorClient = (
         appendLogs: (runId, chunks) =>
           record({ _tag: "Logs", runId, chunks }).pipe(Effect.as({ lastSeq: 0 })),
         finish: (runId, outcome) =>
-          record({ _tag: "Finish", runId, outcome }).pipe(
-            Effect.as(claimedRun({ repo: ".", runId }).run),
-          ),
+          Effect.gen(function* () {
+            const failing = yield* Ref.modify(failedFinishes, (left) => [left > 0, left - 1]);
+            if (failing) return yield* new ExecutorClientError({ message: "connection reset" });
+            yield* record({ _tag: "Finish", runId, outcome });
+            return claimedRun({ repo: ".", runId }).run;
+          }),
       }),
     );
     return { layer, calls: Ref.get(calls) };

@@ -31,6 +31,8 @@ const failed = (error: string, exitCode: number | null = null): Outcome => ({
 const systemLine = (shipper: LogShipper, text: string) =>
   shipper.push({ stream: "system", text: `${text}\n` });
 
+const FINISH_RETRIES = 5;
+
 const formatMs = (ms: number): string => (ms % 1000 === 0 ? `${ms / 1000}s` : `${ms}ms`);
 
 const runCommand = (adapter: RuntimeAdapter, spec: ProcessSpec, shipper: LogShipper) =>
@@ -169,15 +171,19 @@ export const executeRun = Effect.fn("executor.executeRun")(function* (
         result === "cancelled" ? { status: "cancelled", exitCode: null, error: null } : result;
       if (result === "cancelled") yield* systemLine(shipper, "cancelled on request");
       yield* shipper.flush;
-      yield* client
-        .finish(run.id, outcome)
-        .pipe(
-          Effect.catch((error) =>
-            Effect.logWarning(
-              `could not finish ${run.id}: ${error._tag === "LeaseLost" ? "lease lost" : error.message}`,
-            ),
+      yield* client.finish(run.id, outcome).pipe(
+        // A finish lost to a network blip would rerun the whole workflow after the lease expires.
+        Effect.retry({
+          times: FINISH_RETRIES,
+          schedule: Schedule.exponential("200 millis"),
+          while: (error) => error._tag === "ExecutorClientError",
+        }),
+        Effect.catch((error) =>
+          Effect.logWarning(
+            `could not finish ${run.id}: ${error._tag === "LeaseLost" ? "lease lost" : error.message}`,
           ),
-        );
+        ),
+      );
     }),
   );
 });
