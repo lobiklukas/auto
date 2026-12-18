@@ -4,7 +4,8 @@
  * - pending  stored, evaluation not finished (async trigger kinds)
  * - accepted a run was queued, or deduplicated onto an existing run (runId set)
  * - ignored  a filter or a disabled automation said no (reason says which)
- * - rejected authentication failed; the body is not stored, only its size (in the reason)
+ * - rejected authentication failed, or the body is not JSON; the body is not stored, only
+ *            its size (in the reason)
  * - failed   evaluation crashed (reason); can be replayed
  */
 import { Schema } from "effect";

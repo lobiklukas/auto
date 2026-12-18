@@ -3,7 +3,8 @@
 The domain schemas (`src/domain/*`), the HTTP routes (`src/routes.ts` + `src/api.ts`) and the executor protocol. Every
 lane implements against this document. A change to it is made here first.
 
-Conventions: Effect Schema for every shape; ids are `prefix_` + 26 Crockford base32 chars (`src/core/ids.ts`);
+Conventions: Effect Schema for every shape; ids are `prefix_` + 26 Crockford base32 chars (`src/core/ids.ts`: 10 of
+millisecond time, then 16 from a CSPRNG, i.e. 80 random bits, so an id cannot be guessed);
 timestamps are ISO UTC strings (`Timestamp`); JSON field names are camelCase; SQL columns are snake_case.
 
 ## Ids
@@ -39,7 +40,8 @@ encryption is AES-256-GCM with the key from `AUTO_SECRET_KEY` (base64, 32 bytes)
 ## Trigger (`src/domain/Trigger.ts`)
 
 ```ts
-HttpTrigger   = { kind: "http", tokenSecret?: SecretName }  // when set, the request needs ?token= or the X-Auto-Token header
+HttpTrigger   = { kind: "http", tokenSecret?: SecretName }  // when set, the request needs ?token= or the X-Auto-Token header;
+                                                             // without it the hook is public: its URL is the only secret
 SentryTrigger = {
   kind: "sentry",
   clientSecret: SecretName,          // the Internal Integration's client secret: verifies Sentry-Hook-Signature
@@ -94,7 +96,7 @@ DeliveryStatus = "pending" | "accepted" | "ignored" | "rejected" | "failed"
 //  pending  - stored, evaluation not finished (async trigger kinds)
 //  accepted - a run was queued (runId set), or deduplicated onto an existing run (runId set, reason "duplicate of run_…")
 //  ignored  - a filter or a disabled automation said no, or the automation was deleted meanwhile (reason says which)
-//  rejected - authentication failed (bad signature / token); body is not stored, only its size
+//  rejected - authentication failed (bad signature / token), or the body is not JSON; body is not stored, only its size
 //  failed   - evaluation crashed (reason); can be replayed
 Delivery = { id, automationId, source: "http" | "sentry", status, reason: string | null,
              receivedAt, evaluatedAt: Timestamp | null,
@@ -219,6 +221,8 @@ POST   /hooks/:automationId                            (public; verified by the 
                                                          (until the sentry lane lands the sentry handler is a stub:
                                                           every sentry hook is 401, recorded as rejected)
        → 401 { error } on a failed signature/token (the delivery is recorded as rejected)
+       → 400 { error } InvalidHookBody when the body is not JSON (an empty body is {}); checked after the
+                        signature/token, and the delivery is recorded as rejected
        → 500 { error } when the run cannot be queued (storage); the delivery is recorded as failed, replayable
        → 404 unknown automation
 ```

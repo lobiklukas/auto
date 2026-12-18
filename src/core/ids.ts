@@ -1,4 +1,4 @@
-import { Clock, Effect, Random } from "effect";
+import { Clock, Effect } from "effect";
 import { AutomationId, DeliveryId, RunId, SecretId } from "../domain/Ids.ts";
 
 /**
@@ -8,30 +8,33 @@ import { AutomationId, DeliveryId, RunId, SecretId } from "../domain/Ids.ts";
  */
 const ALPHABET = "0123456789abcdefghjkmnpqrstvwxyz";
 const TIME_CHARS = 10;
-const RANDOM_CHARS = 4;
-const RANDOM_CHUNKS = 4;
+const RANDOM_CHARS = 16;
 
-const encode = (value: number, chars: number): string => {
-  let remaining = value;
+const encodeTime = (millis: number): string => {
+  let remaining = millis;
   const out: string[] = [];
-  for (let index = 0; index < chars; index += 1) {
+  for (let index = 0; index < TIME_CHARS; index += 1) {
     out.unshift(ALPHABET.charAt(remaining % ALPHABET.length));
     remaining = Math.floor(remaining / ALPHABET.length);
   }
   return out.join("");
 };
 
+/**
+ * 80 random bits from the CSPRNG (Effect's Random is not one), so an id cannot
+ * be guessed: an http hook without a token is reached by its automation id
+ * alone. A byte modulo 32 is uniform, since 256 is a multiple of 32.
+ */
+const randomChars = Effect.sync(() =>
+  Array.from(globalThis.crypto.getRandomValues(new Uint8Array(RANDOM_CHARS)), (byte) =>
+    ALPHABET.charAt(byte % ALPHABET.length),
+  ).join(""),
+);
+
 const mint = (prefix: string): Effect.Effect<string> =>
   Effect.gen(function* () {
     const millis = yield* Clock.currentTimeMillis;
-    const random: string[] = [];
-    for (let index = 0; index < RANDOM_CHUNKS; index += 1) {
-      const chunk = yield* Random.nextIntBetween(0, ALPHABET.length ** RANDOM_CHARS, {
-        halfOpen: true,
-      });
-      random.push(encode(chunk, RANDOM_CHARS));
-    }
-    return `${prefix}${encode(millis, TIME_CHARS)}${random.join("")}`;
+    return `${prefix}${encodeTime(millis)}${yield* randomChars}`;
   });
 
 export const mintAutomationId: Effect.Effect<AutomationId> = mint("aut_").pipe(
