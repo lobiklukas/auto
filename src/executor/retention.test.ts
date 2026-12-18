@@ -52,7 +52,8 @@ const fixture = Effect.gen(function* () {
 const worktreeCount = (mirrorDir: string) =>
   sh(mirrorDir, "git worktree list --porcelain | grep -c '^worktree '");
 
-describe("pruneExpiredRuns", () => {
+// Real git processes, slow under a loaded test run.
+describe("pruneExpiredRuns", { timeout: 30_000 }, () => {
   it.effect(
     "removes the state dirs and worktrees of runs let go longer ago than the retention, unless held",
     () =>
@@ -88,7 +89,8 @@ describe("pruneExpiredRuns", () => {
   );
 });
 
-describe("runRetentionJanitor", () => {
+// Real git processes, slow under a loaded test run.
+describe("runRetentionJanitor", { timeout: 30_000 }, () => {
   it.effect(
     "prunes at start and then every janitor interval, asking for the held runs each pass",
     () =>

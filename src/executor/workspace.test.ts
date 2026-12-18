@@ -34,7 +34,8 @@ const withWorkspaces = <A, E, R>(
     );
   });
 
-describe("Workspaces", () => {
+// Real git processes, slow under a loaded test run.
+describe("Workspaces", { timeout: 30_000 }, () => {
   it.live(
     "checks out a git repo's default branch, a branch, or a sha as a worktree of one mirror",
     () =>

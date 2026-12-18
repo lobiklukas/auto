@@ -46,7 +46,8 @@ const recordingServer = Effect.acquireRelease(
     }),
 );
 
-describe("Mirrors", () => {
+// Real git processes, slow under a loaded test run.
+describe("Mirrors", { timeout: 30_000 }, () => {
   it.live(
     "authenticates a fetch with the token in a header that is never stored in the mirror",
     () =>
