@@ -25,9 +25,6 @@ export default defineConfig({
 });
 ```
 
-The executor runs `runtime: "process"` today (a host process); `container` and `sandbox` are declared
-in the schema and fail clearly until their adapters land.
-
 The workflow is an ordinary program. It gets the trigger payload as `AUTO_EVENT` (JSON) in its
 environment, along with the operator-defined env variables (e.g. `GREETING`), its secret bindings, and:
 
@@ -43,9 +40,76 @@ environment, along with the operator-defined env variables (e.g. `GREETING`), it
 
 It reports by printing to stdout/stderr and exiting 0 or non-zero. Secret values are masked as `***`
 in the stored logs. No SDK import is required to write or run a workflow.
+`runContext()` from `@auto/sdk` decodes these variables (and the event, with an optional Schema) into
+a typed object for a workflow that wants them.
 
 `examples/hello-auto/.auto/` is the deterministic example: trigger it with `{"name":"auto"}` and it
 prints `hola, auto!`.
+
+### Runtimes
+
+| `runtime`   | Where the commands run                                                                    |
+| ----------- | ----------------------------------------------------------------------------------------- |
+| `process`   | A host shell of the worker's user, with the worker's env (minus `AUTO_*`). Not a sandbox. |
+| `container` | One Docker container per attempt; `setup` and `run` are `docker exec` steps in it         |
+| `sandbox`   | Declared in the schema; the executor refuses it with a clear error                        |
+
+A `process` run also gets whatever the worker holds, the Docker socket included: on a worker with the
+socket (the VM deploy) it is root on the host.
+
+A container run takes these extra config fields (the other runtimes refuse them):
+
+```ts
+export default defineConfig({
+  runtime: "container",
+  image: "oven/bun:1.4.5", // pulled when missing; or dockerfile: ".auto/Dockerfile" (exactly one)
+  resources: { cpus: 2, memory: "12g" }, // optional --cpus / --memory
+  cache: ["bun:/tmp/.bun-cache"], // optional named volumes, kept across runs of the automation
+  docker: true, // optional: mount the host's Docker socket (compose, testcontainers)
+  run: "bun run .auto/workflow.ts",
+});
+```
+
+- A `dockerfile` is built with its own directory as the context and tagged `auto-image:<hash of that
+  directory>`, so an unchanged one is not rebuilt. Every attempt hashes the whole directory, so keep the
+  Dockerfile in a directory of its own (`.auto/`), not at the repository's root. Built images pile up:
+  remove them with `docker image ls --quiet auto-image | xargs -r docker image rm`.
+- The container runs as the worker's `uid:gid` with `HOME=/tmp` (unless the env sets `HOME`) and
+  `host.docker.internal` pointing at the host. Its env is the plain env, the secrets and `AUTO_*` only,
+  passed through a `0600` env file in a worker-private temp dir, deleted once the container starts (never
+  argv); a value with a line break cannot be passed and fails the run.
+- The checkout (or local repo) and `AUTO_STATE_DIR` are mounted read-write at their host paths, so
+  `AUTO_WORKDIR` and `AUTO_STATE_DIR` are the same inside and out, and a `docker: true` workflow can hand
+  them to its own bind mounts. A checkout's git mirror is mounted read-only at its host path too.
+- The container is on Docker's default bridge network: it reaches the host as `host.docker.internal`,
+  but not a host name such as the VM deploy's `AUTO_URL` (`http://server:8080`), which only the compose
+  network resolves. Its egress is not restricted: the isolation is of files and processes, not of the
+  network (the VM runbook blocks the cloud metadata server).
+- The image needs `sh` (the steps run as `sh -c`) and `tail` (the container idles on `tail -f /dev/null`);
+  with `docker: true` also `stat`, and with `cache` entries `chown`. A distroless or `scratch` image has
+  none of these. The container runs with `no-new-privileges`, so a setuid binary (`sudo`) does not work.
+- When the attempt ends (finish, cancel, timeout, lost lease) the worker removes the run's containers and
+  every compose project named `auto-$AUTO_RUN_ID` or `auto-$AUTO_RUN_ID-<suffix>`, with their volumes and
+  networks. Name your compose projects that way (`docker compose -p "auto-$AUTO_RUN_ID"`). Containers,
+  images and volumes a `docker: true` workflow starts otherwise are its own to remove. The worker's janitor
+  also removes, at start and hourly, the containers of runs it no longer holds.
+- `docker: true` gives the workflow root on the worker's host: keep it to trusted repositories.
+
+`examples/hello-auto/.auto-container/` runs the hello example in `oven/bun:1.4.5`;
+`examples/compose-auto/` starts a compose project with `docker: true`.
+
+### Repositories
+
+A local path (relative to the worker's directory) runs in place. A git URL is fetched into one bare
+mirror per URL (`AUTO_MIRRORS_DIR`), and each run gets a checkout of its own under the worker's state
+root: a clone of the mirror that borrows its objects (`git clone --shared`), detached at the automation's
+`ref`, with `origin` set to the repository URL and the remote's branches as `origin/<branch>`. Branches and
+commits a workflow makes stay in its checkout (`git checkout main` makes a local `main`); pushing to
+`origin` needs the workflow's own credentials. A resumed attempt reuses its checkout as it is, because the
+workflow's durable state may point into it, and the `auto.config` its first attempt loaded. For a private
+https repository, bind a secret as `GIT_TOKEN` (or `GH_TOKEN`): fetches send it as an `Authorization`
+header for that one command, and it is never stored in the mirror. A run's dirs are pruned
+`AUTO_STATE_RETENTION` after the run ends.
 
 ## Runs
 
@@ -62,21 +126,115 @@ queued ──claim──▶ running ──finish──▶ succeeded | failed | c
 - `GET /api/runs/:id/logs?after=<seq>` reads logs while the run is going; `POST /api/runs/:id/cancel`
   and `POST /api/runs/:id/retry` cancel and retry.
 
+## Sentry trigger
+
+An automation with a `sentry` trigger starts one run per Sentry issue. Sentry signs each webhook with
+the integration's client secret; the hook checks `Sentry-Hook-Signature`, answers `202` with a `pending`
+delivery at once (Sentry waits about a second), then reads the issue and its latest event from Sentry's
+API, applies the trigger's filters and queues a run (`dedupeKey` `sentry:<issueId>`, so repeated webhooks
+for an issue share it) or records why it did not. It acts on `issue` webhooks (`created`, and `unresolved`
+of a regressed issue as a regression; an issue unresolved by hand is ignored) and on `event_alert` (an alert rule's notification); every other webhook is recorded as
+`ignored` with the reason.
+
+To set it up (the CLI way is in [`.pi/skills/auto/SKILL.md`](.pi/skills/auto/SKILL.md)):
+
+1. Create the automation (UI: **New automation** → Trigger: Sentry; or `auto automations apply`) and note
+   its id. Its filters: `on` (new issues, regressions), `projects` (globs such as `pat-*`),
+   `environments`, `tags` (every key must match, any of its values), `levels`, `unhandledOnly`,
+   `minEvents`. `baseUrl` is `https://sentry.io` unless set (a region, or a self-hosted Sentry).
+2. In Sentry, **Settings → Developer Settings → Custom Integrations → Create New Integration → Internal
+   Integration**: Webhook URL `https://<your server>/hooks/<automation id>`, under **Webhooks** check
+   `issue`, and permissions **Issue & Event: Read & Write** (write lets a workflow comment back). Save.
+3. Store the integration's **Client Secret** and a token it issues as auto secrets (UI **Secrets**, or
+   `auto secrets set`), named as the trigger's `clientSecret` and `authToken` (e.g.
+   `SENTRY_CLIENT_SECRET`, `SENTRY_AUTH_TOKEN`). Bind the token to the automation too if the workflow
+   calls Sentry itself.
+4. The **Deliveries** page (or `auto deliveries list`) shows each webhook: `accepted` with its run,
+   `ignored` with the filter that said no (`levels: warning is not one of error, fatal`), `rejected` for
+   a bad signature, `failed` when Sentry's API could not be read (replay it once fixed).
+
+The run's `AUTO_EVENT` is `{ source: "sentry", issueId, shortId, project, url, environment, release,
+tags, title, culprit, level }`.
+
+## The `auto` CLI
+
+`src/cli/` is a command-line client of the same API (for coding agents and people), plus a local runner
+that needs no server. Run it with `bun run src/cli/main.ts …`, or compile the single binary agents install:
+
+```sh
+mise run cli:build    # → dist/auto (needs `bun` on the PATH at runtime: it loads auto.config.ts with it)
+```
+
+With `--json`, or whenever stdout is not a terminal, every command prints one JSON document on stdout
+(`runs logs` prints one log chunk object per line, `run` prints the workflow's output on stderr). Errors
+are `{ "error", "code" }` on stderr (a usage error too, as `UsageError`, with nothing on stdout). The
+exit code means the same in every command:
+
+| Exit | Meaning                                                                               |
+| ---- | ------------------------------------------------------------------------------------- |
+| 0    | Done; for `run` and `runs wait`, the run succeeded                                    |
+| 1    | Failed: a run failed, a config is invalid, the server refused the request (409, 5xx)  |
+| 2    | Usage: unknown command or flag, a missing argument, input that does not decode, a 400 |
+| 3    | Not found: the automation, run, delivery or secret                                    |
+| 4    | Unauthorized: no server configured, a bad admin token, or a hook's verification (401) |
+| 5    | The run was cancelled or interrupted                                                  |
+| 6    | The server could not be reached, did not answer in 15 s, or its answer did not decode |
+
+| Command                                                                      | Does                                                                       |
+| ---------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| `login --url <server> [--token -]`                                           | Checks the token, saves the profile in `~/.config/auto/config.json` (0600) |
+| `init <dir> [--auto-dir .auto] [--template http\|sentry-fix]`                | Scaffolds `auto.config.ts`, `workflow.ts`, `event.json`, `automation.json` |
+| `validate <dir> [--auto-dir]`                                                | Loads and decodes `auto.config` with the executor's loader                 |
+| `run <dir> [--auto-dir] [--event <file\|->] [--env K=V]… [--secret NAME]…`   | Runs the workflow once, locally, through the executor's `executeRun`       |
+| `automations list\|get <a>\|delete <a>`                                      | `<a>` is an id or a name                                                   |
+| `automations apply -f <spec.json\|->`                                        | Creates or updates by name; `unchanged` when the spec already matches      |
+| `automations secrets <a> [--add NAME]… [--remove NAME]…`                     | Changes which secrets the automation receives                              |
+| `automations run <a> --event <file\|-> [--dedupe-key K]`                     | Runs it now past its trigger (a `manual` delivery); `K` dedupes the run    |
+| `secrets list\|set NAME [--description]\|delete NAME`                        | `set` reads the value from stdin (a hidden prompt on a terminal)           |
+| `trigger <a> --event <file\|-> [--secret-env VAR]`                           | Posts the body byte for byte; `$VAR` is its token or Sentry client secret  |
+| `deliveries list [--automation] [--status] [--limit]\|get <id>\|replay <id>` | What came in to the hooks, and why it was accepted, ignored or rejected    |
+| `runs list [--automation] [--status] [--limit]\|get\|cancel\|retry <id>`     |                                                                            |
+| `runs logs <id> [-f] [--after <seq>]` / `runs wait <id>`                     | Follow logs until the run ends / wait and exit with its outcome            |
+
+`login --token -` reads the admin token from stdin, which keeps it out of shell history and `ps`; without
+`--token` it uses `AUTO_TOKEN`, else asks on a terminal. `AUTO_URL` replaces the saved profile (and
+`AUTO_TOKEN` its token); `--profile` or `AUTO_PROFILE` selects another one. `runs wait` and `runs logs -f`
+ride out a few failed polls (no answer, a 5xx) before they give up. `apply`, `secrets set` and
+`automations secrets` read, then write: they are not atomic against a concurrent change. An automation spec is an `AutomationInput` whose `secrets` may be bare names:
+
+```json
+{
+  "name": "hello",
+  "repo": "examples/hello-auto",
+  "env": [{ "key": "GREETING", "value": "hola" }],
+  "secrets": ["GH_TOKEN"]
+}
+```
+
+Fields the spec leaves out get their defaults, so a spec describes the whole automation. The agent loop
+(init → validate → run → secrets set → automations apply → trigger → runs wait/logs) is in
+[`.pi/skills/auto/SKILL.md`](.pi/skills/auto/SKILL.md).
+
 ## Layout
 
-| Path                       | What                                                                                                  |
-| -------------------------- | ----------------------------------------------------------------------------------------------------- |
-| `src/domain/`              | Effect Schema contracts: `Automation`, `Trigger`, `Secret`, `Delivery`, `Run`, executor protocol, ids |
-| `src/core/`                | Services (`Automations`, `Secrets`, `Runs`, `RunQueue`, `Deliveries`), store contracts, memory stores |
-| `src/http/`, `src/api.ts`  | Portable Effect HTTP routes, one module per resource, and the error → status mapping                  |
-| `src/executor/`            | The executor worker: pull loop, workspace (local dir or git clone), runtime, log shipping             |
-| `src/platform/cloudflare/` | Alchemy stack: D1 stores, API Worker (`waitUntil` background), Website edge, dev executor             |
-| `src/ui/`                  | Effect UI app: automations, runs with live logs, cancel and retry                                     |
-| `packages/sdk/`            | `@auto/sdk` — `defineConfig` and the config schema                                                    |
-| `packages/sandbox*`        | Kept sandbox runtime seam (`SandboxRuntime`, in-process and Kubernetes implementations)               |
-| `migrations/`              | D1 SQL migrations (applied by Alchemy in dev and on deploy)                                           |
-| `test/`                    | Alchemy dev-stack integration test (D1 + Worker + executor + a real workflow)                         |
-| `e2e/`                     | Playwright tests over the built UI and the in-process API                                             |
+| Path                       | What                                                                                                    |
+| -------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `src/domain/`              | Effect Schema contracts: `Automation`, `Trigger`, `Secret`, `Delivery`, `Run`, executor protocol, ids   |
+| `src/core/`                | Services (`Automations`, `Secrets`, `Runs`, `RunQueue`, `Deliveries`), store contracts, memory stores   |
+| `src/http/`, `src/api.ts`  | Portable Effect HTTP routes, one module per resource, and the error → status mapping                    |
+| `src/executor/`            | The executor worker: pull loop, workspace (local dir or mirror + checkout), process/container runtimes  |
+| `src/platform/d1/`         | The stores' SQL over D1's statement API; `node:sqlite` driver and boot migrations for SQLite            |
+| `src/platform/cloudflare/` | Alchemy stack: D1, API Worker (`waitUntil` background), Website edge, dev executor                      |
+| `src/platform/bun/`        | Self-hosted Bun server: API + built UI, SQLite, background fibers, lease-expiry timer                   |
+| `src/client/`              | `AutoClient`: the typed API client over `effect/http` `HttpClient`, shared by the UI and the CLI        |
+| `src/cli/`                 | The `auto` CLI (Effect CLI): commands in `commands/`, local runs on the executor's modules              |
+| `src/ui/`                  | Effect UI app: automations and their form, runs with live logs, secrets, deliveries, login              |
+| `packages/sdk/`            | `@auto/sdk` — `defineConfig`, the config schema and `runContext()`                                      |
+| `packages/sandbox*`        | Kept sandbox runtime seam (`SandboxRuntime`, in-process and Kubernetes implementations)                 |
+| `migrations/`              | SQL migrations (applied by Alchemy to D1, and by the Bun server to SQLite at boot)                      |
+| `test/`                    | Integration tests: the Alchemy dev stack, and the self-hosted server + worker, each running a workflow  |
+| `deploy/vm/`               | Single-VM deployment: compose (server, worker, Caddy), `.env.example`, runbook; image from `Dockerfile` |
+| `e2e/`                     | Playwright tests over the built UI and the in-process API                                               |
 
 ## Run it
 
@@ -105,24 +263,47 @@ Configuration (all optional in local dev):
 | `AUTO_SECRET_KEY`     | Base64 32-byte AES-GCM key for secrets; unset = secrets cannot be used                     |
 | `AUTO_LEASE_MS`       | Run lease length, 3000..3600000 (default 60000); workers heartbeat every third of it       |
 
-| Executor worker         | Meaning                                                                    |
-| ----------------------- | -------------------------------------------------------------------------- |
-| `AUTO_URL`              | The server to pull from (required)                                         |
-| `AUTO_EXECUTOR_TOKEN`   | Sent as the bearer token                                                   |
-| `AUTO_WORKER_ID`        | Default `<hostname>-<pid>`                                                 |
-| `AUTO_WORKER_SLOTS`     | Runs at once, 1..64 (default 2)                                            |
-| `AUTO_STATE_ROOT`       | Parent of each run's `AUTO_STATE_DIR` (default `.auto-state`)              |
-| `AUTO_WORK_ROOT`        | Where git repos are cloned (default `$TMPDIR/auto-work`)                   |
-| `AUTO_PORT_RANGE_START` | Slot `n` gets `AUTO_PORT_BASE = start + n × 100`, 1..59136 (default 20000) |
-| `AUTO_POLL_INTERVAL`    | Claim interval, e.g. `500 millis` (default `1 second`)                     |
+| Executor worker         | Meaning                                                                        |
+| ----------------------- | ------------------------------------------------------------------------------ |
+| `AUTO_URL`              | The server to pull from (required)                                             |
+| `AUTO_EXECUTOR_TOKEN`   | Sent as the bearer token                                                       |
+| `AUTO_WORKER_ID`        | Default `<hostname>-<pid>`                                                     |
+| `AUTO_WORKER_SLOTS`     | Runs at once, 1..64 (default 2)                                                |
+| `AUTO_STATE_ROOT`       | Parent of each run's `AUTO_STATE_DIR` and `checkouts/` (default `.auto-state`) |
+| `AUTO_MIRRORS_DIR`      | One bare git mirror per repository URL (default `<AUTO_STATE_ROOT>/mirrors`)   |
+| `AUTO_STATE_RETENTION`  | How long a finished run's dirs are kept, at least `1 day` (default `7 days`)   |
+| `AUTO_PORT_RANGE_START` | Slot `n` gets `AUTO_PORT_BASE = start + n × 100`, 1..59136 (default 20000)     |
+| `AUTO_POLL_INTERVAL`    | Claim interval, e.g. `500 millis` (default `1 second`)                         |
 
 Verify:
 
 ```sh
-mise run check        # typecheck, lint, tests (incl. the dev-stack test), format check
+mise run check        # typecheck, lint, tests (incl. the dev-stack and self-hosted tests), format check
 mise run build        # Vite build of the UI
 mise run test:e2e     # Playwright browser tests (run test:e2e:install once)
 ```
+
+## Self-hosted (Bun + SQLite, no Cloudflare)
+
+The same routes and UI from one Bun process, with the state in a SQLite file:
+
+```sh
+mise run serve        # builds the UI, then serves API + UI on http://localhost:8080 (data/auto.db)
+mise run worker       # in a second terminal: an executor pulling from AUTO_URL (default http://localhost:8080)
+```
+
+The server takes the API Worker's settings above, plus:
+
+| Self-hosted server | Meaning                                                                                     |
+| ------------------ | ------------------------------------------------------------------------------------------- |
+| `HOST`             | Listen address (default `127.0.0.1`; the Docker image sets `0.0.0.0`)                       |
+| `PORT`             | Listen port (default 8080)                                                                  |
+| `AUTO_DB_PATH`     | The SQLite file (default `data/auto.db`); created and migrated at boot                      |
+| `AUTO_PUBLIC_URL`  | The origin users reach, e.g. `https://auto.example.com` behind a TLS proxy (secure cookies) |
+
+Expired leases are also settled on a timer (every half lease), so a lost worker's runs are requeued
+even when no worker is claiming. To run it on a VM with Docker and automatic TLS, see
+[`deploy/vm/README.md`](deploy/vm/README.md).
 
 ## Design notes
 

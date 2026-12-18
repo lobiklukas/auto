@@ -2,10 +2,9 @@
  * JSON responses and the one mapping from typed failures to HTTP statuses.
  * Every error body is `{ error, code }` with `code` = the error's tag.
  */
-import * as Effect from "effect/Effect";
+import { Effect, Schema } from "effect";
 import type * as HttpServerError from "effect/http/HttpServerError";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
-import * as Schema from "effect/Schema";
 import type {
   AutomationNotFound,
   AutomationStorageError,

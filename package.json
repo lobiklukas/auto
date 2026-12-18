@@ -10,6 +10,8 @@
     "deploy": "alchemy deploy",
     "destroy": "alchemy destroy",
     "build": "vite build",
+    "cli": "bun run src/cli/main.ts",
+    "cli:build": "bun build --compile src/cli/main.ts --outfile dist/auto",
     "typecheck": "tsc --noEmit",
     "lint": "oxlint .",
     "format": "oxfmt .",

@@ -1,8 +1,6 @@
 /** The executor protocol routes (bearer `AUTO_EXECUTOR_TOKEN`). */
-import * as Effect from "effect/Effect";
+import { Effect, Layer, Schema } from "effect";
 import * as HttpRouter from "effect/http/HttpRouter";
-import * as Layer from "effect/Layer";
-import * as Schema from "effect/Schema";
 import { RunQueue } from "../core/runQueue.ts";
 import {
   ClaimRequest,

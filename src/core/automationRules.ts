@@ -66,15 +66,21 @@ const checkNames = (fields: AutomationFields): string | undefined => {
   return undefined;
 };
 
+/** A blank `ref` is the default branch, stored as null. */
+export const normalizeFields = (fields: AutomationFields): AutomationFields => ({
+  ...fields,
+  ref: fields.ref === "" ? null : fields.ref,
+});
+
 /**
  * Checks the merged fields as a whole, so a patch can never produce an
- * automation a create would refuse, and normalizes a blank `ref` to null. The
- * failure is the message of an InvalidAutomation.
+ * automation a create would refuse, and normalizes them. The failure is the
+ * message of an InvalidAutomation.
  */
 export const validateFields = (
   fields: AutomationFields,
 ): Result.Result<AutomationFields, string> => {
   const problem = checkNames(fields);
   if (problem !== undefined) return Result.fail(problem);
-  return Result.succeed({ ...fields, ref: fields.ref === "" ? null : fields.ref });
+  return Result.succeed(normalizeFields(fields));
 };

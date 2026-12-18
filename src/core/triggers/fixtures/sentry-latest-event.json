@@ -1,0 +1,180 @@
+{
+  "id": "f3d851e955b644bfbc6b6a2a6bfadb59",
+  "groupID": "7904415565",
+  "eventID": "f3d851e955b644bfbc6b6a2a6bfadb59",
+  "projectID": "4512582307545088",
+  "size": 75352,
+  "entries": [
+    {
+      "type": "exception",
+      "data": {
+        "values": [
+          {
+            "type": "Error",
+            "value": "database error; statement and values withheld",
+            "mechanism": {
+              "type": "chained",
+              "handled": true,
+              "source": "cause",
+              "exception_id": 1,
+              "parent_id": 0
+            },
+            "threadId": null,
+            "module": null,
+            "stacktrace": {
+              "frames": [
+                {
+                  "filename": "/opt/simo/node_modules/pg-pool/index.js",
+                  "absPath": "/opt/simo/node_modules/pg-pool/index.js",
+                  "module": "pg-pool:index",
+                  "function": null,
+                  "lineNo": 45,
+                  "colNo": 11,
+                  "inApp": false
+                }
+              ],
+              "framesOmitted": null,
+              "registers": null,
+              "hasSystemFrames": true
+            },
+            "rawStacktrace": null
+          },
+          {
+            "type": "Error",
+            "value": "database error; statement and values withheld",
+            "mechanism": {
+              "type": "auto.http.nestjs.global_filter",
+              "handled": false,
+              "exception_id": 0
+            },
+            "threadId": null,
+            "module": null,
+            "stacktrace": {
+              "frames": [
+                {
+                  "filename": "/opt/simo/node_modules/drizzle-orm/pg-core/session.js",
+                  "absPath": "/opt/simo/node_modules/drizzle-orm/pg-core/session.js",
+                  "module": "drizzle-orm.pg-core:session",
+                  "function": "NodePgPreparedQuery.queryWithCache",
+                  "lineNo": 41,
+                  "colNo": 15,
+                  "inApp": false
+                }
+              ],
+              "framesOmitted": null,
+              "registers": null,
+              "hasSystemFrames": true
+            },
+            "rawStacktrace": null
+          }
+        ],
+        "hasSystemFrames": true,
+        "excOmitted": null
+      }
+    }
+  ],
+  "dist": null,
+  "message": "",
+  "title": "Error: database error; statement and values withheld",
+  "location": "webpack://@pat/context-manager/./src/api/feature-flags/feature-flags.repository.ts",
+  "user": null,
+  "contexts": {
+    "runtime": {
+      "runtime": "node v24.24.0",
+      "name": "node",
+      "version": "v24.24.0",
+      "type": "runtime"
+    }
+  },
+  "sdk": {
+    "name": "sentry.javascript.nestjs",
+    "version": "11.26.0"
+  },
+  "type": "error",
+  "metadata": {
+    "filename": "webpack://@pat/context-manager/./src/api/feature-flags/feature-flags.repository.ts",
+    "function": "FeatureFlagsRepository.findByKey",
+    "in_app_frame_mix": "mixed",
+    "synthetic": false,
+    "type": "Error",
+    "value": "database error; statement and values withheld"
+  },
+  "tags": [
+    {
+      "key": "branch",
+      "value": "MOB-00000-new-pat"
+    },
+    {
+      "key": "build_number",
+      "value": "559"
+    },
+    {
+      "key": "environment",
+      "value": "ci"
+    },
+    {
+      "key": "handled",
+      "value": "no"
+    },
+    {
+      "key": "interface_type",
+      "value": "exception"
+    },
+    {
+      "key": "level",
+      "value": "error"
+    },
+    {
+      "key": "mechanism",
+      "value": "auto.http.nestjs.global_filter"
+    },
+    {
+      "key": "os",
+      "value": "Alpine Linux 3.24.4"
+    },
+    {
+      "key": "os.name",
+      "value": "Alpine Linux"
+    },
+    {
+      "key": "release",
+      "value": "ed5e9f4a1e6847ab73f5bb02af0ca7b0241d3784"
+    },
+    {
+      "key": "runtime",
+      "value": "node v24.24.0"
+    },
+    {
+      "key": "runtime.name",
+      "value": "node"
+    },
+    {
+      "key": "server_name",
+      "value": "context-manager"
+    },
+    {
+      "key": "service",
+      "value": "context-manager"
+    },
+    {
+      "key": "transaction",
+      "value": "GET /api/v2/app-map-recorder-webapp/rest/v1/recordings/:id"
+    }
+  ],
+  "platform": "node",
+  "dateReceived": "2026-12-17T10:08:56.264796Z",
+  "errors": [],
+  "culprit": "GET /api/v2/app-map-recorder-webapp/rest/v1/recordings/:id",
+  "dateCreated": "2026-12-17T10:08:56.246000Z",
+  "fingerprints": ["00afe727cea795271e76d7eac61541a5", "95abecd9f2e19ec69a53b8ec3af0c27b"],
+  "release": {
+    "id": 2155088297,
+    "version": "ed5e9f4a1e6847ab73f5bb02af0ca7b0241d3784",
+    "status": "open",
+    "shortVersion": "ed5e9f4a1e6847ab73f5bb02af0ca7b0241d3784",
+    "dateReleased": "2026-12-16T10:38:37.767096Z",
+    "dateCreated": "2026-12-16T10:38:31.098155Z"
+  },
+  "nextEventID": null,
+  "previousEventID": "e9077500321f4825a415dbdf5f8ee88d"
+}

@@ -22,6 +22,7 @@
     "e2e",
     "examples",
     "test",
+    "packages/sdk/src",
     "alchemy.run.ts",
     "vite.config.ts",
     "vitest.config.ts",

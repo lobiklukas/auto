@@ -102,6 +102,11 @@ describe("auto API", () => {
         expect(setCookie).toMatch(/^auto_session=[0-9a-f]{64};/);
         expect(setCookie).toContain("HttpOnly");
         expect(setCookie).not.toContain(ADMIN);
+        expect(setCookie).not.toContain("Secure");
+        const httpsLogin = yield* send(fetch, "POST", "https://auto.test/api/session", {
+          body: { token: ADMIN },
+        });
+        expect(httpsLogin.headers.get("set-cookie")).toContain("Secure");
         const cookie = setCookie.split(";")[0] ?? "";
         yield* expectJson(fetch, "GET", "/api/runs", 200, Schema.Array(Run), { cookie });
         yield* expectJson(fetch, "GET", "/api/runs", 401, ErrorBody, {

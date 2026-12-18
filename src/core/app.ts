@@ -1,7 +1,7 @@
 /**
  * Layer wiring shared by every platform and the portable tests: the core
  * services over the infrastructure a platform provides (stores, the secret
- * cipher, background execution, the lease length). Tests and the e2e server
+ * cipher, background execution, the lease length, the Sentry API). Tests and the e2e server
  * use `memoryInfrastructure` (`./memory/index.ts`).
  */
 import { Layer } from "effect";
@@ -10,12 +10,13 @@ import type { Background } from "./background.ts";
 import { DeliveriesLive } from "./deliveries.ts";
 import { type RunQueueConfig, RunQueueLive } from "./runQueue.ts";
 import { RunsLive } from "./runs.ts";
+import type { SentryApi } from "./sentryApi.ts";
 import type { SecretCipher } from "./secretCipher.ts";
 import { SecretsLive } from "./secrets.ts";
 import type { Stores } from "./stores.ts";
 import { TriggerHandlersLive } from "./triggers/index.ts";
 
-export type Infrastructure = Stores | SecretCipher | Background | RunQueueConfig;
+export type Infrastructure = Stores | SecretCipher | Background | RunQueueConfig | SentryApi;
 
 const withRuns = RunsLive.pipe(Layer.provideMerge(Layer.mergeAll(AutomationsLive, SecretsLive)));
 

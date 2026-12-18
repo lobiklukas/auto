@@ -1,0 +1,15 @@
+**/node_modules
+.git
+.alchemy
+.alchemy-test
+.auto-state
+.env
+.env.*
+**/.env
+data
+dist
+coverage
+test-results
+playwright-report
+repos
+deploy

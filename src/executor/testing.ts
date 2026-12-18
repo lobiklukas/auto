@@ -2,15 +2,35 @@
  * Test fixtures for the executor: a workflow repo on disk, claimed runs, and
  * an in-memory `ExecutorClient` that records what the worker reports.
  */
+import type { AutoConfigInput } from "@auto/sdk";
 import { NodeServices } from "@effect/platform-node";
-import { Duration, Effect, FileSystem, Layer, Option, Path, Redacted, Ref, Schema } from "effect";
+import {
+  Duration,
+  Effect,
+  FileSystem,
+  Layer,
+  Option,
+  Path,
+  Redacted,
+  Ref,
+  Schema,
+  Stream,
+} from "effect";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { Automation } from "../domain/Automation.ts";
 import type { ClaimedRun, LogChunkInput } from "../domain/Executor.ts";
 import { AutomationId, RunId } from "../domain/Ids.ts";
 import { LeaseLost, Run } from "../domain/Run.ts";
 import { ExecutorClient, ExecutorClientError, type Outcome } from "./client.ts";
-import { RuntimesLive } from "./runtime.ts";
-import { ExecutorSettings, type ExecutorSettingsShape } from "./settings.ts";
+import { DockerCli } from "./docker/cli.ts";
+import { MirrorsLive } from "./mirrors.ts";
+import { RuntimesLive } from "./runtimes.ts";
+import {
+  ExecutorSettings,
+  type ExecutorSettingsShape,
+  WorkerSettings,
+  type WorkerSettingsShape,
+} from "./settings.ts";
 import { WorkspacesLive } from "./workspace.ts";
 
 export const TEST_PORT_RANGE_START = 20_000;
@@ -18,15 +38,17 @@ export const TEST_API_URL = "http://auto.test";
 
 const AUTOMATION_ID = AutomationId.make("aut_0000000000000000000000000a");
 
-/** A temp workflow repo with `.auto/auto.config.mjs`, removed with the scope. */
-export const workflowRepo = Effect.fn("test.workflowRepo")(function* (config: {
-  readonly run: string;
-  readonly setup?: string;
-  readonly timeout?: string;
-}) {
+/** A temp workflow repo with `.auto/auto.config.mjs` (runtime `process` unless given), removed with the scope. */
+export const workflowRepo = Effect.fn("test.workflowRepo")(function* (
+  config: Partial<AutoConfigInput> & { readonly run: string },
+  /** Where the temp repo is made; the OS temp dir by default. */
+  directory?: string,
+) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const dir = yield* fs.makeTempDirectoryScoped({ prefix: "auto-repo-" });
+  const dir = yield* fs.makeTempDirectoryScoped(
+    directory === undefined ? { prefix: "auto-repo-" } : { prefix: "auto-repo-", directory },
+  );
   yield* fs.makeDirectory(path.join(dir, ".auto"));
   yield* fs.writeFileString(
     path.join(dir, ".auto", "auto.config.mjs"),
@@ -35,8 +57,51 @@ export const workflowRepo = Effect.fn("test.workflowRepo")(function* (config: {
   return dir;
 });
 
+/** Runs a shell command (with a git identity) in `cwd`; dies on a non-zero exit or after 30 s. Answers its trimmed output. */
+export const sh = Effect.fn("test.sh")(
+  function* (cwd: string, command: string) {
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const handle = yield* spawner.spawn(
+      ChildProcess.make("sh", ["-c", command], {
+        cwd,
+        env: {
+          GIT_AUTHOR_NAME: "auto",
+          GIT_AUTHOR_EMAIL: "auto@example.com",
+          GIT_COMMITTER_NAME: "auto",
+          GIT_COMMITTER_EMAIL: "auto@example.com",
+        },
+      }),
+    );
+    const [output, exitCode] = yield* Effect.all(
+      [handle.all.pipe(Stream.decodeText(), Stream.mkString), handle.exitCode],
+      { concurrency: "unbounded" },
+    );
+    if (exitCode !== 0) return yield* Effect.die(new Error(`${command}: ${output}`));
+    return output.trim();
+  },
+  Effect.scoped,
+  (effect, _cwd, command) =>
+    effect.pipe(
+      Effect.timeoutOrElse({
+        duration: "30 seconds",
+        orElse: () => Effect.die(new Error(`${command}: still running after 30 seconds`)),
+      }),
+    ),
+);
+
+/** A git repo with `version` = 1 on the branch `v1` and its sha, then `version` = 2 on main. */
+export const gitRepo = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const dir = yield* fs.makeTempDirectoryScoped({ prefix: "auto-git-" });
+  yield* sh(dir, "git init -q -b main && echo 1 > version && git add . && git commit -qm one");
+  const firstSha = yield* sh(dir, "git rev-parse HEAD");
+  yield* sh(dir, "git branch v1 && echo 2 > version && git commit -qam two");
+  return { dir, url: `file://${dir}`, firstSha };
+});
+
 export const claimedRun = (options: {
   readonly repo: string;
+  readonly autoDir?: string;
   readonly runId?: string;
   readonly attempt?: number;
   readonly event?: unknown;
@@ -50,7 +115,7 @@ export const claimedRun = (options: {
     name: "test automation",
     repo: options.repo,
     ref: null,
-    autoDir: ".auto",
+    autoDir: options.autoDir ?? ".auto",
     env: options.env ?? [],
     secrets: [],
     trigger: { kind: "http" },
@@ -215,34 +280,67 @@ export const finishes = (calls: ReadonlyArray<ClientCall>) =>
 export const finishAttempts = (calls: ReadonlyArray<ClientCall>) =>
   calls.flatMap((call) => (call._tag === "Finish" ? [call] : []));
 
-/** Settings over temp dirs: state and clones live under `root`. */
+/** Settings over temp dirs: state dirs, checkouts and mirrors live under `root`. */
 export const testSettings = (
   root: string,
   overrides: Partial<ExecutorSettingsShape> = {},
 ): ExecutorSettingsShape => ({
   apiUrl: TEST_API_URL,
-  executorToken: Option.none(),
   workerId: "worker-test",
-  slots: 2,
   stateRoot: `${root}/state`,
-  workRoot: `${root}/work`,
+  mirrorsRoot: `${root}/mirrors`,
+  containerUser: "1000:1000",
   repoRoot: root,
   portRangeStart: TEST_PORT_RANGE_START,
-  pollInterval: Duration.millis(50),
   logFlushInterval: Duration.millis(50),
-  requestTimeout: Duration.seconds(5),
   gitTimeout: Duration.seconds(30),
+  imageTimeout: Duration.seconds(30),
+  dockerTimeout: Duration.seconds(10),
   configTimeout: Duration.seconds(30),
   baseEnv: { PATH: process.env["PATH"] ?? "/usr/bin:/bin" },
   ...overrides,
 });
 
-/** The worker's real workspace and runtime seams over Node, with the given settings and client. */
+/** The pull loop's settings, polling quickly. */
+export const testWorkerSettings = (overrides: Partial<WorkerSettingsShape> = {}) =>
+  Layer.succeed(
+    WorkerSettings,
+    WorkerSettings.of({
+      executorToken: Option.none(),
+      slots: 2,
+      pollInterval: Duration.millis(50),
+      requestTimeout: Duration.seconds(5),
+      stateRetention: Duration.days(7),
+      janitorInterval: Duration.hours(1),
+      ...overrides,
+    }),
+  );
+
+/** A docker CLI for runs that never use it: every command answers with no output. */
+export const idleDockerCli = Layer.succeed(
+  DockerCli,
+  DockerCli.of({
+    installed: Effect.succeed(true),
+    run: () => Effect.succeed(""),
+    start: () => Effect.die("docker is not available in this test"),
+  }),
+);
+
+/**
+ * The worker's real workspace and runtime seams over Node, with the given
+ * settings, client and docker CLI (idle by default).
+ */
 export const executorLayer = (
   settings: ExecutorSettingsShape,
   client: Layer.Layer<ExecutorClient>,
+  docker: Layer.Layer<
+    DockerCli,
+    never,
+    ExecutorSettings | ChildProcessSpawner.ChildProcessSpawner
+  > = idleDockerCli,
 ) =>
   Layer.mergeAll(WorkspacesLive, RuntimesLive, client).pipe(
+    Layer.provideMerge(Layer.merge(MirrorsLive, docker)),
     Layer.provideMerge(Layer.succeed(ExecutorSettings, ExecutorSettings.of(settings))),
     Layer.provideMerge(NodeServices.layer),
   );

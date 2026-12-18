@@ -218,23 +218,6 @@ describe("Deliveries", () => {
     }).pipe(Effect.provide(deliveryUpdateFailing)),
   );
 
-  it.effect("rejects sentry deliveries until the sentry trigger is implemented", () =>
-    Effect.gen(function* () {
-      const secrets = yield* Secrets;
-      yield* secrets.create({ name: "SENTRY_CLIENT_SECRET", value: Redacted.make("c") });
-      yield* secrets.create({ name: "SENTRY_AUTH_TOKEN", value: Redacted.make("t") });
-      const { receive } = yield* setup({
-        trigger: {
-          kind: "sentry",
-          clientSecret: "SENTRY_CLIENT_SECRET",
-          authToken: "SENTRY_AUTH_TOKEN",
-          filters: { on: ["created"] },
-        },
-      });
-      expect((yield* Effect.flip(receive()))._tag).toBe("HookRejected");
-    }).pipe(Effect.provide(testCore())),
-  );
-
   it.effect("replays a delivery from its stored body as a new delivery and run", () =>
     Effect.gen(function* () {
       const { deliveries, receive } = yield* setup({ dedupe: "none" });
@@ -245,5 +228,74 @@ describe("Deliveries", () => {
       expect(replayed.runId).not.toBe(original.run?.id);
       expect((yield* (yield* Runs).list({})).length).toBe(2);
     }).pipe(Effect.provide(testCore())),
+  );
+
+  it.effect("runs an automation manually past its trigger, deduplicating by the key given", () =>
+    Effect.gen(function* () {
+      const secrets = yield* Secrets;
+      yield* secrets.create({ name: "SENTRY_CLIENT_SECRET", value: Redacted.make("c") });
+      yield* secrets.create({ name: "SENTRY_AUTH_TOKEN", value: Redacted.make("t") });
+      const { automation, deliveries } = yield* setup({
+        trigger: {
+          kind: "sentry",
+          clientSecret: "SENTRY_CLIENT_SECRET",
+          authToken: "SENTRY_AUTH_TOKEN",
+          filters: { on: ["created"], levels: [] },
+        },
+      });
+      const event = { issue: "PAT-CM-C" };
+      const first = yield* deliveries.runManually(automation.id, {
+        event,
+        dedupeKey: "sentry:7904415565",
+      });
+      expect(first.delivery).toMatchObject({
+        source: "manual",
+        status: "accepted",
+        reason: null,
+        headers: {},
+        body: event,
+        event,
+        dedupeKey: "sentry:7904415565",
+        runId: first.run?.id,
+      });
+      expect(first.run).toMatchObject({ status: "queued", event, dedupeKey: "sentry:7904415565" });
+
+      const again = yield* deliveries.runManually(automation.id, {
+        event,
+        dedupeKey: "sentry:7904415565",
+      });
+      expect(again.delivery).toMatchObject({
+        status: "accepted",
+        reason: `duplicate of ${first.run?.id}`,
+        runId: first.run?.id,
+      });
+      const keyless = yield* deliveries.runManually(automation.id, { event });
+      expect(keyless.delivery.dedupeKey).toBeNull();
+      expect(keyless.run?.id).not.toBe(first.run?.id);
+
+      const replayed = yield* deliveries.replay(first.delivery.id);
+      expect(replayed).toMatchObject({
+        source: "manual",
+        status: "accepted",
+        dedupeKey: "sentry:7904415565",
+        runId: first.run?.id,
+      });
+    }).pipe(Effect.provide(testCore())),
+  );
+
+  it.effect(
+    "records a manual run of a disabled automation as ignored, and of none as not found",
+    () =>
+      Effect.gen(function* () {
+        const { automation, deliveries } = yield* setup({ enabled: false });
+        const response = yield* deliveries.runManually(automation.id, { event: {} });
+        expect(response).toMatchObject({
+          delivery: { source: "manual", status: "ignored", reason: "automation is disabled" },
+          run: null,
+        });
+        yield* (yield* Automations).remove(automation.id);
+        const missing = yield* Effect.flip(deliveries.runManually(automation.id, { event: {} }));
+        expect(missing._tag).toBe("AutomationNotFound");
+      }).pipe(Effect.provide(testCore())),
   );
 });

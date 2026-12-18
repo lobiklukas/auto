@@ -11,8 +11,8 @@ import { AutomationId, RunId, SecretId } from "../domain/Ids.ts";
 import type { Run } from "../domain/Run.ts";
 import { coreLive } from "./app.ts";
 import { memoryInfrastructure } from "./memory/index.ts";
-import { DEFAULT_LEASE_MS } from "./runQueue.ts";
 import { webCryptoSecretCipher } from "./secretCipher.ts";
+import type { SentryApi } from "./sentryApi.ts";
 import {
   AutomationStore,
   LOST_AFTER_DELETE,
@@ -26,12 +26,14 @@ import {
 export const TEST_SECRET_KEY = Base64.encode(new Uint8Array(32).fill(7));
 
 /** Core services plus the stores, so tests can look underneath them. */
-export const testCore = (options: { readonly leaseMs?: number } = {}) =>
+export const testCore = (
+  options: { readonly leaseMs?: number; readonly sentryApi?: Layer.Layer<SentryApi> } = {},
+) =>
   coreLive.pipe(
     Layer.provideMerge(
       memoryInfrastructure({
+        ...options,
         cipher: webCryptoSecretCipher(Redacted.make(TEST_SECRET_KEY)).pipe(Layer.orDie),
-        leaseMs: options.leaseMs ?? DEFAULT_LEASE_MS,
       }),
     ),
   );

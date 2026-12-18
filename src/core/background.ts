@@ -2,7 +2,7 @@
  * Runs an effect after the response: `waitUntil` on Workers, a fiber in the
  * server's scope on a long-lived host. The effect must handle its own failures.
  */
-import { Context, type Effect, Layer } from "effect";
+import { Context, Duration, Effect, FiberSet, Layer } from "effect";
 
 export type BackgroundShape = {
   readonly run: (effect: Effect.Effect<void>) => Effect.Effect<void>;
@@ -15,3 +15,31 @@ export const inlineBackground: Layer.Layer<Background> = Layer.succeed(
   Background,
   Background.of({ run: (effect) => effect }),
 );
+
+/**
+ * Forks each effect into the layer's scope. Closing the scope gives running
+ * work up to `drain` to finish, then interrupts what is left.
+ */
+export const scopedBackground = (drain: Duration.Input): Layer.Layer<Background> =>
+  Layer.effect(
+    Background,
+    Effect.gen(function* () {
+      const fibers = yield* FiberSet.make<void, never>();
+      yield* Effect.addFinalizer(() =>
+        FiberSet.awaitEmpty(fibers).pipe(
+          Effect.timeoutOrElse({
+            duration: drain,
+            orElse: () =>
+              FiberSet.size(fibers).pipe(
+                Effect.flatMap((running) =>
+                  Effect.logWarning(
+                    `interrupting ${running} background task(s) still running after ${Duration.format(Duration.fromInputUnsafe(drain))}`,
+                  ),
+                ),
+              ),
+          }),
+        ),
+      );
+      return Background.of({ run: (effect) => FiberSet.run(fibers, effect).pipe(Effect.asVoid) });
+    }),
+  );

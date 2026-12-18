@@ -18,7 +18,7 @@ import {
 import type { RunId } from "../domain/Ids.ts";
 import { LeaseLost, Run } from "../domain/Run.ts";
 import { apiPaths } from "../routes.ts";
-import { ExecutorSettings } from "./settings.ts";
+import { ExecutorSettings, WorkerSettings } from "./settings.ts";
 
 export class ExecutorClientError extends Schema.TaggedError<ExecutorClientError>()(
   "ExecutorClientError",
@@ -67,13 +67,14 @@ type SetBody = (
 export const ExecutorClientLive: Layer.Layer<
   ExecutorClient,
   never,
-  HttpClient.HttpClient | ExecutorSettings
+  HttpClient.HttpClient | ExecutorSettings | WorkerSettings
 > = Layer.effect(
   ExecutorClient,
   Effect.gen(function* () {
     const settings = yield* ExecutorSettings;
+    const { executorToken, requestTimeout } = yield* WorkerSettings;
     const workerId = settings.workerId;
-    const authorize = Option.match(settings.executorToken, {
+    const authorize = Option.match(executorToken, {
       onNone: () => (request: HttpClientRequest.HttpClientRequest) => request,
       onSome: (token) => HttpClientRequest.bearerToken(token),
     });
@@ -136,10 +137,10 @@ export const ExecutorClientLive: Layer.Layer<
       (effect, path) =>
         effect.pipe(
           Effect.timeoutOrElse({
-            duration: settings.requestTimeout,
+            duration: requestTimeout,
             orElse: () =>
               Effect.fail(
-                failure(`${path}: no response within ${Duration.format(settings.requestTimeout)}`),
+                failure(`${path}: no response within ${Duration.format(requestTimeout)}`),
               ),
           }),
         ),
