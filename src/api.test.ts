@@ -212,6 +212,10 @@ describe("auto API", () => {
       yield* expectJson(fetch, "POST", `/hooks/aut_${"0".repeat(26)}`, 404, ErrorBody, {
         body: {},
       });
+      const malformed = yield* expectJson(fetch, "POST", "/hooks/not-an-id", 404, ErrorBody, {
+        body: {},
+      });
+      expect(malformed.code).toBe("AutomationNotFound");
 
       const listed = yield* expectJson(
         fetch,

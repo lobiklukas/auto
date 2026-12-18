@@ -5,6 +5,7 @@ import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import { Deliveries } from "../core/deliveries.ts";
+import { AutomationNotFound } from "../domain/Automation.ts";
 import { AutomationId, DeliveryId } from "../domain/Ids.ts";
 import { DeliveryStatus } from "../domain/Delivery.ts";
 import { PATTERNS } from "../routes.ts";
@@ -52,12 +53,18 @@ const replay = adminRoute(
 const searchParams = (url: string): Record<string, string> =>
   Object.fromEntries(new URL(url, "http://auto.invalid").searchParams);
 
-/** Public: each trigger kind verifies its own requests. Answers 202 with the delivery and its run. */
+/**
+ * Public: each trigger kind verifies its own requests. Answers 202 with the
+ * delivery and its run; a malformed id is an unknown automation (404), like any other.
+ */
 const hook = publicRoute(
   "POST",
   PATTERNS.hook,
   Effect.gen(function* () {
-    const { id } = yield* HttpRouter.schemaPathParams(Schema.Struct({ id: AutomationId }));
+    const params = yield* HttpRouter.params;
+    const id = yield* Schema.decodeUnknownEffect(AutomationId)(params["id"]).pipe(
+      Effect.mapError(() => new AutomationNotFound({ id: params["id"] ?? "" })),
+    );
     const request = yield* HttpServerRequest.HttpServerRequest;
     const rawBody = yield* request.text;
     const deliveries = yield* Deliveries;
