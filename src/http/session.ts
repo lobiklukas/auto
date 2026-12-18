@@ -5,6 +5,7 @@ import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import { constantTimeEqual } from "../core/constantTime.ts";
 import { PATTERNS } from "../routes.ts";
@@ -28,13 +29,13 @@ const login = publicRoute(
     );
     const { admin } = yield* ApiAuth;
     if (Option.isNone(admin)) return json({ ok: true });
-    if (!constantTimeEqual(body.token, admin.value.token)) {
+    if (!constantTimeEqual(body.token, Redacted.value(admin.value.token))) {
       return yield* new Unauthorized({ message: "invalid admin token" });
     }
     const request = yield* HttpServerRequest.HttpServerRequest;
     const secure = new URL(request.url, "http://auto.invalid").protocol === "https:";
     return json({ ok: true }).pipe(
-      HttpServerResponse.setCookieUnsafe(SESSION_COOKIE, admin.value.session, {
+      HttpServerResponse.setCookieUnsafe(SESSION_COOKIE, Redacted.value(admin.value.session), {
         httpOnly: true,
         sameSite: "lax",
         path: "/",

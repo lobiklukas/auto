@@ -17,11 +17,10 @@ import {
 } from "../core/secretCipher.ts";
 import { ApiAuth, makeApiAuth } from "../http/auth.ts";
 
-const optionalSecret = (name: string): Config.Config<Option.Option<string>> =>
+/** An unset or blank secret is none; the value stays Redacted until it is compared or imported. */
+const optionalSecret = (name: string): Config.Config<Option.Option<Redacted.Redacted<string>>> =>
   Config.option(Config.Redacted(name)).pipe(
-    Config.map((value) =>
-      Option.filter(Option.map(value, Redacted.value), (text) => text.trim() !== ""),
-    ),
+    Config.map(Option.filter((secret) => Redacted.value(secret).trim() !== "")),
   );
 
 export const ServerConfig = Config.all({
@@ -30,7 +29,7 @@ export const ServerConfig = Config.all({
   secretKey: optionalSecret("AUTO_SECRET_KEY"),
   leaseMs: Config.Int("AUTO_LEASE_MS").pipe(Config.withDefault(DEFAULT_LEASE_MS)),
 });
-export type ServerConfig = typeof ServerConfig extends Config.Config<infer A> ? A : never;
+export type ServerConfig = Config.Success<typeof ServerConfig>;
 
 export const warnAboutServerConfig = Effect.fn("ServerConfig.warn")(function* (
   config: ServerConfig,

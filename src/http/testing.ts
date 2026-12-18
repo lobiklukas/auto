@@ -2,7 +2,7 @@
  * Serves the portable routes in-process for tests: a `fetch` that answers
  * with `src/api.ts` over the services of the calling Effect.
  */
-import { Effect, Layer, Option } from "effect";
+import { Effect, Layer, Option, Redacted } from "effect";
 import * as HttpRouter from "effect/http/HttpRouter";
 import { apiRoutes } from "../api.ts";
 import type { CoreServices } from "../core/app.ts";
@@ -16,8 +16,8 @@ export const apiAuthLayer = (
   Layer.effect(
     ApiAuth,
     makeApiAuth({
-      adminToken: Option.fromNullishOr(tokens.admin),
-      executorToken: Option.fromNullishOr(tokens.executor),
+      adminToken: Option.map(Option.fromNullishOr(tokens.admin), Redacted.make),
+      executorToken: Option.map(Option.fromNullishOr(tokens.executor), Redacted.make),
     }),
   );
 

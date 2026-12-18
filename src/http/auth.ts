@@ -13,6 +13,7 @@ import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import type * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Option from "effect/Option";
+import * as Redacted from "effect/Redacted";
 import { constantTimeEqual } from "../core/constantTime.ts";
 import { type RouteError, respond, Unauthorized } from "./respond.ts";
 
@@ -20,8 +21,11 @@ export const SESSION_COOKIE = "auto_session";
 
 export type ApiAuthShape = {
   /** The admin token and the session cookie value derived from it; none = auth off. */
-  readonly admin: Option.Option<{ readonly token: string; readonly session: string }>;
-  readonly executorToken: Option.Option<string>;
+  readonly admin: Option.Option<{
+    readonly token: Redacted.Redacted<string>;
+    readonly session: Redacted.Redacted<string>;
+  }>;
+  readonly executorToken: Option.Option<Redacted.Redacted<string>>;
 };
 
 export class ApiAuth extends Context.Service<ApiAuth, ApiAuthShape>()("auto/ApiAuth") {}
@@ -31,14 +35,17 @@ export class ApiAuth extends Context.Service<ApiAuth, ApiAuthShape>()("auto/ApiA
  * so a leaked cookie does not reveal the bearer token; rotating the token
  * ends every session.
  */
-const sessionValue = (token: string): Effect.Effect<string> =>
+const sessionValue = (token: Redacted.Redacted<string>): Effect.Effect<Redacted.Redacted<string>> =>
   Effect.promise(() =>
-    globalThis.crypto.subtle.digest("SHA-256", new TextEncoder().encode(`auto-session:${token}`)),
-  ).pipe(Effect.map((digest) => Hex.encode(new Uint8Array(digest))));
+    globalThis.crypto.subtle.digest(
+      "SHA-256",
+      new TextEncoder().encode(`auto-session:${Redacted.value(token)}`),
+    ),
+  ).pipe(Effect.map((digest) => Redacted.make(Hex.encode(new Uint8Array(digest)))));
 
 export const makeApiAuth = Effect.fn("ApiAuth.make")(function* (tokens: {
-  readonly adminToken: Option.Option<string>;
-  readonly executorToken: Option.Option<string>;
+  readonly adminToken: Option.Option<Redacted.Redacted<string>>;
+  readonly executorToken: Option.Option<Redacted.Redacted<string>>;
 }) {
   const admin = yield* Option.match(tokens.adminToken, {
     onNone: () => Effect.succeed(Option.none()),
@@ -54,8 +61,8 @@ const bearerToken = (request: HttpServerRequest.HttpServerRequest): string | und
   return match?.[1]?.trim();
 };
 
-const matches = (presented: string | undefined, expected: string): boolean =>
-  presented !== undefined && constantTimeEqual(presented, expected);
+const matches = (presented: string | undefined, expected: Redacted.Redacted<string>): boolean =>
+  presented !== undefined && constantTimeEqual(presented, Redacted.value(expected));
 
 export const requireAdmin = Effect.gen(function* () {
   const { admin } = yield* ApiAuth;

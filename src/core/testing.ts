@@ -3,7 +3,7 @@
  * and the RunStore contract suite every store adapter runs.
  */
 import { describe, expect, it } from "@effect/vitest";
-import { Effect, Layer } from "effect";
+import { Effect, Layer, Redacted } from "effect";
 import * as Base64 from "effect/encoding/Base64";
 import type { Automation } from "../domain/Automation.ts";
 import { AutomationId, RunId } from "../domain/Ids.ts";
@@ -26,7 +26,7 @@ export const testCore = (options: { readonly leaseMs?: number } = {}) =>
   coreLive.pipe(
     Layer.provideMerge(
       memoryInfrastructure({
-        cipher: webCryptoSecretCipher(TEST_SECRET_KEY).pipe(Layer.orDie),
+        cipher: webCryptoSecretCipher(Redacted.make(TEST_SECRET_KEY)).pipe(Layer.orDie),
         leaseMs: options.leaseMs ?? DEFAULT_LEASE_MS,
       }),
     ),

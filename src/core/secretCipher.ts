@@ -2,7 +2,7 @@
  * Encrypts secret values at rest. The Web Crypto implementation (AES-256-GCM,
  * a fresh 96-bit IV per value) runs on Workers and Bun alike.
  */
-import { Context, Effect, Layer, Result, Schema } from "effect";
+import { Context, Effect, Layer, Redacted, Result, Schema } from "effect";
 import * as Base64 from "effect/encoding/Base64";
 
 export class SecretCipherError extends Schema.TaggedError<SecretCipherError>()(
@@ -43,12 +43,12 @@ const toBuffer = (bytes: Uint8Array): Uint8Array<ArrayBuffer> => {
 
 /** AES-256-GCM over Web Crypto with `keyBase64` (32 bytes, base64; `AUTO_SECRET_KEY`). */
 export const webCryptoSecretCipher = (
-  keyBase64: string,
+  keyBase64: Redacted.Redacted<string>,
 ): Layer.Layer<SecretCipher, SecretCipherError> =>
   Layer.effect(
     SecretCipher,
     Effect.gen(function* () {
-      const raw = yield* decodeBase64(keyBase64.trim(), "AUTO_SECRET_KEY");
+      const raw = yield* decodeBase64(Redacted.value(keyBase64).trim(), "AUTO_SECRET_KEY");
       if (raw.byteLength !== KEY_BYTES) {
         return yield* new SecretCipherError({
           message: `AUTO_SECRET_KEY must be ${KEY_BYTES} bytes (base64), got ${raw.byteLength}`,
