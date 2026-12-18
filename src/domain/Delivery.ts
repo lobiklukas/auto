@@ -9,6 +9,7 @@
  */
 import { Schema } from "effect";
 import { AutomationId, DeliveryId, RunId, Timestamp } from "./Ids.ts";
+import { Run } from "./Run.ts";
 import { TriggerKind } from "./Trigger.ts";
 
 export const DeliveryStatus = Schema.Literals([
@@ -45,6 +46,10 @@ export const Delivery = Schema.Struct({
   runId: Schema.NullOr(RunId),
 });
 export type Delivery = typeof Delivery.Type;
+
+/** The `202` answer of `POST /hooks/:id`; `run` is null until an async trigger is evaluated. */
+export const HookResponse = Schema.Struct({ delivery: Delivery, run: Schema.NullOr(Run) });
+export type HookResponse = typeof HookResponse.Type;
 
 export const DEFAULT_DELIVERY_LIST_LIMIT = 50;
 export const MAX_DELIVERY_LIST_LIMIT = 500;

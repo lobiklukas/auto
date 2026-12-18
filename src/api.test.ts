@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 import { Effect, Layer, Schema } from "effect";
 import { testCore } from "./core/testing.ts";
 import { Automation } from "./domain/Automation.ts";
-import { Delivery } from "./domain/Delivery.ts";
+import { Delivery, HookResponse } from "./domain/Delivery.ts";
 import { ClaimResponse, HeartbeatResponse, LogsResponse } from "./domain/Executor.ts";
 import { Run, RunLogPage } from "./domain/Run.ts";
 import { Secret } from "./domain/Secret.ts";
@@ -12,7 +12,6 @@ import { apiAuthLayer, type Fetch, inProcessApi } from "./http/testing.ts";
 const ADMIN = "admin-token";
 const EXECUTOR = "executor-token";
 
-const HookResult = Schema.Struct({ delivery: Delivery, run: Schema.NullOr(Run) });
 const Ok = Schema.Struct({ ok: Schema.Literal(true) });
 
 type Call = {
@@ -191,9 +190,16 @@ describe("auto API", () => {
         ...admin,
         body: { name: "hello", repo: "examples/hello-auto" },
       });
-      const hooked = yield* expectJson(fetch, "POST", `/hooks/${automation.id}`, 202, HookResult, {
-        body: { name: "auto" },
-      });
+      const hooked = yield* expectJson(
+        fetch,
+        "POST",
+        `/hooks/${automation.id}`,
+        202,
+        HookResponse,
+        {
+          body: { name: "auto" },
+        },
+      );
       expect(hooked.delivery.status).toBe("accepted");
       const run = hooked.run;
       if (run === null) return expect.unreachable();
@@ -368,7 +374,7 @@ describe("auto API", () => {
         "POST",
         `/hooks/${automation.id}?token=letmein`,
         202,
-        HookResult,
+        HookResponse,
         { body: { n: 2 } },
       );
 

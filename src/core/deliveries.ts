@@ -18,6 +18,7 @@ import {
   type DeliveryStatus,
   type DeliveryStorageError,
   HookRejected,
+  type HookResponse,
   InvalidHookBody,
   MAX_DELIVERY_LIST_LIMIT,
   TriggerFailed,
@@ -32,8 +33,6 @@ import { AutomationStore, DeliveryStore } from "./stores.ts";
 import { nowIso } from "./time.ts";
 import { type Evaluation, type HookRequest, TriggerHandlers } from "./triggers/handler.ts";
 
-export type HookResult = { readonly delivery: Delivery; readonly run: Run | null };
-
 export type DeliveryListInput = {
   readonly automationId?: AutomationId | undefined;
   readonly status?: DeliveryStatus | undefined;
@@ -47,7 +46,7 @@ export type DeliveriesShape = {
     readonly automationId: AutomationId;
     readonly request: HookRequest;
   }) => Effect.Effect<
-    HookResult,
+    HookResponse,
     AutomationNotFound | HookRejected | InvalidHookBody | TriggerFailed | StorageError
   >;
   readonly list: (
