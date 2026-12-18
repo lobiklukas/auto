@@ -1,12 +1,13 @@
 import { describe, expect, it } from "@effect/vitest";
 import { Effect, Layer, Redacted } from "effect";
 import type { AutomationInput } from "../domain/Automation.ts";
+import { DeliveryStorageError } from "../domain/Delivery.ts";
 import { RunStorageError } from "../domain/Run.ts";
 import { Automations } from "./automations.ts";
 import { Deliveries, DeliveriesLive } from "./deliveries.ts";
 import { Runs } from "./runs.ts";
 import { Secrets } from "./secrets.ts";
-import { AutomationStore } from "./stores.ts";
+import { AutomationStore, DeliveryStore } from "./stores.ts";
 import { testCore } from "./testing.ts";
 import { Evaluation, type HookRequest, TriggerHandlers } from "./triggers/handler.ts";
 import { TriggerHandlersLive } from "./triggers/index.ts";
@@ -62,6 +63,26 @@ const enqueueFailing = Layer.merge(
           Runs.of({
             ...runs,
             enqueue: () => Effect.fail(new RunStorageError({ message: "disk full" })),
+          }),
+        ),
+      ),
+    ),
+    Layer.provide(TriggerHandlersLive),
+    Layer.provide(core),
+  ),
+);
+
+/** The core with Deliveries over a DeliveryStore whose updates fail, after the pending insert went through. */
+const deliveryUpdateFailing = Layer.merge(
+  core,
+  Layer.fresh(DeliveriesLive).pipe(
+    Layer.provide(
+      Layer.effect(
+        DeliveryStore,
+        Effect.map(DeliveryStore, (store) =>
+          DeliveryStore.of({
+            ...store,
+            update: () => Effect.fail(new DeliveryStorageError({ message: "disk full" })),
           }),
         ),
       ),
@@ -183,6 +204,18 @@ describe("Deliveries", () => {
       expect(delivery).toMatchObject({ status: "failed", reason: "disk full", runId: null });
       expect(delivery?.evaluatedAt).not.toBeNull();
     }).pipe(Effect.provide(enqueueFailing)),
+  );
+
+  it.effect("answers with the queued run when only recording the delivery's outcome fails", () =>
+    Effect.gen(function* () {
+      const { deliveries, receive } = yield* setup();
+      const { delivery, run } = yield* receive();
+      expect(delivery).toMatchObject({ status: "accepted", runId: run?.id });
+      expect(run).toMatchObject({ status: "queued", deliveryId: delivery.id });
+      expect(yield* (yield* Runs).list({})).toHaveLength(1);
+      // The stored delivery keeps its pending state; the run still points to it.
+      expect(yield* deliveries.get(delivery.id)).toMatchObject({ status: "pending", runId: null });
+    }).pipe(Effect.provide(deliveryUpdateFailing)),
   );
 
   it.effect("rejects sentry deliveries until the sentry trigger is implemented", () =>

@@ -231,7 +231,9 @@ POST   /hooks/:automationId                            (public; verified by the 
        → 401 { error } on a failed signature/token (the delivery is recorded as rejected)
        → 400 { error } InvalidHookBody when the body is not JSON (an empty body is {}); checked after the
                         signature/token, and the delivery is recorded as rejected
-       → 500 { error } when the run cannot be queued (storage); the delivery is recorded as failed, replayable
+       → 500 { error } when the run cannot be queued (storage); the delivery is recorded as failed, replayable.
+                        A 500 means no run was queued: once one is, the hook answers 202 even if recording
+                        the delivery's outcome fails (the stored delivery then stays pending)
        → 404 unknown automation
 ```
 

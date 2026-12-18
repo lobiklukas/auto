@@ -111,25 +111,19 @@ const make = Effect.gen(function* () {
     accepted: { readonly event: unknown; readonly dedupeKey: string | null },
   ): Effect.Effect<HookResponse, RunStorageError> =>
     runs.enqueue({ automation, ...accepted, deliveryId: delivery.id }).pipe(
-      Effect.matchEffect({
-        onFailure: (error) =>
-          error._tag === "AutomationNotFound"
-            ? Effect.succeed(
-                closed({ ...delivery, ...accepted }, "ignored", "automation was deleted"),
-              )
-            : Effect.fail(error),
-        onSuccess: (queued) =>
-          Effect.succeed({
-            delivery: {
-              ...delivery,
-              ...accepted,
-              status: "accepted",
-              reason: queued.duplicate ? `duplicate of ${queued.run.id}` : null,
-              runId: queued.run.id,
-            },
-            run: queued.run,
-          }),
-      }),
+      Effect.map((queued): HookResponse => ({
+        delivery: {
+          ...delivery,
+          ...accepted,
+          status: "accepted",
+          reason: queued.duplicate ? `duplicate of ${queued.run.id}` : null,
+          runId: queued.run.id,
+        },
+        run: queued.run,
+      })),
+      Effect.catchTag("AutomationNotFound", () =>
+        Effect.succeed(closed({ ...delivery, ...accepted }, "ignored", "automation was deleted")),
+      ),
     );
 
   /** What the trigger makes of the delivery: a queued run, or why there is none. */
@@ -151,6 +145,8 @@ const make = Effect.gen(function* () {
   /**
    * Evaluates a stored pending delivery and records how it ended. If queueing
    * its run fails, it is recorded `failed` (replayable) and the error goes on.
+   * Once a run is queued the outcome stands: if recording it fails, the
+   * delivery stays `pending` (the run's `deliveryId` still points to it).
    */
   const settle = Effect.fn("Deliveries.settle")(function* (
     automation: Automation,
@@ -165,7 +161,17 @@ const make = Effect.gen(function* () {
           .pipe(Effect.andThen(Effect.fail(error))),
       ),
     );
-    yield* store.update(settled.delivery);
+    yield* store
+      .update(settled.delivery)
+      .pipe(
+        Effect.catch((error) =>
+          settled.run === null
+            ? Effect.fail(error)
+            : Effect.logWarning(
+                `queued ${settled.run.id} but could not record delivery ${delivery.id} as ${settled.delivery.status}: ${error.message}`,
+              ),
+        ),
+      );
     return settled;
   });
 
