@@ -181,8 +181,8 @@ ClaimedRun = {
 }
 ```
 
-The lease is 60 s by default (`AUTO_LEASE_MS`, 3 s..1 h; a value out of range fails the server's start). The server expires leases lazily on every claim and on a timer in
-self-hosted mode. A worker masks every secret value in log chunks (`***`) before sending them.
+The lease is 60 s by default (`AUTO_LEASE_MS`, 3 s..1 h; a value out of range fails the server's start). The server expires leases lazily on every claim (a timer in
+self-hosted mode is a future lane). A worker masks every secret value in log chunks (`***`) before sending them.
 
 The worker sets this env for the workflow process (in addition to the plain env and the secret bindings):
 `AUTO_EVENT`, `AUTO_RUN_ID`, `AUTO_AUTOMATION_ID`, `AUTO_AUTOMATION_NAME`, `AUTO_WORKDIR`, `AUTO_AUTO_DIR`,
@@ -251,10 +251,11 @@ decode (including a field rule or a limit out of range) is `400` with code `Inva
 
 - `Automations`, `Secrets`, `Runs`, `Deliveries`, `RunQueue` (claim/heartbeat/logs/finish/expire).
 - Stores: `AutomationStore`, `SecretStore`, `RunStore` (+ `claim` and `expireLeases` as store operations, because they
-  must be atomic), `RunLogStore`, `DeliveryStore`. Memory adapters for tests; D1 and Bun-SQLite adapters in
-  `src/platform/`.
-- `SecretCipher` (encrypt/decrypt), `SentryApi` (read an issue's latest event), `Background` (run an effect after the
-  response: `waitUntil` on Workers, a forked fiber on Bun). The platform provides them all.
+  must be atomic), `RunLogStore`, `DeliveryStore`. Memory adapters for tests; D1 adapters in `src/platform/`.
+- `SecretCipher` (encrypt/decrypt) and `Background` (run an effect after the response: `waitUntil` on Workers, inline in
+  tests). The platform provides them.
+- Future lanes: Bun-SQLite store adapters and a forked-fiber `Background` for a self-hosted (Bun) server, and
+  `SentryApi` (read an issue's latest event) with the sentry trigger.
 
 ## Workflow config (`@auto/sdk`)
 
