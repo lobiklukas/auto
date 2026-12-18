@@ -1,16 +1,29 @@
 /**
  * One source of truth for the API's paths. The portable routes, the Cloudflare
- * edge and stack, the UI client, and the browser tests all read them from here.
+ * edge and stack, the UI client, the executor and the tests read them from here.
  */
 export const API_PREFIX = "/api";
 export const HOOKS_PREFIX = "/hooks";
 
 export const PATTERNS = {
   health: `${API_PREFIX}/health`,
+  session: `${API_PREFIX}/session`,
   automations: `${API_PREFIX}/automations`,
   automation: `${API_PREFIX}/automations/:id`,
+  secrets: `${API_PREFIX}/secrets`,
+  secret: `${API_PREFIX}/secrets/:id`,
   runs: `${API_PREFIX}/runs`,
   run: `${API_PREFIX}/runs/:id`,
+  runLogs: `${API_PREFIX}/runs/:id/logs`,
+  runCancel: `${API_PREFIX}/runs/:id/cancel`,
+  runRetry: `${API_PREFIX}/runs/:id/retry`,
+  deliveries: `${API_PREFIX}/deliveries`,
+  delivery: `${API_PREFIX}/deliveries/:id`,
+  deliveryReplay: `${API_PREFIX}/deliveries/:id/replay`,
+  executorClaim: `${API_PREFIX}/executor/claim`,
+  executorHeartbeat: `${API_PREFIX}/executor/runs/:id/heartbeat`,
+  executorLogs: `${API_PREFIX}/executor/runs/:id/logs`,
+  executorFinish: `${API_PREFIX}/executor/runs/:id/finish`,
   hook: `${HOOKS_PREFIX}/:id`,
 } as const;
 
@@ -20,15 +33,39 @@ export const WORKER_FIRST_PATTERNS = [`${API_PREFIX}/*`, `${HOOKS_PREFIX}/*`] as
 export const isApiRequestPath = (pathname: string): boolean =>
   pathname.startsWith(`${API_PREFIX}/`) || pathname.startsWith(`${HOOKS_PREFIX}/`);
 
-/** Path builders for clients (UI, tests, scripts). */
+const segment = (value: string) => encodeURIComponent(value);
+
+const withQuery = (path: string, query: Record<string, string | number | undefined>): string => {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(query)) {
+    if (value !== undefined) params.set(key, String(value));
+  }
+  const search = params.toString();
+  return search === "" ? path : `${path}?${search}`;
+};
+
+/** Path builders for clients (UI, executor, tests, scripts). */
 export const apiPaths = {
   health: () => PATTERNS.health,
+  session: () => PATTERNS.session,
   automations: () => PATTERNS.automations,
-  automation: (id: string) => `${PATTERNS.automations}/${encodeURIComponent(id)}`,
-  runs: (automationId?: string) =>
-    automationId === undefined
-      ? PATTERNS.runs
-      : `${PATTERNS.runs}?automationId=${encodeURIComponent(automationId)}`,
-  run: (id: string) => `${API_PREFIX}/runs/${encodeURIComponent(id)}`,
-  hook: (id: string) => `${HOOKS_PREFIX}/${encodeURIComponent(id)}`,
+  automation: (id: string) => `${PATTERNS.automations}/${segment(id)}`,
+  secrets: () => PATTERNS.secrets,
+  secret: (id: string) => `${PATTERNS.secrets}/${segment(id)}`,
+  runs: (query: { automationId?: string; status?: string; limit?: number } = {}) =>
+    withQuery(PATTERNS.runs, query),
+  run: (id: string) => `${PATTERNS.runs}/${segment(id)}`,
+  runLogs: (id: string, query: { after?: number; limit?: number } = {}) =>
+    withQuery(`${PATTERNS.runs}/${segment(id)}/logs`, query),
+  runCancel: (id: string) => `${PATTERNS.runs}/${segment(id)}/cancel`,
+  runRetry: (id: string) => `${PATTERNS.runs}/${segment(id)}/retry`,
+  deliveries: (query: { automationId?: string; status?: string; limit?: number } = {}) =>
+    withQuery(PATTERNS.deliveries, query),
+  delivery: (id: string) => `${PATTERNS.deliveries}/${segment(id)}`,
+  deliveryReplay: (id: string) => `${PATTERNS.deliveries}/${segment(id)}/replay`,
+  executorClaim: () => PATTERNS.executorClaim,
+  executorHeartbeat: (id: string) => `${API_PREFIX}/executor/runs/${segment(id)}/heartbeat`,
+  executorLogs: (id: string) => `${API_PREFIX}/executor/runs/${segment(id)}/logs`,
+  executorFinish: (id: string) => `${API_PREFIX}/executor/runs/${segment(id)}/finish`,
+  hook: (id: string) => `${HOOKS_PREFIX}/${segment(id)}`,
 } as const;

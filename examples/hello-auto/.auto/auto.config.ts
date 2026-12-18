@@ -1,7 +1,7 @@
 import { defineConfig } from "@auto/sdk";
 
 export default defineConfig({
-  runtime: "container",
+  runtime: "process",
   run: "bun run .auto/workflow.ts",
   timeout: "30s",
 });

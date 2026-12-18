@@ -8,21 +8,23 @@ Read `README.md` and `docs/` first. This is the `auto` automation orchestrator (
 - `src/domain/` holds Effect Schemas and branded ids. No I/O, no platform imports.
 - `src/core/` holds application services and storage/executor **contracts** plus in-memory adapters for
   tests. It must not import Cloudflare/Alchemy or Node/Bun-only APIs.
-- `src/api.ts` is the portable HTTP API (`effect/http` HttpRouter layers). It requires `Automations | Runs`
-  services; the platform or a test provides them.
-- `src/platform/` holds adapters: Cloudflare D1 stores, the HTTP executor client, the Alchemy stack, the
-  Worker entry points. Platform imports domain/core, never the reverse.
-- `src/executor/` is the local Bun executor process (a `Command.Dev` resource under `alchemy dev`). It runs
-  the workflow as a normal program via `runWorkflow`. It does not import the API or platform code.
+- `src/api.ts` merges the portable HTTP routes in `src/http/` (`effect/http` HttpRouter layers, one module per
+  resource; `src/http/respond.ts` maps typed errors to statuses). They require the core services and
+  `ApiAuth`; the platform or a test provides them.
+- `src/platform/` holds adapters: Cloudflare D1 stores, the server config, the Alchemy stack, the Worker
+  entry points. Platform imports domain/core, never the reverse.
+- `src/executor/` is the executor worker (a `Command.Dev` resource under `alchemy dev`). It pulls runs over
+  the executor protocol and runs each workflow as a normal program (`executeRun`). It imports domain and
+  routes only, never the API, core services or platform code.
 - `src/ui/` is the Effect UI app; it talks to the API over HTTP only. See `src/ui/AGENTS.md` when present
   and `node_modules/effect/ai-docs/src/90_ui/`.
-- `packages/sandbox*` is a kept runtime seam from the old repo; it is not wired into the POC executor yet.
+- `packages/sandbox*` is a kept runtime seam from the old repo; it is not wired into the executor yet.
 
 ## Effect rules
 
 - Import modules directly (`import * as Effect from "effect/Effect"`).
 - Decode untrusted input (HTTP bodies, config files, responses, storage rows) with Schema.
-- Model expected failures with `Schema.TaggedError`; map them to HTTP responses in `src/api.ts`.
+- Model expected failures with `Schema.TaggedError`; map them to HTTP responses in `src/http/respond.ts`.
 - Services describe capabilities; layers build implementations. Read configuration at the edges.
 - Keep `exactOptionalPropertyTypes` and `noUncheckedIndexedAccess` clean. No `as` casts, no `any`, no
   non-null assertions (lint enforces it); decode with Schema or use `satisfies`.
@@ -31,8 +33,19 @@ Read `README.md` and `docs/` first. This is the `auto` automation orchestrator (
 
 ## Runtime contract
 
-- Automation: `{ id, name, repo, autoDir, env: {key,value}[], createdAt }`. `repo` is a local directory
-  path (relative to the server cwd) or a git URL.
-- Workflow config: `.auto/auto.config.ts` → `{ runtime: "isolate"|"container"|"sandbox", setup?, run, timeout? }`.
-- Executor input: `POST /run` `{ runId, automation, event }` → `{ status, exitCode, stdout, stderr, error }`.
-- Trigger endpoint: `POST /hooks/:automationId` with any JSON body → `Run`.
+The source of truth is `docs/plans/contract.md`; change it there first. In short:
+
+- Automation: `{ id, name, repo, ref, autoDir, env: {key,value}[], secrets: {secret,env?}[], trigger,
+  concurrency, maxAttempts, dedupe, enabled, createdAt, updatedAt }`. `repo` is a local directory path
+  (relative to the worker's cwd) or a git URL.
+- Workflow config: `.auto/auto.config.ts` → `{ runtime: "process"|"container"|"sandbox", setup?, run,
+  timeout? (max 12h), image?, dockerfile?, resources?, docker?, cache? }`. The executor runs `process` only.
+- Trigger endpoint: `POST /hooks/:automationId` with any JSON body → `202 { delivery, run }`; the run is
+  `queued` and never awaited.
+- Runs: `queued → running → succeeded | failed | cancelled`, or back to `queued` / `interrupted` when a
+  worker's lease expires. Logs are chunks: `GET /api/runs/:id/logs?after=<seq>`.
+- Executor protocol (`Bearer $AUTO_EXECUTOR_TOKEN`): `POST /api/executor/claim` → `{ runs: ClaimedRun[] }`,
+  then `/api/executor/runs/:id/{heartbeat,logs,finish}`.
+- Workflow env: plain env, secret bindings, then `AUTO_EVENT`, `AUTO_RUN_ID`, `AUTO_AUTOMATION_ID`,
+  `AUTO_AUTOMATION_NAME`, `AUTO_WORKDIR`, `AUTO_AUTO_DIR`, `AUTO_RUNTIME`, `AUTO_ATTEMPT`, `AUTO_STATE_DIR`,
+  `AUTO_PORT_BASE`, `AUTO_URL`. Secret values are masked as `***` in logs.

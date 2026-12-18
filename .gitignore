@@ -11,3 +11,4 @@ repos
 coverage
 test-results
 playwright-report
+.auto-state

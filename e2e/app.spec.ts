@@ -29,7 +29,7 @@ test("rejects an empty create form without calling the API", async ({ page }) =>
   await expect(form.getByText("Repository is required")).toBeVisible();
 });
 
-test("creates an automation with env vars, runs it, and shows the run logs", async ({ page }) => {
+test("creates an automation, queues a run, follows its logs, and retries it", async ({ page }) => {
   await serveApi(page);
   await page.goto("./");
   const form = page.getByRole("form", { name: "Create automation" });
@@ -46,11 +46,17 @@ test("creates an automation with env vars, runs it, and shows the run logs", asy
   await expect(automations.getByText("GREETING")).toBeVisible();
 
   await automations.getByRole("button", { name: "Run now" }).click();
+  await expect(page.getByRole("status")).toHaveText("Run queued.");
   const detail = page.getByRole("region", { name: "Run detail" });
-  await expect(detail.locator('[aria-label="stdout"]')).toContainText("run run_");
-  await expect(
-    page.getByRole("region", { name: "Runs" }).getByText("Succeeded").first(),
-  ).toBeVisible();
+  await expect(detail.getByLabel("logs")).toContainText("run run_");
+  await expect(detail.locator('[data-status="succeeded"]')).toBeVisible();
+
+  await detail.getByRole("button", { name: "Retry" }).click();
+  await expect(page.getByRole("status")).toHaveText("Retry queued.");
+  await expect(detail.locator('[data-status="succeeded"]')).toBeVisible();
+  await expect(page.getByRole("list", { name: "Run history" }).getByRole("listitem")).toHaveCount(
+    2,
+  );
 
   await automations.getByRole("button", { name: "Delete" }).click();
   await expect(automations.getByText("No automations yet")).toBeVisible();

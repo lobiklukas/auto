@@ -12,7 +12,8 @@
     "skipLibCheck": true,
     "noUncheckedIndexedAccess": true,
     "paths": {
-      "@/*": ["./src/ui/*"]
+      "@/*": ["./src/ui/*"],
+      "@auto/sdk": ["./packages/sdk/src/index.ts"]
     },
     "types": ["@cloudflare/workers-types", "bun", "vite/client"]
   },

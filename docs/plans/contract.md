@@ -1,0 +1,271 @@
+# auto v1 contract (the source of truth for every implementation lane)
+
+The domain schemas (`src/domain/*`), the HTTP routes (`src/routes.ts` + `src/api.ts`) and the executor protocol. Every
+lane implements against this document. A change to it is made here first.
+
+Conventions: Effect Schema for every shape; ids are `prefix_` + 26 Crockford base32 chars (`src/core/ids.ts`: 10 of
+millisecond time, then 16 from a CSPRNG, i.e. 80 random bits, so an id cannot be guessed);
+timestamps are ISO UTC strings (`Timestamp`); JSON field names are camelCase; SQL columns are snake_case.
+
+## Ids
+
+| Id           | Prefix |
+| ------------ | ------ |
+| AutomationId | `aut_` |
+| RunId        | `run_` |
+| SecretId     | `sec_` |
+| DeliveryId   | `dlv_` |
+
+## Secret (`src/domain/Secret.ts`)
+
+A shared, reusable secret. The value never leaves the server except to an executor that has claimed a run bound to it.
+
+```ts
+SecretName = /^[A-Z_][A-Z0-9_]{0,127}$/                // also the default env var name
+Secret = { id: SecretId, name: SecretName, description: string, createdAt, updatedAt, lastUsedAt: Timestamp | null,
+           usedBy: AutomationId[] }                      // usedBy is computed on read
+SecretInput  = { name, value: string (1..65536 chars), description?: string }
+SecretUpdate = { value?: string, description?: string }  // rotate and/or describe; the name is immutable
+Errors: SecretNotFound(id) 404, SecretNameTaken(name) 409, SecretInUse(id, usedBy) 409, SecretStorageError 500
+```
+
+The name and value rules live in the schemas (`SecretName`, `SecretValue`), so a body that breaks one is
+`400 InvalidRequest`. `SecretValue` is a string on the wire and `Redacted` once decoded (in `SecretInput`,
+`SecretUpdate` and a claim's secrets); only the cipher, the token check and the worker's env and masking unwrap it.
+
+Stored as `secrets(id, name UNIQUE, description, ciphertext, iv, created_at, updated_at, last_used_at)`. The
+encryption is AES-256-GCM with the key from `AUTO_SECRET_KEY` (base64, 32 bytes), behind a `SecretCipher` service
+(core contract; Web Crypto implementation that is usable on Workers and Bun).
+
+## Trigger (`src/domain/Trigger.ts`)
+
+```ts
+HttpTrigger   = { kind: "http", tokenSecret?: SecretName }  // when set, the request needs ?token= or the X-Auto-Token header;
+                                                             // without it the hook is public: its URL is the only secret
+SentryTrigger = {
+  kind: "sentry",
+  clientSecret: SecretName,          // the Internal Integration's client secret: verifies Sentry-Hook-Signature
+  authToken: SecretName,             // a Sentry API token: reads the latest event for the filters
+  baseUrl?: string,                  // default "https://sentry.io"
+  filters: SentryFilters,
+}
+SentryFilters = {
+  on: ("created" | "regression")[],  // default ["created"]; regression = issue.unresolved for a regressed issue
+  projects?: string[],               // glob, e.g. "pat-*"
+  environments?: string[],
+  tags?: Record<string, string[]>,   // e.g. { branch: ["MOB-00000-new-pat"] }; all keys must match, any value per key
+  levels?: ("debug"|"info"|"warning"|"error"|"fatal")[],
+  unhandledOnly?: boolean,
+  minEvents?: number,
+}
+Trigger = HttpTrigger | SentryTrigger                        // tagged on `kind`; default { kind: "http" }
+```
+
+## Automation (`src/domain/Automation.ts`)
+
+```ts
+SecretBinding = { secret: SecretName, env?: string }   // env defaults to the secret name; env name /^[A-Za-z_][A-Za-z0-9_]*$/
+Automation = {
+  id, name, repo, ref: string | null,                   // ref: branch/sha to check out (null = default branch)
+  autoDir, env: EnvVar[], secrets: SecretBinding[],
+  trigger: Trigger,
+  concurrency: number,                                  // max running runs of this automation (default 1, 1..32)
+  maxAttempts: number,                                  // executor restarts a lost run up to this many attempts (default 3, 1..10)
+  dedupe: "none" | "active" | "active-or-succeeded",    // default "active"; see Runs
+  enabled: boolean,                                     // a disabled automation records deliveries as ignored
+  createdAt, updatedAt,
+}
+AutomationInput = { name, repo, ref?, autoDir?, env?, secrets?, trigger?, concurrency?, maxAttempts?, dedupe?, enabled? }
+AutomationPatch = Partial<AutomationInput>              // PATCH semantics; arrays replace
+```
+
+Field rules live in the schemas (`AutomationName`, `RepoLocation`, `AutoDir`, `EnvName`, `Concurrency`, `MaxAttempts`),
+so a body that breaks one is `400 InvalidRequest` and the UI form checks the same schemas: text fields are trimmed,
+`name` is 1..120 chars, `repo` is non-empty, `autoDir` is relative without `..`, env names (plain and binding) match
+the env name pattern, and a blank `ref` is null.
+
+Validation across fields is `InvalidAutomation` (400): binding to an unknown secret name; two bindings to the same
+env name; a secret env name equal to a plain env key; a plain env key declared twice.
+
+## Delivery (`src/domain/Delivery.ts`)
+
+Every request to `/hooks/:id` is recorded.
+
+```ts
+DeliveryStatus = "pending" | "accepted" | "ignored" | "rejected" | "failed"
+//  pending  - stored, evaluation not finished (async trigger kinds)
+//  accepted - a run was queued (runId set), or deduplicated onto an existing run (runId set, reason "duplicate of run_…")
+//  ignored  - a filter or a disabled automation said no, or the automation was deleted meanwhile (reason says which)
+//  rejected - authentication failed (bad signature / token), or the body is not JSON; body is not stored, only its size
+//  failed   - evaluation crashed (reason); can be replayed
+Delivery = { id, automationId, source: "http" | "sentry", status, reason: string | null,
+             receivedAt, evaluatedAt: Timestamp | null,
+             headers: Record<string,string>,          // allowlist only: content-type, user-agent, sentry-hook-resource, sentry-hook-timestamp, request-id
+             body: unknown, event: unknown | null,    // event = the normalized event handed to the run
+             dedupeKey: string | null, runId: RunId | null }
+```
+
+## Run (`src/domain/Run.ts`)
+
+```ts
+RunStatus = "queued" | "running" | "succeeded" | "failed" | "cancelled" | "interrupted"
+Run = {
+  id, automationId, deliveryId: DeliveryId | null,
+  status, event: unknown, dedupeKey: string | null,
+  attempt: number,                 // 0 while queued, 1 on first claim, +1 on each re-claim after a lost lease
+  maxAttempts: number,             // copied from the automation at queue time
+  cancelRequested: boolean,
+  workerId: string | null, leaseExpiresAt: Timestamp | null,
+  exitCode: number | null, error: string | null,
+  queuedAt, startedAt: Timestamp | null, finishedAt: Timestamp | null,
+}
+RunLogChunk = { runId, seq: number (1..), stream: "stdout" | "stderr" | "system", text: string, at: Timestamp }
+```
+
+`stdout`/`stderr` are no longer columns on the run: logs are chunks in `run_logs(run_id, seq, stream, text, at)`.
+`system` chunks are the executor's own lines (clone, setup, config errors, attempt restarts). A terminal reason the
+server decides (a claimed run that cannot start, an expired lease) goes in the run's `error` only, never in its logs.
+
+### Lifecycle
+
+```text
+queued ──claim──▶ running ──finish──▶ succeeded | failed | cancelled
+   │                 │
+   │cancel           │lease expired (worker lost) ──▶ queued again with attempt kept (resume) if attempt < maxAttempts
+   ▼                 │                              ├▶ interrupted otherwise
+cancelled            │                              └▶ cancelled if cancel was requested or the automation was deleted
+                     └─cancel─▶ cancelRequested=true; the worker kills the process and finishes "cancelled"
+```
+
+- **Dedupe** at queue time with the run's `dedupeKey` (null = never deduplicated): `active` returns the existing `queued`
+  or `running` run with the same automation and key; `active-or-succeeded` also returns a `succeeded` one; `none`
+  never deduplicates.
+- **Concurrency**: a claim never gives out a run whose automation already has `concurrency` runs `running`. Global
+  capacity is the worker's: it asks for at most its free slots.
+- **Order**: FIFO by `queuedAt` among claimable runs.
+- **Claim is atomic** (a single SQL transaction / conditional update), so two workers never get the same run.
+- **Deleting an automation** cancels its queued runs in the same transaction, and a run is only queued while its
+  automation exists, so a run of a deleted automation is never claimed. Its running runs go on; if their worker is
+  lost they are cancelled, not requeued.
+- A claimed run that cannot start (a bound secret no longer exists or cannot be read) is finished `failed` in the
+  claim, with the reason in its `error`.
+- A lease that expires records its reason in the run's `error` (no log line), so a log reader that sees `done` has
+  every line.
+
+## Executor protocol (HTTP, `Authorization: Bearer $AUTO_EXECUTOR_TOKEN`)
+
+```text
+POST /api/executor/claim                 { workerId, slots: number }                              → { runs: ClaimedRun[] }
+POST /api/executor/runs/:id/heartbeat    { workerId, attempt }                                    → { cancelRequested, leaseExpiresAt }
+POST /api/executor/runs/:id/logs         { workerId, attempt, chunks: { stream, text }[] }        → { lastSeq }
+POST /api/executor/runs/:id/finish       { workerId, attempt, status: "succeeded"|"failed"|"cancelled", exitCode, error } → Run
+```
+
+A lease is the run's claim: `(workerId, attempt)`. Heartbeat, logs and finish act only while the run is `running` under
+that exact lease, else they answer `409 LeaseLost`. So a worker that lost a lease and re-claimed the same run (a new
+attempt) cannot keep the old attempt's process alive, write into its logs or finish it. The worker also fences itself:
+when no heartbeat sent within the last `leaseMs` was answered (the server unreachable), it stops the process without
+reporting, since the server may already have given the run to another attempt. The claim counts as the first beat,
+from when it was sent.
+
+A log chunk's `text` is at most 16 384 chars (`400 InvalidRequest` otherwise); a worker splits longer output. A worker
+drops a log batch the server refuses with a `4xx` other than `409`, and retries a finish only on no answer or a `5xx`.
+
+```ts
+ClaimedRun = {
+  run: Run,
+  automation: Automation,
+  secrets: { env: string, value: string }[],   // resolved and decrypted at claim time; never stored by the worker
+  resume: boolean,                             // true when attempt > 1: the worker reuses the run's state dir
+  leaseMs: number,                             // heartbeat at least every leaseMs / 3
+}
+```
+
+The lease is 60 s by default (`AUTO_LEASE_MS`, 3 s..1 h; a value out of range fails the server's start). The server expires leases lazily on every claim (a timer in
+self-hosted mode is a future lane). A worker masks every secret value in log chunks (`***`) before sending them.
+
+The worker sets this env for the workflow process (in addition to the plain env and the secret bindings):
+`AUTO_EVENT`, `AUTO_RUN_ID`, `AUTO_AUTOMATION_ID`, `AUTO_AUTOMATION_NAME`, `AUTO_WORKDIR`, `AUTO_AUTO_DIR`,
+`AUTO_RUNTIME`, `AUTO_ATTEMPT`, `AUTO_STATE_DIR` (persistent per run across attempts), `AUTO_PORT_BASE` (a block of
+100 ports unique among the worker's running runs), `AUTO_URL` (the server's base URL).
+
+The process starts from the worker's own env minus its `AUTO_*` settings (so `PATH`, `HOME` and tool config carry
+over), then the plain env, the secret bindings and the `AUTO_*` contract. The `process` runtime is not a sandbox: the
+workflow runs as the worker's user, with that user's env and files, so a worker must not hold credentials (in its env
+or home) that its workflows may not use.
+
+## Public routes
+
+```text
+GET    /api/health                                     (no auth)
+POST   /api/session            { token }               → sets the HttpOnly `auto_session` cookie (no auth)
+DELETE /api/session
+
+GET    /api/automations                                → Automation[]
+POST   /api/automations        AutomationInput         → 201 Automation
+GET    /api/automations/:id                            → Automation
+PATCH  /api/automations/:id    AutomationPatch         → Automation
+DELETE /api/automations/:id                            → { ok }   (its queued runs are cancelled)
+
+GET    /api/secrets                                    → Secret[]
+POST   /api/secrets            SecretInput             → 201 Secret
+GET    /api/secrets/:id                                → Secret
+PATCH  /api/secrets/:id        SecretUpdate            → Secret
+DELETE /api/secrets/:id                                → { ok }   (409 SecretInUse while bound)
+
+GET    /api/runs?automationId=&status=&limit=          → Run[]   (newest first, limit 1..500, default 50)
+GET    /api/runs/:id                                   → Run
+GET    /api/runs/:id/logs?after=<seq>&limit=           → { chunks: RunLogChunk[], lastSeq, done: boolean }  (after ≥ 0, limit 1..2000, default 500)
+POST   /api/runs/:id/cancel                            → Run
+POST   /api/runs/:id/retry                             → 201 Run   (a new run with the same event, dedupe skipped)
+
+GET    /api/deliveries?automationId=&status=&limit=    → Delivery[]   (newest first, limit 1..500, default 50)
+GET    /api/deliveries/:id                             → Delivery
+POST   /api/deliveries/:id/replay                      → Delivery (a new delivery evaluated from the stored body; skips signature)
+
+POST   /hooks/:automationId                            (public; verified by the automation's trigger)
+       → 202 { delivery: Delivery, run: Run | null }   (http: evaluated synchronously, run set)
+       → 202 { delivery, run: null }                    (sentry: evaluated asynchronously; delivery pending)
+                                                         (until the sentry lane lands the sentry handler is a stub:
+                                                          every sentry hook is 401, recorded as rejected)
+       → 401 { error } on a failed signature/token (the delivery is recorded as rejected)
+       → 400 { error } InvalidHookBody when the body is not JSON (an empty body is {}); checked after the
+                        signature/token, and the delivery is recorded as rejected
+       → 500 { error } when the run cannot be queued (storage); the delivery is recorded as failed, replayable.
+                        A 500 means no run was queued: once one is, the hook answers 202 even if recording
+                        the delivery's outcome fails (the stored delivery then stays pending)
+       → 404 unknown automation
+```
+
+Auth for every `/api/*` route except health, session and executor: `Authorization: Bearer $AUTO_ADMIN_TOKEN` or the
+session cookie. When `AUTO_ADMIN_TOKEN` is unset (local dev), auth is off and the server logs a warning at start.
+
+The executor routes take `Authorization: Bearer $AUTO_EXECUTOR_TOKEN`. They fail closed: with `AUTO_EXECUTOR_TOKEN`
+unset they are open only while `AUTO_ADMIN_TOKEN` is unset too (local dev); with an admin token but no executor token
+every executor call is `401 Unauthorized` (a claim carries decrypted secrets), and the server warns at start.
+
+Errors are `{ error: string, code: string }` with `code` = the tagged error's tag. A body, path or query parameter that does not
+decode (including a field rule or a limit out of range) is `400` with code `InvalidRequest`.
+
+## Core services (portable: `src/core/`)
+
+- `Automations`, `Secrets`, `Runs`, `Deliveries`, `RunQueue` (claim/heartbeat/logs/finish/expire).
+- Stores: `AutomationStore`, `SecretStore`, `RunStore` (+ `claim` and `expireLeases` as store operations, because they
+  must be atomic), `RunLogStore`, `DeliveryStore`. Memory adapters for tests; D1 adapters in `src/platform/`.
+- `SecretCipher` (encrypt/decrypt) and `Background` (run an effect after the response: `waitUntil` on Workers, inline in
+  tests). The platform provides them.
+- Future lanes: Bun-SQLite store adapters and a forked-fiber `Background` for a self-hosted (Bun) server, and
+  `SentryApi` (read an issue's latest event) with the sentry trigger.
+
+## Workflow config (`@auto/sdk`)
+
+```ts
+AutoConfig = {
+  runtime: "process" | "container" | "sandbox",     // "isolate" is removed (never implemented); "process" = host process
+  setup?: string, run: string, timeout?: string,    // e.g. "30s", "5m", "3h"; default 60s, max 12h (decodes to a Duration)
+  image?: string, dockerfile?: string,              // container: exactly one of them
+  resources?: { cpus?: number, memory?: string },   // container limits, e.g. { cpus: 2, memory: "12g" }
+  docker?: boolean,                                 // container: mount the Docker socket (compose, testcontainers)
+  cache?: string[],                                 // container: named cache volumes, e.g. ["yarn:/home/node/.yarn/berry/cache"]
+}
+```

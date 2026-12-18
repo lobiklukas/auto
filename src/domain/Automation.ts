@@ -1,57 +1,159 @@
 /**
  * An automation: a link to a repository (or local folder), the `.auto` folder
- * inside it, and the environment variables injected into its workflow. The
- * workflow itself is defined by `.auto/auto.config.ts`.
+ * inside it, its env and secret bindings, its trigger, and its run policy. The
+ * workflow itself is defined by `<autoDir>/auto.config.ts`.
  */
 import { Schema } from "effect";
 import { AutomationId, Timestamp } from "./Ids.ts";
+import { SecretName } from "./Secret.ts";
+import { Trigger } from "./Trigger.ts";
 
-/** One environment variable the operator defines in the UI. */
+export const DEFAULT_AUTO_DIR = ".auto";
+export const DEFAULT_CONCURRENCY = 1;
+export const MAX_CONCURRENCY = 32;
+export const DEFAULT_MAX_ATTEMPTS = 3;
+export const MAX_ATTEMPTS_LIMIT = 10;
+export const MAX_AUTOMATION_NAME_CHARS = 120;
+
+const ENV_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
+/** Relative, inside the repository: no leading `/`, no `..`. */
+const AUTO_DIR_PATTERN = /^(?!\/)(?!.*\.\.).+$/;
+
+/*
+ * The field rules, shared by the HTTP decoding and the UI form. Strings are
+ * trimmed before they are checked.
+ */
+
+/** An environment variable name. */
+export const EnvName = Schema.Trim.pipe(
+  Schema.check(
+    Schema.isPattern(ENV_NAME_PATTERN, {
+      message: "an env variable name is letters, digits and underscores, not starting with a digit",
+    }),
+  ),
+);
+
+export const AutomationName = Schema.Trim.pipe(
+  Schema.check(
+    Schema.isNonEmpty({ message: "name is required" }),
+    Schema.isMaxLength(MAX_AUTOMATION_NAME_CHARS, {
+      message: `name must be at most ${MAX_AUTOMATION_NAME_CHARS} characters`,
+    }),
+  ),
+);
+
+/** A local directory path (relative to the executor's cwd) or a git URL. */
+export const RepoLocation = Schema.Trim.pipe(
+  Schema.check(Schema.isNonEmpty({ message: "repo is required" })),
+);
+
+/** The folder holding `auto.config.ts`, relative to the repository root. */
+export const AutoDir = Schema.Trim.pipe(
+  Schema.check(
+    Schema.isPattern(AUTO_DIR_PATTERN, {
+      message: "autoDir must be a relative folder inside the repository",
+    }),
+  ),
+);
+
+/** Max running runs of an automation. */
+export const Concurrency = Schema.Int.pipe(
+  Schema.check(
+    Schema.isBetween(
+      { minimum: 1, maximum: MAX_CONCURRENCY },
+      { message: `concurrency must be an integer from 1 to ${MAX_CONCURRENCY}` },
+    ),
+  ),
+);
+
+/** The executor restarts a lost run up to this many attempts. */
+export const MaxAttempts = Schema.Int.pipe(
+  Schema.check(
+    Schema.isBetween(
+      { minimum: 1, maximum: MAX_ATTEMPTS_LIMIT },
+      { message: `maxAttempts must be an integer from 1 to ${MAX_ATTEMPTS_LIMIT}` },
+    ),
+  ),
+);
+
+/** One plain (non-secret) environment variable. */
 export const EnvVar = Schema.Struct({
-  key: Schema.String,
+  key: EnvName,
   value: Schema.String,
 });
 export type EnvVar = typeof EnvVar.Type;
 
-/** What the UI sends to create an automation. */
-export const AutomationInput = Schema.Struct({
-  name: Schema.String,
-  /** A local directory path or a git URL. */
-  repo: Schema.String,
-  /** Folder holding `auto.config.ts`; defaults to `.auto`. */
-  autoDir: Schema.optional(Schema.String),
-  env: Schema.optional(Schema.Array(EnvVar)),
+/** Selects a shared secret; `env` defaults to the secret's name. */
+export const SecretBinding = Schema.Struct({
+  secret: SecretName,
+  env: Schema.optional(EnvName),
 });
-export type AutomationInput = typeof AutomationInput.Type;
+export type SecretBinding = typeof SecretBinding.Type;
+
+/**
+ * At queue time, a run with the same dedupe key is returned instead of a new
+ * one: `active` matches a queued or running run, `active-or-succeeded` also a
+ * succeeded one, `none` never matches.
+ */
+export const DedupePolicy = Schema.Literals(["none", "active", "active-or-succeeded"]);
+export type DedupePolicy = typeof DedupePolicy.Type;
 
 export const Automation = Schema.Struct({
   id: AutomationId,
-  name: Schema.String,
-  repo: Schema.String,
-  autoDir: Schema.String,
+  name: AutomationName,
+  repo: RepoLocation,
+  /** Branch or sha to check out; null = the default branch. */
+  ref: Schema.NullOr(Schema.Trim),
+  autoDir: AutoDir,
   env: Schema.Array(EnvVar),
+  secrets: Schema.Array(SecretBinding),
+  trigger: Trigger,
+  concurrency: Concurrency,
+  maxAttempts: MaxAttempts,
+  dedupe: DedupePolicy,
+  /** A disabled automation records deliveries as ignored. */
+  enabled: Schema.Boolean,
   createdAt: Timestamp,
+  updatedAt: Timestamp,
 });
 export type Automation = typeof Automation.Type;
 
-export const DEFAULT_AUTO_DIR = ".auto";
+const automationFields = {
+  name: AutomationName,
+  repo: RepoLocation,
+  /** A blank ref means the default branch, like null. */
+  ref: Schema.optional(Schema.NullOr(Schema.Trim)),
+  autoDir: Schema.optional(AutoDir),
+  env: Schema.optional(Schema.Array(EnvVar)),
+  secrets: Schema.optional(Schema.Array(SecretBinding)),
+  trigger: Schema.optional(Trigger),
+  concurrency: Schema.optional(Concurrency),
+  maxAttempts: Schema.optional(MaxAttempts),
+  dedupe: Schema.optional(DedupePolicy),
+  enabled: Schema.optional(Schema.Boolean),
+};
 
-/** Validation limits shared by the core services and the UI form. */
-export const MAX_AUTOMATION_NAME_CHARS = 120;
-export const AUTO_DIR_PATTERN = /^(?!\/)(?!.*\.\.).+$/;
+export const AutomationInput = Schema.Struct(automationFields);
+export type AutomationInput = typeof AutomationInput.Type;
+
+/** PATCH semantics: absent keys keep their value, arrays replace. */
+export const AutomationPatch = Schema.Struct({
+  ...automationFields,
+  name: Schema.optional(AutomationName),
+  repo: Schema.optional(RepoLocation),
+});
+export type AutomationPatch = typeof AutomationPatch.Type;
+
+export const DEFAULT_DEDUPE: DedupePolicy = "active";
 
 export class InvalidAutomation extends Schema.TaggedError<InvalidAutomation>()(
   "InvalidAutomation",
-  {
-    message: Schema.String,
-  },
+  { message: Schema.String },
 ) {}
 
 export class AutomationNotFound extends Schema.TaggedError<AutomationNotFound>()(
   "AutomationNotFound",
-  {
-    id: Schema.String,
-  },
+  { id: Schema.String },
 ) {}
 
 export class AutomationStorageError extends Schema.TaggedError<AutomationStorageError>()(
@@ -59,4 +161,5 @@ export class AutomationStorageError extends Schema.TaggedError<AutomationStorage
   { message: Schema.String },
 ) {}
 
-export type AutomationError = InvalidAutomation | AutomationNotFound | AutomationStorageError;
+/** The env var a binding sets: its `env`, or the secret's name. */
+export const bindingEnv = (binding: SecretBinding): string => binding.env ?? binding.secret;

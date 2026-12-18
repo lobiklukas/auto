@@ -1,224 +1,474 @@
 import { describe, expect, it } from "@effect/vitest";
-import * as Effect from "effect/Effect";
-import * as HttpRouter from "effect/http/HttpRouter";
-import * as Layer from "effect/Layer";
-import * as Schema from "effect/Schema";
-import { apiRoutes } from "./api.ts";
-import { appLive, memoryInfrastructure } from "./core/app.ts";
-import { Executor } from "./core/executor.ts";
+import { Effect, Layer, Redacted, Schema } from "effect";
+import { testCore } from "./core/testing.ts";
 import { Automation } from "./domain/Automation.ts";
-import { Run } from "./domain/Run.ts";
+import { Delivery, HookResponse } from "./domain/Delivery.ts";
+import {
+  ClaimResponse,
+  HeartbeatResponse,
+  LogsResponse,
+  MAX_LOG_CHUNK_CHARS,
+} from "./domain/Executor.ts";
+import { Run, RunLogPage } from "./domain/Run.ts";
+import { Secret } from "./domain/Secret.ts";
+import { ErrorBody } from "./http/respond.ts";
+import { apiAuthLayer, type Fetch, inProcessApi } from "./http/testing.ts";
 
-type Handler = (request: Request) => Promise<Response>;
+const ADMIN = "admin-token";
+const EXECUTOR = "executor-token";
 
-const Health = Schema.Struct({ name: Schema.String, status: Schema.String });
-const ErrorBody = Schema.Struct({ error: Schema.String });
-const OkBody = Schema.Struct({ ok: Schema.Literal(true) });
-const AutomationList = Schema.Array(Automation);
-const RunList = Schema.Array(Run);
+const Ok = Schema.Struct({ ok: Schema.Literal(true) });
 
-const FakeExecutor = Layer.succeed(Executor, {
-  run: (input) =>
-    Effect.succeed({
-      status: "succeeded",
-      exitCode: 0,
-      stdout: `hi ${input.runId}`,
-      stderr: "",
-      error: null,
-    }),
-});
+type Call = {
+  readonly body?: unknown;
+  readonly raw?: string;
+  readonly token?: string;
+  readonly cookie?: string;
+};
 
-const HandlerLive = apiRoutes.pipe(Layer.provideMerge(appLive(memoryInfrastructure(FakeExecutor))));
-
-const acquireHandler = Effect.gen(function* () {
-  const web = yield* Effect.acquireRelease(
-    Effect.sync(() => HttpRouter.toWebHandler(HandlerLive, { disableLogger: true })),
-    (web) => Effect.promise(() => web.dispose()),
-  );
-  yield* Effect.promise(() => web.ready());
-  return web;
-});
-
-const request = (method: string, path: string, body?: unknown): Request =>
-  body === undefined
-    ? new Request(`http://auto.test${path}`, { method })
-    : new Request(`http://auto.test${path}`, {
-        method,
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(body),
-      });
-
-const rawRequest = (method: string, path: string, body: string): Request =>
-  new Request(`http://auto.test${path}`, {
-    method,
-    headers: { "content-type": "application/json" },
-    body,
+const send = (fetch: Fetch, method: string, path: string, call: Call = {}) =>
+  Effect.tryPromise(async () => {
+    const headers = new Headers();
+    if (call.token !== undefined) headers.set("authorization", `Bearer ${call.token}`);
+    if (call.cookie !== undefined) headers.set("cookie", call.cookie);
+    const body = call.raw ?? (call.body === undefined ? undefined : JSON.stringify(call.body));
+    if (body !== undefined) headers.set("content-type", "application/json");
+    const response = await fetch(path, {
+      method,
+      headers,
+      ...(body === undefined ? {} : { body }),
+    });
+    const text = await response.text();
+    return { status: response.status, headers: response.headers, text };
   });
 
-const send = (handler: Handler, req: Request) => Effect.promise(() => handler(req));
+const decode = <S extends Schema.ConstraintDecoder<unknown>>(schema: S, text: string): S["Type"] =>
+  Schema.decodeUnknownSync(Schema.fromJsonString(schema))(text);
 
-const decodeJson = <S extends Schema.ConstraintDecoder<unknown>>(
-  response: Response,
+/** Sends and decodes, expecting `status`. */
+const expectJson = <S extends Schema.ConstraintDecoder<unknown>>(
+  fetch: Fetch,
+  method: string,
+  path: string,
+  status: number,
   schema: S,
-): Effect.Effect<S["Type"]> =>
-  Effect.promise(async () => {
-    const body: unknown = await response.json();
-    return Schema.decodeUnknownSync(schema)(body);
-  });
-
-const createAutomation = (handler: Handler, input: unknown) =>
+  call: Call = {},
+) =>
   Effect.gen(function* () {
-    const response = yield* send(handler, request("POST", "/api/automations", input));
-    expect(response.status).toBe(201);
-    return yield* decodeJson(response, Automation);
+    const response = yield* send(fetch, method, path, call);
+    expect({ status: response.status, text: response.text }).toMatchObject({ status });
+    return decode(schema, response.text);
   });
 
-const unknownId = (prefix: "aut_" | "run_") => `${prefix}${"0".repeat(26)}`;
+const withAuth = (tokens: { readonly admin?: string; readonly executor?: string }) =>
+  Layer.mergeAll(testCore(), apiAuthLayer(tokens));
+
+const admin = { token: ADMIN };
+const executor = { token: EXECUTOR };
 
 describe("auto API", () => {
-  it.effect("GET /api/health returns ok with no-store and nosniff headers", () =>
+  it.effect("answers health without auth and unknown routes with a NotFound error", () =>
     Effect.gen(function* () {
-      const web = yield* acquireHandler;
-      const handler: Handler = web.handler;
-      const response = yield* send(handler, request("GET", "/api/health"));
-      expect(response.status).toBe(200);
-      expect(response.headers.get("cache-control")).toBe("no-store");
-      expect(response.headers.get("x-content-type-options")).toBe("nosniff");
-      const health = yield* decodeJson(response, Health);
-      expect(health).toEqual({ name: "auto", status: "ok" });
-    }),
+      const fetch = yield* inProcessApi;
+      const health = yield* send(fetch, "GET", "/api/health");
+      expect(health.status).toBe(200);
+      expect(health.headers.get("cache-control")).toBe("no-store");
+      expect(health.headers.get("x-content-type-options")).toBe("nosniff");
+      expect(JSON.parse(health.text)).toEqual({ name: "auto", status: "ok" });
+      expect(yield* expectJson(fetch, "GET", "/api/nope", 404, ErrorBody, admin)).toEqual({
+        error: "not found",
+        code: "NotFound",
+      });
+    }).pipe(Effect.provide(withAuth({ admin: ADMIN, executor: EXECUTOR }))),
   );
 
-  it.effect("creates, lists and deletes automations, and rejects invalid input", () =>
+  it.effect(
+    "requires the admin token or session cookie, and the executor token for executors",
+    () =>
+      Effect.gen(function* () {
+        const fetch = yield* inProcessApi;
+        expect(yield* expectJson(fetch, "GET", "/api/automations", 401, ErrorBody)).toMatchObject({
+          code: "Unauthorized",
+        });
+        yield* expectJson(fetch, "GET", "/api/automations", 401, ErrorBody, { token: "wrong" });
+        yield* expectJson(fetch, "GET", "/api/automations", 200, Schema.Array(Automation), admin);
+
+        yield* expectJson(fetch, "POST", "/api/session", 401, ErrorBody, {
+          body: { token: "wrong" },
+        });
+        const login = yield* send(fetch, "POST", "/api/session", { body: { token: ADMIN } });
+        expect(login.status).toBe(200);
+        const setCookie = login.headers.get("set-cookie") ?? "";
+        expect(setCookie).toMatch(/^auto_session=[0-9a-f]{64};/);
+        expect(setCookie).toContain("HttpOnly");
+        expect(setCookie).not.toContain(ADMIN);
+        const cookie = setCookie.split(";")[0] ?? "";
+        yield* expectJson(fetch, "GET", "/api/runs", 200, Schema.Array(Run), { cookie });
+        yield* expectJson(fetch, "GET", "/api/runs", 401, ErrorBody, {
+          cookie: "auto_session=forged",
+        });
+        const logout = yield* send(fetch, "DELETE", "/api/session");
+        expect(logout.headers.get("set-cookie")).toMatch(
+          /^auto_session=;.*Expires=Thu, 01 Jan 1970/,
+        );
+
+        const claim = { body: { workerId: "w1", slots: 1 } };
+        yield* expectJson(fetch, "POST", "/api/executor/claim", 401, ErrorBody, {
+          ...claim,
+          ...admin,
+        });
+        yield* expectJson(fetch, "POST", "/api/executor/claim", 200, ClaimResponse, {
+          ...claim,
+          ...executor,
+        });
+        yield* expectJson(fetch, "GET", "/api/executor/claim", 404, ErrorBody, executor);
+      }).pipe(Effect.provide(withAuth({ admin: ADMIN, executor: EXECUTOR }))),
+  );
+
+  it.effect("is open when no tokens are configured", () =>
     Effect.gen(function* () {
-      const web = yield* acquireHandler;
-      const handler: Handler = web.handler;
-
-      const created = yield* createAutomation(handler, {
-        name: "hello",
-        repo: "examples/hello-auto",
-        autoDir: ".auto",
-        env: [{ key: "GREETING", value: "hola" }],
+      const fetch = yield* inProcessApi;
+      yield* expectJson(fetch, "GET", "/api/automations", 200, Schema.Array(Automation));
+      yield* expectJson(fetch, "POST", "/api/executor/claim", 200, ClaimResponse, {
+        body: { workerId: "w1", slots: 1 },
       });
-      expect(created.id).toMatch(/^aut_[0-9abcdefghjkmnpqrstvwxyz]{26}$/);
-      expect(created.name).toBe("hello");
-      expect(created.repo).toBe("examples/hello-auto");
-      expect(created.autoDir).toBe(".auto");
-      expect(created.env).toEqual([{ key: "GREETING", value: "hola" }]);
+      yield* expectJson(fetch, "POST", "/api/session", 200, Ok, { body: { token: "anything" } });
+    }).pipe(Effect.provide(withAuth({}))),
+  );
 
-      const listResponse = yield* send(handler, request("GET", "/api/automations"));
-      expect(listResponse.status).toBe(200);
-      const listed = yield* decodeJson(listResponse, AutomationList);
-      expect(listed).toHaveLength(1);
-      expect(listed[0]?.id).toBe(created.id);
-
-      const invalidInputs: ReadonlyArray<unknown> = [
-        { repo: "examples/hello-auto" },
-        { name: "x", repo: "   " },
-        {
-          name: "x",
-          repo: "examples/hello-auto",
-          env: [
-            { key: "SAME", value: "one" },
-            { key: "SAME", value: "two" },
-          ],
-        },
-        { name: "x", repo: "examples/hello-auto", autoDir: ".." },
-      ];
-      for (const input of invalidInputs) {
-        const response = yield* send(handler, request("POST", "/api/automations", input));
-        expect(response.status).toBe(400);
+  it.effect("closes the executor routes when only the admin token is configured", () =>
+    Effect.gen(function* () {
+      const fetch = yield* inProcessApi;
+      const claim = { body: { workerId: "w1", slots: 1 } };
+      for (const credentials of [{}, admin, { token: "anything" }]) {
+        const error = yield* expectJson(fetch, "POST", "/api/executor/claim", 401, ErrorBody, {
+          ...claim,
+          ...credentials,
+        });
+        expect(error.code).toBe("Unauthorized");
       }
-
-      const invalidJson = yield* send(handler, rawRequest("POST", "/api/automations", "{not-json"));
-      expect(invalidJson.status).toBe(400);
-
-      const deleteResponse = yield* send(
-        handler,
-        request("DELETE", `/api/automations/${created.id}`),
-      );
-      expect(deleteResponse.status).toBe(200);
-      expect(yield* decodeJson(deleteResponse, OkBody)).toEqual({ ok: true });
-
-      const afterDelete = yield* send(handler, request("GET", "/api/automations"));
-      expect(yield* decodeJson(afterDelete, AutomationList)).toEqual([]);
-
-      const missing = yield* send(
-        handler,
-        request("DELETE", `/api/automations/${unknownId("aut_")}`),
-      );
-      expect(missing.status).toBe(404);
-      expect((yield* decodeJson(missing, ErrorBody)).error).toContain("automation not found");
-
-      const invalidId = yield* send(handler, request("DELETE", "/api/automations/not-an-id"));
-      expect(invalidId.status).toBe(400);
-    }),
+    }).pipe(Effect.provide(withAuth({ admin: ADMIN }))),
   );
 
-  it.effect("POST /hooks/:id runs the executor and records listable, gettable runs", () =>
+  it.effect("creates, reads, patches and deletes automations, with typed 4xx errors", () =>
     Effect.gen(function* () {
-      const web = yield* acquireHandler;
-      const handler: Handler = web.handler;
-
-      const created = yield* createAutomation(handler, {
-        name: "hello",
-        repo: "examples/hello-auto",
+      const fetch = yield* inProcessApi;
+      const created = yield* expectJson(fetch, "POST", "/api/automations", 201, Automation, {
+        ...admin,
+        body: {
+          name: "hello",
+          repo: "examples/hello-auto",
+          env: [{ key: "GREETING", value: "hola" }],
+        },
       });
+      expect(created).toMatchObject({
+        name: "hello",
+        autoDir: ".auto",
+        concurrency: 1,
+        dedupe: "active",
+      });
+      const path = `/api/automations/${created.id}`;
+      expect(yield* expectJson(fetch, "GET", path, 200, Automation, admin)).toEqual(created);
 
-      const triggerResponse = yield* send(
-        handler,
-        request("POST", `/hooks/${created.id}`, { name: "auto" }),
-      );
-      expect(triggerResponse.status).toBe(200);
-      const run = yield* decodeJson(triggerResponse, Run);
-      expect(run.status).toBe("succeeded");
-      expect(run.exitCode).toBe(0);
-      expect(run.error).toBeNull();
-      expect(run.stdout).toContain(run.id);
-      expect(run.stdout).toBe(`hi ${run.id}`);
-      expect(run.event).toEqual({ name: "auto" });
+      const patched = yield* expectJson(fetch, "PATCH", path, 200, Automation, {
+        ...admin,
+        body: { concurrency: 4, dedupe: "none" },
+      });
+      expect(patched).toMatchObject({ concurrency: 4, dedupe: "none", env: created.env });
 
-      const listResponse = yield* send(
-        handler,
-        request("GET", `/api/runs?automationId=${created.id}`),
-      );
-      expect(listResponse.status).toBe(200);
-      const listed = yield* decodeJson(listResponse, RunList);
-      expect(listed).toHaveLength(1);
-      expect(listed[0]?.id).toBe(run.id);
+      const invalid = yield* expectJson(fetch, "POST", "/api/automations", 400, ErrorBody, {
+        ...admin,
+        body: { name: "x", repo: "  " },
+      });
+      expect(invalid).toEqual({
+        error: 'repo is required\n  at ["body"]["repo"]',
+        code: "InvalidRequest",
+      });
+      const unbound = yield* expectJson(fetch, "POST", "/api/automations", 400, ErrorBody, {
+        ...admin,
+        body: { name: "x", repo: "r", secrets: [{ secret: "NOPE" }] },
+      });
+      expect(unbound).toEqual({ error: "unknown secret: NOPE", code: "InvalidAutomation" });
+      for (const call of [
+        { raw: "{not-json" },
+        { body: { repo: "r" } },
+        { body: { name: "x", repo: "r", dedupe: "x" } },
+      ]) {
+        const error = yield* expectJson(fetch, "POST", "/api/automations", 400, ErrorBody, {
+          ...admin,
+          ...call,
+        });
+        expect(error.code).toBe("InvalidRequest");
+      }
+      yield* expectJson(fetch, "GET", "/api/automations/not-an-id", 400, ErrorBody, admin);
 
-      const getResponse = yield* send(handler, request("GET", `/api/runs/${run.id}`));
-      expect(getResponse.status).toBe(200);
-      expect(yield* decodeJson(getResponse, Run)).toEqual(run);
-
-      const missingRun = yield* send(handler, request("GET", `/api/runs/${unknownId("run_")}`));
-      expect(missingRun.status).toBe(404);
-      expect((yield* decodeJson(missingRun, ErrorBody)).error).toContain("run not found");
-
-      const missingAutomation = yield* send(
-        handler,
-        request("POST", `/hooks/${unknownId("aut_")}`, { name: "auto" }),
-      );
-      expect(missingAutomation.status).toBe(404);
-      expect((yield* decodeJson(missingAutomation, ErrorBody)).error).toContain(
-        "automation not found",
-      );
-
-      const invalidJson = yield* send(
-        handler,
-        rawRequest("POST", `/hooks/${created.id}`, "{not-json"),
-      );
-      expect(invalidJson.status).toBe(400);
-    }),
+      expect(yield* expectJson(fetch, "DELETE", path, 200, Ok, admin)).toEqual({ ok: true });
+      expect(yield* expectJson(fetch, "GET", path, 404, ErrorBody, admin)).toEqual({
+        error: `automation not found: ${created.id}`,
+        code: "AutomationNotFound",
+      });
+    }).pipe(Effect.provide(withAuth({ admin: ADMIN }))),
   );
 
-  it.effect("unknown routes return 404", () =>
+  it.effect("queues a run from a hook, and serves it to an executor through finish and logs", () =>
     Effect.gen(function* () {
-      const web = yield* acquireHandler;
-      const handler: Handler = web.handler;
-      const response = yield* send(handler, request("GET", "/api/nope"));
-      expect(response.status).toBe(404);
-      expect(yield* decodeJson(response, ErrorBody)).toEqual({ error: "not found" });
-    }),
+      const fetch = yield* inProcessApi;
+      const automation = yield* expectJson(fetch, "POST", "/api/automations", 201, Automation, {
+        ...admin,
+        body: { name: "hello", repo: "examples/hello-auto" },
+      });
+      const hooked = yield* expectJson(
+        fetch,
+        "POST",
+        `/hooks/${automation.id}`,
+        202,
+        HookResponse,
+        {
+          body: { name: "auto" },
+        },
+      );
+      expect(hooked.delivery.status).toBe("accepted");
+      const run = hooked.run;
+      if (run === null) return expect.unreachable();
+      expect(run).toMatchObject({
+        status: "queued",
+        event: { name: "auto" },
+        deliveryId: hooked.delivery.id,
+      });
+      yield* expectJson(fetch, "POST", `/hooks/${automation.id}`, 400, ErrorBody, { raw: "{nope" });
+      yield* expectJson(fetch, "POST", `/hooks/aut_${"0".repeat(26)}`, 404, ErrorBody, {
+        body: {},
+      });
+      const malformed = yield* expectJson(fetch, "POST", "/hooks/not-an-id", 404, ErrorBody, {
+        body: {},
+      });
+      expect(malformed.code).toBe("AutomationNotFound");
+
+      const listed = yield* expectJson(
+        fetch,
+        "GET",
+        `/api/runs?automationId=${automation.id}&status=queued&limit=5`,
+        200,
+        Schema.Array(Run),
+        admin,
+      );
+      expect(listed.map((entry) => entry.id)).toContain(run.id);
+      for (const query of ["status=bogus", "limit=0", "limit=501", "limit=1.5"]) {
+        yield* expectJson(fetch, "GET", `/api/runs?${query}`, 400, ErrorBody, admin);
+      }
+      yield* expectJson(fetch, "GET", "/api/runs?limit=500", 200, Schema.Array(Run), admin);
+      yield* expectJson(fetch, "GET", `/api/runs/${run.id}/logs?after=-1`, 400, ErrorBody, admin);
+      yield* expectJson(fetch, "GET", "/api/deliveries?limit=501", 400, ErrorBody, admin);
+      yield* expectJson(fetch, "POST", `/api/runs/${run.id}/retry`, 409, ErrorBody, admin);
+
+      const claimed = yield* expectJson(fetch, "POST", "/api/executor/claim", 200, ClaimResponse, {
+        ...executor,
+        body: { workerId: "w1", slots: 1 },
+      });
+      expect(claimed.runs[0]?.run.id).toBe(run.id);
+      const runPath = `/api/executor/runs/${run.id}`;
+      const beat = yield* expectJson(
+        fetch,
+        "POST",
+        `${runPath}/heartbeat`,
+        200,
+        HeartbeatResponse,
+        {
+          ...executor,
+          body: { workerId: "w1", attempt: 1 },
+        },
+      );
+      expect(beat.cancelRequested).toBe(false);
+      for (const lease of [
+        { workerId: "w2", attempt: 1 },
+        { workerId: "w1", attempt: 2 },
+      ]) {
+        const lost = yield* expectJson(fetch, "POST", `${runPath}/heartbeat`, 409, ErrorBody, {
+          ...executor,
+          body: lease,
+        });
+        expect(lost.code).toBe("LeaseLost");
+      }
+      const oversized = yield* expectJson(fetch, "POST", `${runPath}/logs`, 400, ErrorBody, {
+        ...executor,
+        body: {
+          workerId: "w1",
+          attempt: 1,
+          chunks: [{ stream: "stdout", text: "x".repeat(MAX_LOG_CHUNK_CHARS + 1) }],
+        },
+      });
+      expect(oversized.code).toBe("InvalidRequest");
+      const logged = yield* expectJson(fetch, "POST", `${runPath}/logs`, 200, LogsResponse, {
+        ...executor,
+        body: {
+          workerId: "w1",
+          attempt: 1,
+          chunks: [{ stream: "stdout", text: "hola, auto!\n" }],
+        },
+      });
+      expect(logged.lastSeq).toBe(1);
+      const finished = yield* expectJson(fetch, "POST", `${runPath}/finish`, 200, Run, {
+        ...executor,
+        body: { workerId: "w1", attempt: 1, status: "succeeded", exitCode: 0, error: null },
+      });
+      expect(finished.status).toBe("succeeded");
+
+      const page = yield* expectJson(
+        fetch,
+        "GET",
+        `/api/runs/${run.id}/logs?after=0`,
+        200,
+        RunLogPage,
+        admin,
+      );
+      expect(page).toMatchObject({
+        lastSeq: 1,
+        done: true,
+        chunks: [{ seq: 1, text: "hola, auto!\n" }],
+      });
+      const retried = yield* expectJson(
+        fetch,
+        "POST",
+        `/api/runs/${run.id}/retry`,
+        201,
+        Run,
+        admin,
+      );
+      expect(retried).toMatchObject({ status: "queued", event: { name: "auto" } });
+      const cancelled = yield* expectJson(
+        fetch,
+        "POST",
+        `/api/runs/${retried.id}/cancel`,
+        200,
+        Run,
+        admin,
+      );
+      expect(cancelled.status).toBe("cancelled");
+      expect(yield* expectJson(fetch, "GET", `/api/runs/${retried.id}`, 200, Run, admin)).toEqual(
+        cancelled,
+      );
+    }).pipe(Effect.provide(withAuth({ admin: ADMIN, executor: EXECUTOR }))),
+  );
+
+  it.effect(
+    "never returns a secret value outside a claim, and blocks deleting a bound secret",
+    () =>
+      Effect.gen(function* () {
+        const fetch = yield* inProcessApi;
+        const value = "super-secret-value-123";
+        const responses: string[] = [];
+        const record = (method: string, path: string, call: Call = {}) =>
+          send(fetch, method, path, { ...admin, ...call }).pipe(
+            Effect.tap((response) => Effect.sync(() => responses.push(response.text))),
+          );
+
+        const created = decode(
+          Secret,
+          (yield* record("POST", "/api/secrets", { body: { name: "GH_TOKEN", value } })).text,
+        );
+        const automation = decode(
+          Automation,
+          (yield* record("POST", "/api/automations", {
+            body: { name: "bound", repo: "examples/hello-auto", secrets: [{ secret: "GH_TOKEN" }] },
+          })).text,
+        );
+        yield* record("GET", "/api/secrets");
+        const got = decode(Secret, (yield* record("GET", `/api/secrets/${created.id}`)).text);
+        expect(got.usedBy).toEqual([automation.id]);
+        yield* record("PATCH", `/api/secrets/${created.id}`, { body: { description: "GitHub" } });
+        yield* record("GET", `/api/automations/${automation.id}`);
+        yield* record("POST", `/hooks/${automation.id}`, { body: {} });
+        yield* record("GET", "/api/runs");
+        yield* record("GET", "/api/deliveries");
+
+        const inUse = yield* record("DELETE", `/api/secrets/${created.id}`);
+        expect(inUse.status).toBe(409);
+        expect(decode(ErrorBody, inUse.text).code).toBe("SecretInUse");
+        for (const text of responses) expect(text).not.toContain(value);
+
+        yield* expectJson(fetch, "POST", "/api/secrets", 409, ErrorBody, {
+          ...admin,
+          body: { name: "GH_TOKEN", value: "x" },
+        });
+        yield* expectJson(fetch, "POST", "/api/secrets", 400, ErrorBody, {
+          ...admin,
+          body: { name: "lower", value: "x" },
+        });
+
+        const claimed = yield* expectJson(
+          fetch,
+          "POST",
+          "/api/executor/claim",
+          200,
+          ClaimResponse,
+          {
+            ...executor,
+            body: { workerId: "w1", slots: 1 },
+          },
+        );
+        const revealed = claimed.runs[0]?.secrets.map((secret) => ({
+          env: secret.env,
+          value: Redacted.value(secret.value),
+        }));
+        expect(revealed).toEqual([{ env: "GH_TOKEN", value }]);
+      }).pipe(Effect.provide(withAuth({ admin: ADMIN, executor: EXECUTOR }))),
+  );
+
+  it.effect("lists, gets and replays deliveries; a rejected one cannot be replayed", () =>
+    Effect.gen(function* () {
+      const fetch = yield* inProcessApi;
+      yield* expectJson(fetch, "POST", "/api/secrets", 201, Secret, {
+        ...admin,
+        body: { name: "HOOK_TOKEN", value: "letmein" },
+      });
+      const automation = yield* expectJson(fetch, "POST", "/api/automations", 201, Automation, {
+        ...admin,
+        body: {
+          name: "guarded",
+          repo: "examples/hello-auto",
+          dedupe: "none",
+          trigger: { kind: "http", tokenSecret: "HOOK_TOKEN" },
+        },
+      });
+      const rejected = yield* expectJson(fetch, "POST", `/hooks/${automation.id}`, 401, ErrorBody, {
+        body: { n: 1 },
+      });
+      expect(rejected).toEqual({ error: "token required", code: "HookRejected" });
+      const accepted = yield* expectJson(
+        fetch,
+        "POST",
+        `/hooks/${automation.id}?token=letmein`,
+        202,
+        HookResponse,
+        { body: { n: 2 } },
+      );
+
+      const listed = yield* expectJson(
+        fetch,
+        "GET",
+        `/api/deliveries?automationId=${automation.id}`,
+        200,
+        Schema.Array(Delivery),
+        admin,
+      );
+      expect(listed.map((delivery) => delivery.status).sort()).toEqual(["accepted", "rejected"]);
+      const rejectedId = listed.find((delivery) => delivery.status === "rejected")?.id;
+      yield* expectJson(
+        fetch,
+        "POST",
+        `/api/deliveries/${rejectedId}/replay`,
+        409,
+        ErrorBody,
+        admin,
+      );
+
+      const path = `/api/deliveries/${accepted.delivery.id}`;
+      expect(yield* expectJson(fetch, "GET", path, 200, Delivery, admin)).toEqual(
+        accepted.delivery,
+      );
+      const replayed = yield* expectJson(fetch, "POST", `${path}/replay`, 200, Delivery, admin);
+      expect(replayed).toMatchObject({ status: "accepted", body: { n: 2 } });
+      expect(replayed.runId).not.toBe(accepted.run?.id);
+    }).pipe(Effect.provide(withAuth({ admin: ADMIN }))),
   );
 });

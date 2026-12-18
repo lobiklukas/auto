@@ -1,31 +1,28 @@
 /**
- * Layer wiring shared by the Worker platform and the portable tests: the
- * Automations and Runs services over a chosen infrastructure (stores + executor).
+ * Layer wiring shared by every platform and the portable tests: the core
+ * services over the infrastructure a platform provides (stores, the secret
+ * cipher, background execution, the lease length). Tests and the e2e server
+ * use `memoryInfrastructure` (`./memory/index.ts`).
  */
-import type { Layer } from "effect";
-import * as LayerMod from "effect/Layer";
-import { Automations, AutomationsLive } from "./automations.ts";
-import { Executor } from "./executor.ts";
-import { Runs, RunsLive } from "./runs.ts";
-import {
-  type AutomationStore,
-  memoryAutomationStore,
-  memoryRunStore,
-  type RunStore,
-} from "./stores.ts";
+import { Layer } from "effect";
+import { AutomationsLive } from "./automations.ts";
+import type { Background } from "./background.ts";
+import { DeliveriesLive } from "./deliveries.ts";
+import { type RunQueueConfig, RunQueueLive } from "./runQueue.ts";
+import { RunsLive } from "./runs.ts";
+import type { SecretCipher } from "./secretCipher.ts";
+import { SecretsLive } from "./secrets.ts";
+import type { Stores } from "./stores.ts";
+import { TriggerHandlersLive } from "./triggers/index.ts";
 
-export type Infrastructure = AutomationStore | RunStore | Executor;
+export type Infrastructure = Stores | SecretCipher | Background | RunQueueConfig;
 
-/** Automations and Runs over any infrastructure layer, wired once per build. */
-export const appLive = <R>(
-  infrastructure: Layer.Layer<Infrastructure, never, R>,
-): Layer.Layer<Automations | Runs, never, R> =>
-  LayerMod.mergeAll(AutomationsLive, RunsLive.pipe(LayerMod.provide(AutomationsLive))).pipe(
-    LayerMod.provide(infrastructure),
-  );
+const withRuns = RunsLive.pipe(Layer.provideMerge(Layer.mergeAll(AutomationsLive, SecretsLive)));
 
-/** In-memory stores plus the chosen executor layer, for portable tests. */
-export const memoryInfrastructure = (
-  executor: Layer.Layer<Executor>,
-): Layer.Layer<Infrastructure> =>
-  LayerMod.mergeAll(memoryAutomationStore(), memoryRunStore(), executor);
+/** Automations, Secrets, Runs, RunQueue and Deliveries over any infrastructure. */
+export const coreLive = Layer.mergeAll(RunQueueLive, DeliveriesLive).pipe(
+  Layer.provide(TriggerHandlersLive),
+  Layer.provideMerge(withRuns),
+);
+
+export type CoreServices = Layer.Success<typeof coreLive>;
