@@ -1,12 +1,8 @@
 /** Health and the cookie session the UI uses instead of a bearer token. */
-import * as Effect from "effect/Effect";
+import { Effect, Layer, Option, Redacted, Schema } from "effect";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
-import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
-import * as Redacted from "effect/Redacted";
-import * as Schema from "effect/Schema";
 import { constantTimeEqual } from "../core/constantTime.ts";
 import { SessionLogin } from "../domain/Session.ts";
 import { PATTERNS } from "../routes.ts";

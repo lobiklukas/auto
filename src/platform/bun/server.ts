@@ -5,8 +5,7 @@
  * fibers in the server's scope, and a lease-expiry timer. It needs an
  * `HttpServer` and its platform services: Bun's in `main.ts`, Node's in tests.
  */
-import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
+import { Effect, FileSystem, Layer, Option, Path, PlatformError } from "effect";
 import * as Headers from "effect/http/Headers";
 import * as HttpMiddleware from "effect/http/HttpMiddleware";
 import type * as HttpPlatform from "effect/http/HttpPlatform";
@@ -16,10 +15,6 @@ import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerRespondable from "effect/http/HttpServerRespondable";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as HttpStaticServer from "effect/http/HttpStaticServer";
-import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
-import * as Path from "effect/Path";
-import type { PlatformError } from "effect/PlatformError";
 import { apiRoutes } from "../../api.ts";
 import { coreLive } from "../../core/app.ts";
 import { scopedBackground } from "../../core/background.ts";
@@ -123,7 +118,7 @@ export const selfHostedServer = (
   options: SelfHostedOptions,
 ): Layer.Layer<
   never,
-  SqliteOpenFailed | MigrationFailed | PlatformError,
+  SqliteOpenFailed | MigrationFailed | PlatformError.PlatformError,
   HttpServer.HttpServer | HttpPlatform.HttpPlatform | FileSystem.FileSystem | Path.Path
 > => {
   const { config } = options;

@@ -5,15 +5,9 @@
  */
 import { NodeServices } from "@effect/platform-node";
 import { describe, expect, it } from "@effect/vitest";
-import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
+import { Effect, FileSystem, Path, Ref, Schedule, Schema, Stream } from "effect";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
-import * as Path from "effect/Path";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
-import * as Ref from "effect/Ref";
-import * as Schedule from "effect/Schedule";
-import * as Schema from "effect/Schema";
-import * as Stream from "effect/Stream";
 import * as net from "node:net";
 import { fileURLToPath } from "node:url";
 import { TEST_SECRET_KEY } from "../src/core/testing.ts";

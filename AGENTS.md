@@ -41,7 +41,8 @@ To set up, run or debug a workflow or automation, use the `auto` CLI: `.pi/skill
 
 ## Effect rules
 
-- Import modules directly (`import * as Effect from "effect/Effect"`).
+- Import core modules from the `effect` barrel (`import { Effect, Layer, Schema } from "effect"`); import
+  sub-packages by path (`effect/http/HttpRouter`, `effect/ui`, `effect/cli`, `effect/process`, `effect/testing`).
 - Decode untrusted input (HTTP bodies, config files, responses, storage rows) with Schema.
 - Model expected failures with `Schema.TaggedError`; map them to HTTP responses in `src/http/respond.ts`.
 - Services describe capabilities; layers build implementations. Read configuration at the edges.

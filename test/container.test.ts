@@ -11,11 +11,7 @@
  */
 import { NodeServices } from "@effect/platform-node";
 import { describe, expect, it } from "@effect/vitest";
-import * as Clock from "effect/Clock";
-import * as Duration from "effect/Duration";
-import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
-import * as Path from "effect/Path";
+import { Clock, Duration, Effect, FileSystem, Path } from "effect";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { mintRunId } from "../src/core/ids.ts";

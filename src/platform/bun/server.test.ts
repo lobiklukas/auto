@@ -6,20 +6,20 @@ import {
   Effect,
   Exit,
   Fiber,
+  FileSystem,
   Layer,
   Logger,
   Option,
+  Path,
   Redacted,
-  References,
   Ref,
+  References,
   Schema,
   Scope,
 } from "effect";
-import * as FileSystem from "effect/FileSystem";
 import * as HttpBody from "effect/http/HttpBody";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
-import * as Path from "effect/Path";
 import { Automations } from "../../core/automations.ts";
 import { Background } from "../../core/background.ts";
 import { DEFAULT_LEASE_MS } from "../../core/runQueue.ts";

@@ -3,8 +3,7 @@
  * object, for a workflow that wants them decoded. Optional: the env contract
  * works without the SDK.
  */
-import * as Result from "effect/Result";
-import * as Schema from "effect/Schema";
+import { Result, Schema } from "effect";
 import { Runtime } from "./runtime.ts";
 
 const NonEmpty = Schema.NonEmptyString;

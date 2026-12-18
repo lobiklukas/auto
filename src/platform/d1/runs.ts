@@ -3,8 +3,7 @@
  * which D1 runs as a transaction), so two workers never claim the same run and
  * a lost lease is settled exactly once.
  */
-import * as Effect from "effect/Effect";
-import * as Schema from "effect/Schema";
+import { Effect, Schema } from "effect";
 import {
   byQueueOrder,
   type ClaimedRow,

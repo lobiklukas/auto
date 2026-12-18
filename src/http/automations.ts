@@ -1,8 +1,6 @@
 /** Automation CRUD routes, and an operator's manual run of one. */
-import * as Effect from "effect/Effect";
+import { Effect, Layer, Schema } from "effect";
 import * as HttpRouter from "effect/http/HttpRouter";
-import * as Layer from "effect/Layer";
-import * as Schema from "effect/Schema";
 import { Automations } from "../core/automations.ts";
 import { Deliveries } from "../core/deliveries.ts";
 import { Automation, AutomationInput, AutomationPatch } from "../domain/Automation.ts";

@@ -4,8 +4,7 @@
  */
 import { NodeServices } from "@effect/platform-node";
 import { describe, expect, it } from "@effect/vitest";
-import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
+import { Effect, FileSystem } from "effect";
 import { fileURLToPath } from "node:url";
 
 /** Caddy-only: Cloudflare sets HSTS for the zone. */

@@ -5,12 +5,9 @@
  * line of output. No Worker, D1, Alchemy or Bun executor runs.
  */
 import type { Page, Route } from "@playwright/test";
-import * as Effect from "effect/Effect";
+import { Effect, Layer, Redacted, Schedule } from "effect";
 import * as HttpRouter from "effect/http/HttpRouter";
-import * as Layer from "effect/Layer";
-import * as Redacted from "effect/Redacted";
 import * as ManagedRuntime from "effect/ManagedRuntime";
-import * as Schedule from "effect/Schedule";
 import { apiRoutes } from "../src/api.ts";
 import { coreLive } from "../src/core/app.ts";
 import { memoryInfrastructure } from "../src/core/memory/index.ts";

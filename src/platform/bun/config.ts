@@ -3,7 +3,7 @@
  * server settings plus where it listens, where the SQLite file lives, and the
  * public URL it is reached at.
  */
-import * as Config from "effect/Config";
+import { Config } from "effect";
 import { ServerConfig } from "../serverConfig.ts";
 
 const DEFAULT_PORT = 8080;

@@ -1,4 +1,4 @@
-import * as Schema from "effect/Schema";
+import { Schema } from "effect";
 
 /**
  * Where a workflow runs. The author always declares this: the platform never

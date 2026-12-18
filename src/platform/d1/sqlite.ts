@@ -4,8 +4,7 @@
  * D1, a batch is one transaction and booleans bind as 0/1. The connection is
  * synchronous, so a statement or a batch never interleaves with another one.
  */
-import * as Effect from "effect/Effect";
-import * as Schema from "effect/Schema";
+import { Effect, Schema } from "effect";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { messageOf } from "../../core/errorMessage.ts";
 import type { D1Client, D1Statement } from "./query.ts";

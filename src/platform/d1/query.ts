@@ -1,6 +1,5 @@
 /** Shared D1 plumbing: run a statement as an Effect and decode its rows with Schema. */
-import * as Effect from "effect/Effect";
-import * as Schema from "effect/Schema";
+import { Effect, Schema } from "effect";
 import { messageOf } from "../../core/errorMessage.ts";
 
 /**

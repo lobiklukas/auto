@@ -4,10 +4,7 @@
  * transaction with the `auto_migrations` row that records it, so a boot that
  * fails midway leaves the database at its last whole migration.
  */
-import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
-import * as Path from "effect/Path";
-import * as Schema from "effect/Schema";
+import { Effect, FileSystem, Path, Schema } from "effect";
 import type { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { messageOf } from "../../core/errorMessage.ts";
