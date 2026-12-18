@@ -31,7 +31,10 @@ const login = publicRoute(
       return yield* new Unauthorized({ message: "invalid admin token" });
     }
     const request = yield* HttpServerRequest.HttpServerRequest;
-    const secure = new URL(request.url, "http://auto.invalid").protocol === "https:";
+    const secure = Option.exists(
+      HttpServerRequest.toURL(request),
+      (url) => url.protocol === "https:",
+    );
     return (yield* ok).pipe(
       HttpServerResponse.setCookieUnsafe(SESSION_COOKIE, Redacted.value(admin.value.session), {
         httpOnly: true,
