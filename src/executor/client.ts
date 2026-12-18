@@ -90,12 +90,14 @@ export const ExecutorClientLive: Layer.Layer<
     const statusFailure = (path: string, response: HttpClientResponse.HttpClientResponse) =>
       response.json.pipe(
         Effect.flatMap(Schema.decodeUnknownEffect(ErrorBody)),
-        Effect.match({
-          onFailure: () => failure(`${path}: HTTP ${response.status}`, response.status),
+        Effect.matchEffect({
+          onFailure: () =>
+            Effect.fail(failure(`${path}: HTTP ${response.status}`, response.status)),
           onSuccess: (body) =>
-            failure(`${path}: HTTP ${response.status}: ${body.error}`, response.status),
+            Effect.fail(
+              failure(`${path}: HTTP ${response.status}: ${body.error}`, response.status),
+            ),
         }),
-        Effect.flatMap(Effect.fail),
       );
 
     /**

@@ -49,15 +49,15 @@ export interface ApiClientService {
   ) => Effect.Effect<HookResponse, ApiError>;
 }
 
-/** An error status answered with the API's `{ error }` message; anything else with its own. */
-const toApiError = (
+/** Fails with the API's `{ error }` message for an error status; with the error's own message otherwise. */
+const failWithApiError = (
   error: HttpClientError.HttpClientError | HttpBody.HttpBodyError | Schema.SchemaError,
-): Effect.Effect<ApiError> => {
+): Effect.Effect<never, ApiError> => {
   switch (error._tag) {
     case "SchemaError":
-      return Effect.succeed(new ApiError({ message: `unexpected response: ${error.message}` }));
+      return Effect.fail(new ApiError({ message: `unexpected response: ${error.message}` }));
     case "HttpBodyError":
-      return Effect.succeed(
+      return Effect.fail(
         new ApiError({
           message:
             error.reason._tag === "SchemaError"
@@ -68,13 +68,16 @@ const toApiError = (
     case "HttpClientError": {
       const reason = error.reason;
       if (reason._tag !== "StatusCodeError") {
-        return Effect.succeed(new ApiError({ message: error.message }));
+        return Effect.fail(new ApiError({ message: error.message }));
       }
       return HttpClientResponse.schemaBodyJson(ErrorResponse)(reason.response).pipe(
-        Effect.map((body) => new ApiError({ message: body.error })),
-        Effect.orElseSucceed(
-          () => new ApiError({ message: `request failed with status ${reason.response.status}` }),
-        ),
+        Effect.matchEffect({
+          onFailure: () =>
+            Effect.fail(
+              new ApiError({ message: `request failed with status ${reason.response.status}` }),
+            ),
+          onSuccess: (body) => Effect.fail(new ApiError({ message: body.error })),
+        }),
       );
     }
   }
@@ -94,7 +97,7 @@ const make = Effect.gen(function* () {
     request.pipe(
       Effect.flatMap(http.execute),
       Effect.flatMap(HttpClientResponse.schemaBodyJson(schema)),
-      Effect.catch((error) => Effect.flip(toApiError(error))),
+      Effect.catch(failWithApiError),
       Effect.timeoutOrElse({
         duration: REQUEST_TIMEOUT,
         orElse: () =>
