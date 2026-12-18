@@ -227,10 +227,9 @@ describe("RunQueue", () => {
       const run = yield* runsService.get(runId);
       expect(run.status).toBe("failed");
       expect(run.error).toBe("secret no longer exists: GH_TOKEN");
+      // A reason the server decides goes in the run's error only.
       const page = yield* runsService.logs(runId, {});
-      expect(page.chunks.map((chunk) => [chunk.stream, chunk.text])).toEqual([
-        ["system", "secret no longer exists: GH_TOKEN\n"],
-      ]);
+      expect(page.chunks).toEqual([]);
       expect(page.done).toBe(true);
     }).pipe(Effect.provide(testCore())),
   );

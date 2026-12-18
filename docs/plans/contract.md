@@ -123,8 +123,8 @@ RunLogChunk = { runId, seq: number (1..), stream: "stdout" | "stderr" | "system"
 ```
 
 `stdout`/`stderr` are no longer columns on the run: logs are chunks in `run_logs(run_id, seq, stream, text, at)`.
-`system` chunks are the executor's own lines (clone, setup, attempt restarts), and the server's reason when a
-claimed run cannot start.
+`system` chunks are the executor's own lines (clone, setup, config errors, attempt restarts). A terminal reason the
+server decides (a claimed run that cannot start, an expired lease) goes in the run's `error` only, never in its logs.
 
 ### Lifecycle
 
@@ -147,6 +147,8 @@ cancelled            │                              └▶ cancelled if cancel
 - **Deleting an automation** cancels its queued runs in the same transaction, and a run is only queued while its
   automation exists, so a run of a deleted automation is never claimed. Its running runs go on; if their worker is
   lost they are cancelled, not requeued.
+- A claimed run that cannot start (a bound secret no longer exists or cannot be read) is finished `failed` in the
+  claim, with the reason in its `error`.
 - A lease that expires records its reason in the run's `error` (no log line), so a log reader that sees `done` has
   every line.
 

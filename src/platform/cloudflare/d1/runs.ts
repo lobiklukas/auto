@@ -17,7 +17,6 @@ import { type Run, Run as RunSchema, RunStorageError } from "../../../domain/Run
 import { AUTOMATION_COLUMNS, AutomationRow } from "./automations.ts";
 import { HELD_UNDER_LEASE } from "./lease.ts";
 import { type D1Client, d1Query, placeholders } from "./query.ts";
-import { appendStatements } from "./runLogs.ts";
 
 const COLUMNS =
   "id, automation_id AS automationId, delivery_id AS deliveryId, status, event, dedupe_key AS dedupeKey, attempt, max_attempts AS maxAttempts, cancel_requested AS cancelRequested, worker_id AS workerId, lease_expires_at AS leaseExpiresAt, exit_code AS exitCode, error, queued_at AS queuedAt, started_at AS startedAt, finished_at AS finishedAt";
@@ -163,27 +162,23 @@ export const makeD1RunStore = (raw: D1Client): RunStoreShape => {
         ),
       );
     }),
-    // The last log line goes first in the batch: it is appended only while the lease is held.
     finish: Effect.fn("D1RunStore.finish")(function* ({
       status,
       exitCode,
       error,
       finishedAt,
-      systemLine,
       ...lease
     }) {
-      const update = raw
-        .prepare(
-          `UPDATE runs SET status = ?4, exit_code = ?5, error = ?6, finished_at = ?7, lease_expires_at = NULL
-           WHERE ${HELD_UNDER_LEASE} RETURNING ${COLUMNS}`,
-        )
-        .bind(lease.id, lease.workerId, lease.attempt, status, exitCode, error, finishedAt);
-      if (systemLine === undefined) return yield* decodeFirst(yield* query.all(update));
-      const append = yield* appendStatements(raw, query, lease, [
-        { stream: "system", text: systemLine, at: finishedAt },
-      ]);
-      const results = yield* query.batch([...append, update]);
-      return yield* decodeFirst(results.at(-1));
+      return yield* decodeFirst(
+        yield* query.all(
+          raw
+            .prepare(
+              `UPDATE runs SET status = ?4, exit_code = ?5, error = ?6, finished_at = ?7, lease_expires_at = NULL
+               WHERE ${HELD_UNDER_LEASE} RETURNING ${COLUMNS}`,
+            )
+            .bind(lease.id, lease.workerId, lease.attempt, status, exitCode, error, finishedAt),
+        ),
+      );
     }),
     cancel: Effect.fn("D1RunStore.cancel")(function* ({ id, finishedAt }) {
       return yield* decodeFirst(

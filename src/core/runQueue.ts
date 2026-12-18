@@ -3,7 +3,7 @@
  * their automation and decrypted secrets), keep the lease alive, append logs
  * and finish. Expired leases are settled lazily on every claim.
  */
-import { Context, Effect, Layer } from "effect";
+import { Context, Effect, Layer, Result, Schema } from "effect";
 import { type Automation, bindingEnv } from "../domain/Automation.ts";
 import type {
   ClaimedRun,
@@ -47,6 +47,11 @@ export type RunQueueShape = {
 
 export class RunQueue extends Context.Service<RunQueue, RunQueueShape>()("auto/RunQueue") {}
 
+/** Why a claimed run cannot start; the claim fails the run with it and never returns it. */
+class RunCannotStart extends Schema.TaggedError<RunCannotStart>()("RunCannotStart", {
+  reason: Schema.String,
+}) {}
+
 /** Every secret name the rows' automations bind, once. */
 const bindingNames = (
   rows: ReadonlyArray<{ readonly automation: Automation }>,
@@ -76,11 +81,11 @@ const make = Effect.gen(function* () {
     return yield* store.expireLeases(yield* nowIso);
   });
 
-  /** Fails a claimed run that cannot start; the reason is its last log line, written in the same step. */
+  /** Fails a claimed run that cannot start, with the reason as its error. */
   const failClaimed = Effect.fn("RunQueue.failClaimed")(function* (
     workerId: string,
     run: Run,
-    error: string,
+    { reason }: RunCannotStart,
   ) {
     yield* store.finish({
       id: run.id,
@@ -88,34 +93,37 @@ const make = Effect.gen(function* () {
       attempt: run.attempt,
       status: "failed",
       exitCode: null,
-      error,
+      error: reason,
       finishedAt: yield* nowIso,
-      systemLine: `${error}\n`,
     });
   });
 
   /**
-   * The claimed run with its secret values, from the values `revealed` once
-   * for the whole claim; fails with why the run cannot start.
+   * The claimed run with its secret values, taken from the values `revealed`
+   * once for the whole claim; fails with why the run cannot start.
    */
   const prepare = Effect.fn("RunQueue.prepare")(function* (
     { run, automation }: ClaimedRow,
-    revealed: Effect.Effect<ReadonlyMap<string, SecretValue>, SecretStorageError>,
+    revealed: Result.Result<ReadonlyMap<string, SecretValue>, SecretStorageError>,
   ) {
     const bound: ResolvedSecret[] = [];
     const missing = new Set<string>();
     if (automation.secrets.length > 0) {
-      const values = yield* revealed.pipe(
-        Effect.mapError((error) => `could not prepare the run: ${error.message}`),
-      );
+      if (Result.isFailure(revealed)) {
+        return yield* new RunCannotStart({
+          reason: `could not prepare the run: ${revealed.failure.message}`,
+        });
+      }
       for (const binding of automation.secrets) {
-        const value = values.get(binding.secret);
+        const value = revealed.success.get(binding.secret);
         if (value === undefined) missing.add(binding.secret);
         else bound.push({ env: bindingEnv(binding), value });
       }
     }
     if (missing.size > 0) {
-      return yield* Effect.fail(`secret no longer exists: ${[...missing].join(", ")}`);
+      return yield* new RunCannotStart({
+        reason: `secret no longer exists: ${[...missing].join(", ")}`,
+      });
     }
     const claimed: ClaimedRun = {
       run,
@@ -139,16 +147,16 @@ const make = Effect.gen(function* () {
       now: yield* nowIso,
       leaseExpiresAt: yield* isoAfter(leaseMs),
     });
-    // One read of every bound secret, made by the first run that needs it. A
-    // secret that cannot be read fails every run of this claim that binds one.
-    const revealed = yield* Effect.cached(secrets.reveal(bindingNames(rows)));
+    // One read of every bound secret (none when no run binds one). A secret
+    // that cannot be read fails every run of this claim that binds one.
+    const revealed = yield* Effect.result(secrets.reveal(bindingNames(rows)));
     // A run that cannot start is failed, so it does not hold a slot until its
     // lease ends. If even that cannot be stored, the run keeps its lease and is
     // settled when it expires.
     const started = yield* Effect.forEach(rows, (row) =>
       prepare(row, revealed).pipe(
-        Effect.catch((reason) =>
-          failClaimed(input.workerId, row.run, reason).pipe(
+        Effect.catchTag("RunCannotStart", (cannotStart) =>
+          failClaimed(input.workerId, row.run, cannotStart).pipe(
             Effect.catch((error) =>
               Effect.logWarning(
                 `could not fail the claimed run ${row.run.id}; it is settled when its lease expires: ${error.message}`,

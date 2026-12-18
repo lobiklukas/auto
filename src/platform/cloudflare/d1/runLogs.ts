@@ -58,11 +58,8 @@ const appendGroups = (
   return groups;
 };
 
-/**
- * The statements that append `chunks` under `lease`, usually one; run them in
- * one batch (a transaction) with whatever depends on them.
- */
-export const appendStatements = Effect.fn("D1RunLogStore.appendStatements")(function* <E>(
+/** The statements that append `chunks` under `lease`, usually one. */
+const appendStatements = Effect.fn("D1RunLogStore.appendStatements")(function* <E>(
   raw: D1Client,
   query: D1Query<E>,
   lease: LeaseInput,

@@ -2,8 +2,7 @@
  * Storage contracts. Memory adapters live in `./memory/`; the platform provides
  * durable ones, and `storeContract` (`./testing.ts`) holds every adapter to
  * the same behavior. `AutomationStore.remove`, `RunStore.enqueue`,
- * `claim`, `cancel`, `expireLeases`, `finish` (with its last log line) and
- * `RunLogStore.append` are store operations because each must be atomic (one
+ * `claim`, `cancel`, `expireLeases`, `finish` and `RunLogStore.append` are store operations because each must be atomic (one
  * SQL statement or batch).
  */
 import { Context, type Effect, Schema } from "effect";
@@ -133,8 +132,6 @@ export type FinishInput = LeaseInput & {
   readonly exitCode: number | null;
   readonly error: string | null;
   readonly finishedAt: string;
-  /** A last `system` log line (at `finishedAt`), appended in the same step as the finish. */
-  readonly systemLine?: string;
 };
 
 export type ExpiredLeases = {

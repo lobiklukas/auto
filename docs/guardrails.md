@@ -4,11 +4,12 @@
 - Decode untrusted input with Schema (HTTP bodies, `auto.config.ts`, executor responses, D1 rows).
 - Expected failures are typed (`Schema.TaggedError`) and mapped to HTTP status codes in
   `src/http/respond.ts`; every error body is `{ error, code }`.
-- Every hook request is recorded as a delivery, whatever its outcome; a run that cannot start (deleted
-  automation, missing secret, bad config) finishes `failed` with the reason in its logs.
+- Every hook request is recorded as a delivery, whatever its outcome. A run that cannot start finishes
+  `failed`: a reason the server decides (missing or unreadable secret) goes in the run's `error` only; a
+  reason the worker finds (clone, bad config) also goes in its logs as a `system` line.
 - Secret values never leave the server except in a claim, and the worker masks them in every log chunk.
 - Run state changes that race (automation delete, enqueue with dedupe, claim, cancel, lease expiry, log
-  append, finish with its last log line) are single store operations, and every lease-guarded write
+  append, finish) are single store operations, and every lease-guarded write
   matches the run's worker and attempt.
 - Secret references are checked, not enforced: deleting a secret (`usedBy` check, then delete) can race
   an automation create/patch that binds it. That is tolerated because a claim resolves secrets again

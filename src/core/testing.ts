@@ -301,7 +301,7 @@ export const storeContract = (name: string, stores: Layer.Layer<Stores>): void =
         } as const;
         expect(yield* store.heartbeat({ ...first, leaseExpiresAt: at(200) })).toBeUndefined();
         expect(yield* logs.append({ ...first, chunks: line })).toBeUndefined();
-        expect(yield* store.finish({ ...first, ...outcome, systemLine: "old\n" })).toBeUndefined();
+        expect(yield* store.finish({ ...first, ...outcome })).toBeUndefined();
         expect(yield* logs.lastSeq(run.id)).toBe(0);
         expect(yield* store.get(run.id)).toMatchObject({ status: "running", attempt: 2 });
 
@@ -311,38 +311,6 @@ export const storeContract = (name: string, stores: Layer.Layer<Stores>): void =
         expect(yield* store.finish({ ...second, ...outcome })).toMatchObject({
           status: "succeeded",
         });
-      }).pipe(Effect.provide(stores)),
-    );
-
-    it.effect("finish appends its system line in the same step, only under the lease", () =>
-      Effect.gen(function* () {
-        const automation = testAutomation(1);
-        const run = testRun(1, automation, 1);
-        const store = yield* seed([automation], [run]);
-        const logs = yield* RunLogStore;
-        yield* claim("w1", 1, 10);
-        const lease = { id: run.id, workerId: "w1", attempt: 1 };
-        yield* logs.append({ ...lease, chunks: [{ stream: "stdout", text: "out\n", at: at(11) }] });
-        const failure = {
-          ...lease,
-          status: "failed",
-          exitCode: null,
-          error: "secret no longer exists: X",
-          finishedAt: at(12),
-          systemLine: "secret no longer exists: X\n",
-        } as const;
-
-        expect(yield* store.finish({ ...failure, workerId: "w2" })).toBeUndefined();
-        expect(yield* logs.lastSeq(run.id)).toBe(1);
-        expect(yield* store.finish(failure)).toMatchObject({
-          status: "failed",
-          error: "secret no longer exists: X",
-        });
-        const page = yield* logs.list(run.id, { after: 0, limit: 10 });
-        expect(page.map((chunk) => [chunk.seq, chunk.stream, chunk.text, chunk.at])).toEqual([
-          [1, "stdout", "out\n", at(11)],
-          [2, "system", "secret no longer exists: X\n", at(12)],
-        ]);
       }).pipe(Effect.provide(stores)),
     );
 

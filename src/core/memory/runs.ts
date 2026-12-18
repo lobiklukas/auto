@@ -10,7 +10,7 @@ import {
   LOST_WHILE_CANCELLING,
   RunStore,
 } from "../stores.ts";
-import { appendChunks, holdsLease, MemoryTables, type Tables } from "./tables.ts";
+import { holdsLease, MemoryTables, type Tables } from "./tables.ts";
 
 /**
  * The claim rule over plain values (the D1 adapter states it in SQL): FIFO
@@ -157,32 +157,12 @@ export const memoryRunStore: Layer.Layer<RunStore, never, MemoryTables> = Layer.
         modifyRun(lease.id, (run) =>
           holdsLease(run, lease) ? { ...run, leaseExpiresAt } : undefined,
         ),
-      finish: ({ status, exitCode, error, finishedAt, systemLine, ...lease }) =>
-        Ref.modify(tables, (current): [Run | undefined, Tables] => {
-          const run = current.runs.get(lease.id);
-          if (!holdsLease(run, lease)) return [undefined, current];
-          const finished: Run = {
-            ...run,
-            status,
-            exitCode,
-            error,
-            finishedAt,
-            leaseExpiresAt: null,
-          };
-          const logs =
-            systemLine === undefined
-              ? current.logs
-              : new Map(current.logs).set(
-                  run.id,
-                  appendChunks(current, run.id, [
-                    { stream: "system", text: systemLine, at: finishedAt },
-                  ]),
-                );
-          return [
-            finished,
-            { ...current, runs: new Map(current.runs).set(run.id, finished), logs },
-          ];
-        }),
+      finish: ({ status, exitCode, error, finishedAt, ...lease }) =>
+        modifyRun(lease.id, (run) =>
+          holdsLease(run, lease)
+            ? { ...run, status, exitCode, error, finishedAt, leaseExpiresAt: null }
+            : undefined,
+        ),
       cancel: ({ id, finishedAt }) =>
         modifyRun(id, (run) => {
           switch (run.status) {
