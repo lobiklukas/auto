@@ -41,6 +41,10 @@ run = "bun run test:e2e:install"
 [tasks.build]
 run = "bun run build"
 
+[tasks."cli:build"]
+description = "Compile the auto CLI into one binary at dist/auto"
+run = "bun run cli:build"
+
 [tasks.dev]
 run = "bun run dev"
 
