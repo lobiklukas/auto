@@ -477,14 +477,18 @@ export const runStoreContract = (
       }).pipe(Effect.provide(stores)),
     );
 
-    it.effect("appends a full request of chunks in order", () =>
+    it.effect("appends a full request of large chunks in order", () =>
       Effect.gen(function* () {
         const automation = testAutomation(1);
         const run = testRun(1, automation, 1);
         yield* seed([automation], [run]);
         yield* claim("w1", 1, 10);
         const logs = yield* RunLogStore;
-        const texts = Array.from({ length: MAX_LOG_CHUNKS_PER_REQUEST }, (_, n) => `line ${n}\n`);
+        // 600 KB of text in all, more than one D1 statement binds.
+        const texts = Array.from(
+          { length: MAX_LOG_CHUNKS_PER_REQUEST },
+          (_, n) => `line ${n} ${"x".repeat(600)}\n`,
+        );
         const chunks = texts.map((text) => ({ stream: "stdout", text, at: at(11) }) as const);
         const lease = { id: run.id, workerId: "w1", attempt: 1 };
         expect(yield* logs.append({ ...lease, chunks })).toBe(MAX_LOG_CHUNKS_PER_REQUEST);

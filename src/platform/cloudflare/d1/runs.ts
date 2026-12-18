@@ -16,7 +16,7 @@ import {
 import { type Run, Run as RunSchema, RunStorageError } from "../../../domain/Run.ts";
 import { AUTOMATION_COLUMNS, AutomationRow } from "./automations.ts";
 import { type D1Client, d1Query, placeholders } from "./query.ts";
-import { appendStatement, HELD_UNDER_LEASE } from "./runLogs.ts";
+import { appendStatements, HELD_UNDER_LEASE } from "./runLogs.ts";
 
 const COLUMNS =
   "id, automation_id AS automationId, delivery_id AS deliveryId, status, event, dedupe_key AS dedupeKey, attempt, max_attempts AS maxAttempts, cancel_requested AS cancelRequested, worker_id AS workerId, lease_expires_at AS leaseExpiresAt, exit_code AS exitCode, error, queued_at AS queuedAt, started_at AS startedAt, finished_at AS finishedAt";
@@ -178,11 +178,11 @@ export const makeD1RunStore = (raw: D1Client): RunStoreShape => {
         )
         .bind(lease.id, lease.workerId, lease.attempt, status, exitCode, error, finishedAt);
       if (systemLine === undefined) return yield* decodeFirst(yield* query.all(update));
-      const append = yield* appendStatement(raw, query, lease, [
+      const append = yield* appendStatements(raw, query, lease, [
         { stream: "system", text: systemLine, at: finishedAt },
       ]);
-      const [, finished] = yield* query.batch([append, update]);
-      return yield* decodeFirst(finished);
+      const results = yield* query.batch([...append, update]);
+      return yield* decodeFirst(results.at(-1));
     }),
     cancel: Effect.fn("D1RunStore.cancel")(function* ({ id, finishedAt }) {
       return yield* decodeFirst(

@@ -34,18 +34,51 @@ SELECT ?1, base.seq + j.key + 1, json_extract(j.value, '$.stream'), json_extract
 FROM json_each(?4) AS j, (SELECT COALESCE(MAX(seq), 0) AS seq FROM run_logs WHERE run_id = ?1) AS base
 WHERE ${LEASE_HELD}`;
 
-/** The statement that appends `chunks` under `lease`; run it in a batch with what depends on it. */
-export const appendStatement = Effect.fn("D1RunLogStore.appendStatement")(function* <E>(
+/**
+ * The text one `APPEND` binds at most. D1 caps a bound string at 2 MB; even
+ * fully escaped (6 chars per char) or non-ASCII (3 bytes per char) text this
+ * size stays under it.
+ */
+const MAX_APPEND_TEXT_CHARS = 256_000;
+
+/** `chunks` in order, split so no group's text exceeds `MAX_APPEND_TEXT_CHARS` (a larger chunk is alone). */
+const appendGroups = (
+  chunks: ReadonlyArray<LogChunkRecord>,
+): ReadonlyArray<ReadonlyArray<LogChunkRecord>> => {
+  const groups: Array<Array<LogChunkRecord>> = [];
+  let size = 0;
+  for (const chunk of chunks) {
+    const current = groups.at(-1);
+    if (current === undefined || size + chunk.text.length > MAX_APPEND_TEXT_CHARS) {
+      groups.push([chunk]);
+      size = chunk.text.length;
+    } else {
+      current.push(chunk);
+      size += chunk.text.length;
+    }
+  }
+  return groups;
+};
+
+/**
+ * The statements that append `chunks` under `lease`, usually one; run them in
+ * one batch (a transaction) with whatever depends on them.
+ */
+export const appendStatements = Effect.fn("D1RunLogStore.appendStatements")(function* <E>(
   raw: D1Client,
   query: D1Query<E>,
   lease: LeaseInput,
   chunks: ReadonlyArray<LogChunkRecord>,
 ) {
-  const encoded = yield* query.encode(StoredChunks, chunks);
-  const statement: D1Statement = raw
-    .prepare(APPEND)
-    .bind(lease.id, lease.workerId, lease.attempt, encoded);
-  return statement;
+  return yield* Effect.forEach(appendGroups(chunks), (group) =>
+    query
+      .encode(StoredChunks, group)
+      .pipe(
+        Effect.map((encoded): D1Statement =>
+          raw.prepare(APPEND).bind(lease.id, lease.workerId, lease.attempt, encoded),
+        ),
+      ),
+  );
 });
 
 export const makeD1RunLogStore = (raw: D1Client): RunLogStoreShape => {
@@ -54,15 +87,15 @@ export const makeD1RunLogStore = (raw: D1Client): RunLogStoreShape => {
   return RunLogStore.of({
     // One batch is one transaction: the append and the read of its result see the same lease.
     append: Effect.fn("D1RunLogStore.append")(function* ({ chunks, ...lease }) {
-      const [, result = []] = yield* query.batch([
-        yield* appendStatement(raw, query, lease, chunks),
+      const results = yield* query.batch([
+        ...(yield* appendStatements(raw, query, lease, chunks)),
         raw
           .prepare(
             `SELECT COALESCE(MAX(seq), 0) AS lastSeq, ${LEASE_HELD} AS owned FROM run_logs WHERE run_id = ?1`,
           )
           .bind(lease.id, lease.workerId, lease.attempt),
       ]);
-      const row = yield* query.decode(Appended, result[0]);
+      const row = yield* query.decode(Appended, results.at(-1)?.[0]);
       return row.owned ? row.lastSeq : undefined;
     }),
     list: Effect.fn("D1RunLogStore.list")(function* (runId, { after, limit }) {
