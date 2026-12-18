@@ -19,8 +19,9 @@ import {
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServer from "effect/http/HttpServer";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
-import { createServer, type ServerResponse } from "node:http";
+import { createServer } from "node:http";
 import { fileURLToPath } from "node:url";
 import { apiRoutes } from "../src/api.ts";
 import { ErrorOutput, jsonLinesOf, jsonOf, type CliResult } from "../src/cli/testing.ts";
@@ -124,40 +125,28 @@ const SENTRY_ANSWERS = new Map<string, unknown>([
   [`/api/0/issues/${WARNING_ISSUE_ID}/events/latest/`, sentryLatestEvent("warning")],
 ]);
 
-const answer = (response: ServerResponse, status: number, body: unknown): void => {
-  response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
-};
+/** A stand-in for Sentry's API: each known path's answer, for the template's token only. */
+const stubSentryRoutes = HttpRouter.add("GET", "*", (request) => {
+  const body =
+    request.headers["authorization"] === "Bearer sntrys_token"
+      ? SENTRY_ANSWERS.get(request.url)
+      : undefined;
+  return Effect.succeed(
+    body === undefined
+      ? HttpServerResponse.jsonUnsafe(
+          { detail: "The requested resource does not exist" },
+          { status: 404 },
+        )
+      : HttpServerResponse.jsonUnsafe(body),
+  );
+});
 
-/** A stand-in for Sentry's API on a free port, closed with the scope; its base URL. */
-const stubSentryApi = Effect.acquireRelease(
-  Effect.callback<ReturnType<typeof createServer>>((resume) => {
-    const server = createServer((request, response) => {
-      const body =
-        request.headers.authorization === "Bearer sntrys_token"
-          ? SENTRY_ANSWERS.get(request.url ?? "")
-          : undefined;
-      if (body === undefined) {
-        answer(response, 404, { detail: "The requested resource does not exist" });
-      } else {
-        answer(response, 200, body);
-      }
-    });
-    server.listen(0, "127.0.0.1", () => {
-      resume(Effect.succeed(server));
-    });
-  }),
-  (server) =>
-    Effect.callback<void>((resume) => {
-      server.close(() => resume(Effect.void));
-    }),
-).pipe(
-  Effect.flatMap((server) => {
-    const address = server.address();
-    return typeof address === "object" && address !== null
-      ? Effect.succeed(`http://127.0.0.1:${address.port}`)
-      : Effect.die(new Error("the stub Sentry API has no port"));
-  }),
-);
+/** The stub Sentry API on a free port, closed with the scope; its base URL. */
+const stubSentryApi = Layer.build(
+  HttpRouter.serve(stubSentryRoutes, { disableLogger: true, disableListenLog: true }).pipe(
+    Layer.provideMerge(NodeHttpServer.layer(createServer, { port: 0, host: "127.0.0.1" })),
+  ),
+).pipe(Effect.flatMap((context) => serverUrl.pipe(Effect.provide(context))));
 
 /** The longest one `auto` process may take; a hung one fails the test with its command. */
 const CLI_TIMEOUT = Duration.seconds(30);
