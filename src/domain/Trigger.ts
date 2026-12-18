@@ -40,6 +40,8 @@ export const SentryFilters = Schema.Struct({
 });
 export type SentryFilters = typeof SentryFilters.Type;
 
+export const DEFAULT_SENTRY_BASE_URL = "https://sentry.io";
+
 export const SentryTrigger = Schema.Struct({
   kind: Schema.Literal("sentry"),
   /** The Internal Integration's client secret: verifies `Sentry-Hook-Signature`. */
@@ -51,6 +53,24 @@ export const SentryTrigger = Schema.Struct({
   filters: SentryFilters,
 });
 export type SentryTrigger = typeof SentryTrigger.Type;
+
+/** The event a `sentry` trigger hands to its run (`AUTO_EVENT`): one Sentry issue. */
+export const SentryEvent = Schema.Struct({
+  source: Schema.Literal("sentry"),
+  issueId: Schema.String,
+  shortId: Schema.String,
+  /** The project's slug. */
+  project: Schema.String,
+  /** The issue's page in Sentry. */
+  url: Schema.NullOr(Schema.String),
+  environment: Schema.NullOr(Schema.String),
+  release: Schema.NullOr(Schema.String),
+  tags: Schema.Record(Schema.String, Schema.String),
+  title: Schema.String,
+  culprit: Schema.NullOr(Schema.String),
+  level: Schema.String,
+});
+export type SentryEvent = typeof SentryEvent.Type;
 
 export const Trigger = Schema.Union([HttpTrigger, SentryTrigger]);
 export type Trigger = typeof Trigger.Type;

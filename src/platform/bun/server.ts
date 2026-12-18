@@ -24,6 +24,7 @@ import { apiRoutes } from "../../api.ts";
 import { coreLive } from "../../core/app.ts";
 import { scopedBackground } from "../../core/background.ts";
 import { expireLeasesPeriodically } from "../../core/leaseExpiry.ts";
+import { fetchSentryApi } from "../../core/sentryApi.ts";
 import { isApiRequestPath, PATTERNS } from "../../routes.ts";
 import { d1Stores } from "../d1/index.ts";
 import { type MigrationFailed, openMigratedSqlite } from "../d1/migrations.ts";
@@ -61,7 +62,11 @@ const openStores = Effect.fn("SelfHostedServer.openStores")(function* (dbPath: s
 export const selfHostedServices = (config: SelfHostedConfig) =>
   coreLive.pipe(
     Layer.provideMerge(
-      Layer.merge(serverConfigLayer(config.server), scopedBackground(BACKGROUND_DRAIN)),
+      Layer.mergeAll(
+        serverConfigLayer(config.server),
+        scopedBackground(BACKGROUND_DRAIN),
+        fetchSentryApi,
+      ),
     ),
     Layer.provideMerge(Layer.unwrap(openStores(config.dbPath))),
   );

@@ -218,23 +218,6 @@ describe("Deliveries", () => {
     }).pipe(Effect.provide(deliveryUpdateFailing)),
   );
 
-  it.effect("rejects sentry deliveries until the sentry trigger is implemented", () =>
-    Effect.gen(function* () {
-      const secrets = yield* Secrets;
-      yield* secrets.create({ name: "SENTRY_CLIENT_SECRET", value: Redacted.make("c") });
-      yield* secrets.create({ name: "SENTRY_AUTH_TOKEN", value: Redacted.make("t") });
-      const { receive } = yield* setup({
-        trigger: {
-          kind: "sentry",
-          clientSecret: "SENTRY_CLIENT_SECRET",
-          authToken: "SENTRY_AUTH_TOKEN",
-          filters: { on: ["created"] },
-        },
-      });
-      expect((yield* Effect.flip(receive()))._tag).toBe("HookRejected");
-    }).pipe(Effect.provide(testCore())),
-  );
-
   it.effect("replays a delivery from its stored body as a new delivery and run", () =>
     Effect.gen(function* () {
       const { deliveries, receive } = yield* setup({ dedupe: "none" });

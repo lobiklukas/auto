@@ -1,0 +1,55 @@
+{
+  "action": "triggered",
+  "installation": { "uuid": "7a485448-a9e2-4c85-8a3c-4f44175783c9" },
+  "data": {
+    "event": {
+      "event_id": "f3d851e955b644bfbc6b6a2a6bfadb59",
+      "project": 4512582307545088,
+      "release": "ed5e9f4a1e6847ab73f5bb02af0ca7b0241d3784",
+      "dist": null,
+      "platform": "node",
+      "message": "",
+      "datetime": "2026-12-17T10:08:56.246000Z",
+      "tags": [
+        ["branch", "MOB-00000-new-pat"],
+        ["environment", "ci-v2"],
+        ["handled", "no"],
+        ["level", "error"],
+        ["mechanism", "auto.http.nestjs.global_filter"],
+        ["release", "ed5e9f4a1e6847ab73f5bb02af0ca7b0241d3784"],
+        ["service", "context-manager"]
+      ],
+      "culprit": "GET /api/v2/app-map-recorder-webapp/rest/v1/recordings/:id",
+      "environment": "ci-v2",
+      "exception": {
+        "values": [
+          {
+            "type": "Error",
+            "value": "database error; statement and values withheld",
+            "mechanism": { "type": "auto.http.nestjs.global_filter", "handled": false }
+          }
+        ]
+      },
+      "level": "error",
+      "location": "webpack://@pat/context-manager/./src/api/feature-flags/feature-flags.repository.ts",
+      "logger": "",
+      "metadata": {
+        "type": "Error",
+        "value": "database error; statement and values withheld"
+      },
+      "title": "Error: database error; statement and values withheld",
+      "type": "error",
+      "version": "7",
+      "url": "https://sentry.io/api/0/projects/example/pat-cm/events/f3d851e955b644bfbc6b6a2a6bfadb59/",
+      "web_url": "https://sentry.io/organizations/example/issues/7904415565/events/f3d851e955b644bfbc6b6a2a6bfadb59/",
+      "issue_url": "https://sentry.io/api/0/issues/7904415565/",
+      "issue_id": "7904415565"
+    },
+    "triggered_rule": "New errors in pat-*",
+    "issue_alert": {
+      "title": "New errors in pat-*",
+      "settings": [{ "name": "channel", "value": "#alerts" }]
+    }
+  },
+  "actor": { "type": "application", "id": "sentry", "name": "Sentry" }
+}
