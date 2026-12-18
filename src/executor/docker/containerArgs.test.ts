@@ -27,7 +27,7 @@ const spec: ContainerSpec = {
 };
 
 describe("containerRunArgs", () => {
-  it("starts an idle, labelled container as the worker's user with the run's dirs at their host paths and the mirror read-only", () => {
+  it("starts an idle, labelled container as the worker's user without new privileges, with the run's dirs at their host paths and the mirror read-only", () => {
     expect(containerRunArgs(spec)).toEqual([
       "run",
       "--detach",
@@ -40,6 +40,8 @@ describe("containerRunArgs", () => {
       "auto.worker=vm-worker",
       "--user",
       "1000:1000",
+      "--security-opt",
+      "no-new-privileges",
       "--add-host=host.docker.internal:host-gateway",
       "--mount",
       `type=bind,source=${spec.workdir},target=${spec.workdir}`,

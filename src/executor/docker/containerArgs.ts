@@ -71,6 +71,9 @@ export const containerRunArgs = (spec: ContainerSpec): ReadonlyArray<string> => 
   "--label",
   `${WORKER_LABEL}=${spec.workerId}`,
   ...(spec.user === null ? [] : ["--user", spec.user]),
+  // A setuid binary in the image cannot make the run root inside the container.
+  "--security-opt",
+  "no-new-privileges",
   "--add-host=host.docker.internal:host-gateway",
   ...(spec.resources?.cpus === undefined ? [] : ["--cpus", String(spec.resources.cpus)]),
   ...(spec.resources?.memory === undefined ? [] : ["--memory", spec.resources.memory]),

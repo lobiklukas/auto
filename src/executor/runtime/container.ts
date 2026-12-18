@@ -5,7 +5,7 @@
  * the run's containers and compose projects.
  */
 import type { ContainerConfig } from "@auto/sdk";
-import { Effect, FileSystem, Option, Path, Ref, Result, Schema } from "effect";
+import { Effect, FileSystem, Option, Path, Result, Schema, SynchronizedRef } from "effect";
 import { DockerCli } from "../docker/cli.ts";
 import { removeRunResources } from "../docker/cleanup.ts";
 import {
@@ -36,18 +36,16 @@ export const makeContainerRuntime = Effect.gen(function* () {
   const path = yield* Path.Path;
   const images = yield* makeImageResolver;
   /** The socket's group belongs to the daemon's host, not to an image: asked once per worker. */
-  const socketGroup = yield* Ref.make(Option.none<number>());
+  const socketGroup = yield* SynchronizedRef.make(Option.none<number>());
 
-  const dockerSocketGid = Effect.fn("ContainerRuntime.dockerSocketGid")(function* (
+  const probeSocketGid = Effect.fn("ContainerRuntime.probeSocketGid")(function* (
     context: RuntimeContext,
     image: string,
   ) {
-    const known = yield* Ref.get(socketGroup);
-    if (Option.isSome(known)) return known.value;
     const stdout = yield* docker.run(
       socketGroupProbeArgs({ image, runId: context.run.id, workerId: settings.workerId }),
     );
-    const gid = yield* Schema.decodeUnknownEffect(SocketGroup)(stdout.trim()).pipe(
+    return yield* Schema.decodeUnknownEffect(SocketGroup)(stdout.trim()).pipe(
       Effect.mapError(
         (issue) =>
           new RuntimeError({
@@ -55,9 +53,19 @@ export const makeContainerRuntime = Effect.gen(function* () {
           }),
       ),
     );
-    yield* Ref.set(socketGroup, Option.some(gid));
-    return gid;
   });
+
+  /** A failed probe is not kept, so the next run asks again. */
+  const dockerSocketGid = (context: RuntimeContext, image: string) =>
+    SynchronizedRef.modifyEffect(socketGroup, (known) =>
+      Option.match(known, {
+        onSome: (gid) => Effect.succeed([gid, known] as const),
+        onNone: () =>
+          probeSocketGid(context, image).pipe(
+            Effect.map((gid) => [gid, Option.some(gid)] as const),
+          ),
+      }),
+    );
 
   const open = Effect.fn("ContainerRuntime.open")(
     function* (config: ContainerConfig, context: RuntimeContext) {

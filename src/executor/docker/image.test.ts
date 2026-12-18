@@ -74,6 +74,27 @@ describe("dockerContextHash", () => {
         expect(yield* dockerContextHash(`${repo}/.auto`, "Dockerfile")).not.toBe(hash);
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
+
+  it.effect(
+    "changes with a file's mode, and hashes a symlink as its target, never what it points at",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const repo = yield* dockerRepo;
+        const hashOf = dockerContextHash(`${repo}/.auto`, "Dockerfile");
+        const plain = yield* hashOf;
+        yield* fs.chmod(`${repo}/.auto/scripts/setup.sh`, 0o755);
+        const executable = yield* hashOf;
+        expect(executable).not.toBe(plain);
+
+        yield* fs.symlink(`${repo}/README.md`, `${repo}/.auto/outside`);
+        yield* fs.symlink(repo, `${repo}/.auto/repo`);
+        const linked = yield* hashOf;
+        expect(linked).not.toBe(executable);
+        yield* fs.writeFileString(`${repo}/README.md`, "changed\n");
+        expect(yield* hashOf).toBe(linked);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
 });
 
 describe("makeImageResolver", () => {

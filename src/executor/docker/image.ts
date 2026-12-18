@@ -7,7 +7,7 @@
  * tag is serialized.
  */
 import type { ContainerConfig } from "@auto/sdk";
-import { Effect, FileSystem, Path, type Scope, Stream } from "effect";
+import { Effect, FileSystem, Option, Path, type PlatformError, type Scope, Stream } from "effect";
 import { createHash } from "node:crypto";
 import { makeKeyedMutex } from "../keyedMutex.ts";
 import { RuntimeError } from "../runtime/contract.ts";
@@ -17,7 +17,11 @@ import { DockerCli } from "./cli.ts";
 /** The repository images built from a `dockerfile` are tagged in. */
 export const BUILT_IMAGE_REPOSITORY = "auto-image";
 
-/** A hash of every file under `dir` (paths and contents) and of the Dockerfile's name in it. */
+/**
+ * A hash of the Dockerfile's name and of everything under `dir` as `docker
+ * build` sends it: each file's path, mode and contents, and each symlink's
+ * path and target (never what it points at).
+ */
 export const dockerContextHash = Effect.fn("dockerContextHash")(function* (
   dir: string,
   dockerfileName: string,
@@ -25,16 +29,31 @@ export const dockerContextHash = Effect.fn("dockerContextHash")(function* (
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const hash = createHash("sha256").update(`dockerfile\0${dockerfileName}\0`);
-  const entries = [...(yield* fs.readDirectory(dir, { recursive: true }))].sort();
-  for (const entry of entries) {
-    const file = path.join(dir, entry);
-    if ((yield* fs.stat(file)).type !== "File") continue;
-    hash.update(`file\0${entry}\0`);
-    yield* fs
-      .stream(file)
-      .pipe(Stream.runForEach((chunk) => Effect.sync(() => hash.update(chunk))));
-    hash.update("\0");
-  }
+  // By hand rather than a recursive `readDirectory`, which descends into symlinked directories.
+  const walk = (relative: string): Effect.Effect<void, PlatformError.PlatformError> =>
+    Effect.gen(function* () {
+      const names = [...(yield* fs.readDirectory(path.join(dir, relative)))].sort();
+      for (const name of names) {
+        const entry = path.join(relative, name);
+        const file = path.join(dir, entry);
+        const target = yield* Effect.option(fs.readLink(file));
+        if (Option.isSome(target)) {
+          hash.update(`link\0${entry}\0${target.value}\0`);
+          continue;
+        }
+        const info = yield* fs.stat(file);
+        if (info.type === "Directory") {
+          yield* walk(entry);
+        } else if (info.type === "File") {
+          hash.update(`file\0${entry}\0${(info.mode & 0o7777).toString(8)}\0`);
+          yield* fs
+            .stream(file)
+            .pipe(Stream.runForEach((chunk) => Effect.sync(() => hash.update(chunk))));
+          hash.update("\0");
+        }
+      }
+    });
+  yield* walk("");
   return hash.digest("hex").slice(0, 32);
 });
 
@@ -74,54 +93,63 @@ export const makeImageResolver: Effect.Effect<
       }),
     );
 
-  const build = Effect.fn("ImageResolver.build")(function* (
-    workdir: string,
-    dockerfile: string,
-    log: (line: string) => Effect.Effect<void>,
-  ) {
-    const file = path.resolve(workdir, dockerfile);
-    const inRepo = path.relative(workdir, file);
-    if (inRepo === "" || inRepo.startsWith("..") || path.isAbsolute(inRepo)) {
-      return yield* new RuntimeError({
-        message: `dockerfile ${dockerfile} is not a file inside the repository`,
-      });
-    }
-    const context = path.dirname(file);
-    const hash = yield* dockerContextHash(context, path.basename(file)).pipe(
-      Effect.provideService(FileSystem.FileSystem, fs),
-      Effect.provideService(Path.Path, path),
-      Effect.mapError(
-        (error) => new RuntimeError({ message: `could not read ${dockerfile}: ${error.message}` }),
+  // The hash reads a directory an earlier attempt could have filled, so it is bounded with the build.
+  const build = Effect.fn("ImageResolver.build")(
+    function* (workdir: string, dockerfile: string, log: (line: string) => Effect.Effect<void>) {
+      const file = path.resolve(workdir, dockerfile);
+      const inRepo = path.relative(workdir, file);
+      if (inRepo === "" || inRepo.startsWith("..") || path.isAbsolute(inRepo)) {
+        return yield* new RuntimeError({
+          message: `dockerfile ${dockerfile} is not a file inside the repository`,
+        });
+      }
+      const context = path.dirname(file);
+      const hash = yield* dockerContextHash(context, path.basename(file)).pipe(
+        Effect.provideService(FileSystem.FileSystem, fs),
+        Effect.provideService(Path.Path, path),
+        Effect.mapError(
+          (error) =>
+            new RuntimeError({ message: `could not read ${dockerfile}: ${error.message}` }),
+        ),
+      );
+      const tag = `${BUILT_IMAGE_REPOSITORY}:${hash}`;
+      yield* mutex(
+        tag,
+        Effect.gen(function* () {
+          if (yield* present(tag)) return;
+          yield* log(`building ${dockerfile} as ${tag}`);
+          const code = yield* Effect.scoped(
+            Effect.gen(function* () {
+              const building = yield* docker.start([
+                "build",
+                "--file",
+                file,
+                "--tag",
+                tag,
+                context,
+              ]);
+              yield* building.output.pipe(Stream.runForEach((line) => log(line.text.trimEnd())));
+              return yield* building.exitCode;
+            }),
+          );
+          if (code !== 0) {
+            return yield* new RuntimeError({
+              message: `docker build of ${dockerfile} failed with exit code ${code}`,
+            });
+          }
+        }),
+      );
+      return tag;
+    },
+    (effect, _workdir, dockerfile) =>
+      effect.pipe(
+        Effect.timeoutOrElse({
+          duration: settings.imageTimeout,
+          orElse: () =>
+            Effect.fail(new RuntimeError({ message: `building ${dockerfile} timed out` })),
+        }),
       ),
-    );
-    const tag = `${BUILT_IMAGE_REPOSITORY}:${hash}`;
-    yield* mutex(
-      tag,
-      Effect.gen(function* () {
-        if (yield* present(tag)) return;
-        yield* log(`building ${dockerfile} as ${tag}`);
-        const code = yield* Effect.scoped(
-          Effect.gen(function* () {
-            const building = yield* docker.start(["build", "--file", file, "--tag", tag, context]);
-            yield* building.output.pipe(Stream.runForEach((line) => log(line.text.trimEnd())));
-            return yield* building.exitCode;
-          }),
-        ).pipe(
-          Effect.timeoutOrElse({
-            duration: settings.imageTimeout,
-            orElse: () =>
-              Effect.fail(new RuntimeError({ message: `building ${dockerfile} timed out` })),
-          }),
-        );
-        if (code !== 0) {
-          return yield* new RuntimeError({
-            message: `docker build of ${dockerfile} failed with exit code ${code}`,
-          });
-        }
-      }),
-    );
-    return tag;
-  });
+  );
 
   const resolve: ImageResolver["resolve"] = Effect.fn("ImageResolver.resolve")(function* ({
     config,
