@@ -10,14 +10,18 @@ export const memoryAutomationStore: Layer.Layer<AutomationStore, never, MemoryTa
     AutomationStore,
     Effect.gen(function* () {
       const tables = yield* MemoryTables;
-      const put = (automation: Automation) =>
-        Ref.update(tables, (current) => ({
-          ...current,
-          automations: new Map(current.automations).set(automation.id, automation),
-        }));
+      const put = (current: Tables, automation: Automation): Tables => ({
+        ...current,
+        automations: new Map(current.automations).set(automation.id, automation),
+      });
       return AutomationStore.of({
-        insert: put,
-        update: put,
+        insert: (automation) => Ref.update(tables, (current) => put(current, automation)),
+        update: (automation) =>
+          Ref.modify(tables, (current): [boolean, Tables] =>
+            current.automations.has(automation.id)
+              ? [true, put(current, automation)]
+              : [false, current],
+          ),
         list: () =>
           Ref.get(tables).pipe(
             Effect.map((current) =>

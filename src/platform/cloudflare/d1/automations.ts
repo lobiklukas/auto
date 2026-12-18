@@ -29,7 +29,7 @@ export const makeD1AutomationStore = (raw: D1Client): AutomationStoreShape => {
     automation: Automation,
   ) {
     const row = yield* query.encode(AutomationRow, automation);
-    yield* query.run(
+    return yield* query.run(
       raw
         .prepare(sql)
         .bind(
@@ -52,18 +52,19 @@ export const makeD1AutomationStore = (raw: D1Client): AutomationStoreShape => {
   });
 
   return AutomationStore.of({
-    insert: Effect.fn("D1AutomationStore.insert")((automation) =>
-      write(
+    insert: Effect.fn("D1AutomationStore.insert")(function* (automation) {
+      yield* write(
         "INSERT INTO automations (name, repo, ref, auto_dir, env, secrets, trigger, concurrency, max_attempts, dedupe, enabled, created_at, updated_at, id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         automation,
-      ),
-    ),
-    update: Effect.fn("D1AutomationStore.update")((automation) =>
-      write(
+      );
+    }),
+    update: Effect.fn("D1AutomationStore.update")(function* (automation) {
+      const changes = yield* write(
         "UPDATE automations SET name = ?, repo = ?, ref = ?, auto_dir = ?, env = ?, secrets = ?, trigger = ?, concurrency = ?, max_attempts = ?, dedupe = ?, enabled = ?, created_at = ?, updated_at = ? WHERE id = ?",
         automation,
-      ),
-    ),
+      );
+      return changes > 0;
+    }),
     list: Effect.fn("D1AutomationStore.list")(function* () {
       const rows = yield* query.all(
         raw.prepare(

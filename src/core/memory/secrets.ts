@@ -14,11 +14,11 @@ export const memorySecretStore: Layer.Layer<SecretStore> = Layer.effect(
             : [true, new Map(map).set(secret.id, secret)],
         ),
       update: (change) =>
-        Ref.update(rows, (map) => {
+        Ref.modify(rows, (map): [boolean, Map<string, StoredSecret>] => {
           const current = map.get(change.id);
           return current === undefined
-            ? map
-            : new Map(map).set(change.id, { ...current, ...change });
+            ? [false, map]
+            : [true, new Map(map).set(change.id, { ...current, ...change })];
         }),
       list: () =>
         Ref.get(rows).pipe(

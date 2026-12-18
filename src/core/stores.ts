@@ -1,7 +1,7 @@
 /**
  * Storage contracts. Memory adapters live in `./memory/`; the platform provides
- * durable ones, and `runStoreContract` (`./testing.ts`) holds every adapter to
- * the same queue behavior. `AutomationStore.remove`, `RunStore.enqueue`,
+ * durable ones, and `storeContract` (`./testing.ts`) holds every adapter to
+ * the same behavior. `AutomationStore.remove`, `RunStore.enqueue`,
  * `claim`, `cancel`, `expireLeases`, `finish` (with its last log line) and
  * `RunLogStore.append` are store operations because each must be atomic (one
  * SQL statement or batch).
@@ -28,7 +28,8 @@ import { SecretName, type SecretStorageError } from "../domain/Secret.ts";
 
 export type AutomationStoreShape = {
   readonly insert: (automation: Automation) => Effect.Effect<void, AutomationStorageError>;
-  readonly update: (automation: Automation) => Effect.Effect<void, AutomationStorageError>;
+  /** Writes only an existing automation; `false` when there is none. */
+  readonly update: (automation: Automation) => Effect.Effect<boolean, AutomationStorageError>;
   /** Newest first. */
   readonly list: () => Effect.Effect<ReadonlyArray<Automation>, AutomationStorageError>;
   readonly get: (id: AutomationId) => Effect.Effect<Automation | undefined, AutomationStorageError>;
@@ -68,7 +69,8 @@ export type SecretChange = Pick<
 export type SecretStoreShape = {
   /** `false` when the name is taken (the name is unique). */
   readonly insert: (secret: StoredSecret) => Effect.Effect<boolean, SecretStorageError>;
-  readonly update: (change: SecretChange) => Effect.Effect<void, SecretStorageError>;
+  /** Writes only an existing secret; `false` when there is none. */
+  readonly update: (change: SecretChange) => Effect.Effect<boolean, SecretStorageError>;
   /** Sorted by name. */
   readonly list: () => Effect.Effect<ReadonlyArray<StoredSecret>, SecretStorageError>;
   readonly get: (id: SecretId) => Effect.Effect<StoredSecret | undefined, SecretStorageError>;

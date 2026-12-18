@@ -95,7 +95,9 @@ const make = Effect.gen(function* () {
     const current = yield* get(id);
     const fields = yield* validate(fieldsWithPatch(current, change));
     const updated: Automation = { ...current, ...fields, updatedAt: yield* nowIso };
-    yield* store.update(updated);
+    // A delete can land between the read and the write.
+    const found = yield* store.update(updated);
+    if (!found) return yield* new AutomationNotFound({ id });
     return updated;
   });
 

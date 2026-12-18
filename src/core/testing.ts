@@ -7,7 +7,7 @@ import { Effect, Layer, Redacted } from "effect";
 import * as Base64 from "effect/encoding/Base64";
 import type { Automation } from "../domain/Automation.ts";
 import { MAX_LOG_CHUNKS_PER_REQUEST } from "../domain/Executor.ts";
-import { AutomationId, RunId } from "../domain/Ids.ts";
+import { AutomationId, RunId, SecretId } from "../domain/Ids.ts";
 import type { Run } from "../domain/Run.ts";
 import { coreLive, memoryInfrastructure } from "./app.ts";
 import { DEFAULT_LEASE_MS } from "./runQueue.ts";
@@ -18,6 +18,8 @@ import {
   LOST_WHILE_CANCELLING,
   RunLogStore,
   RunStore,
+  SecretStore,
+  type Stores,
 } from "./stores.ts";
 
 export const TEST_SECRET_KEY = Base64.encode(new Uint8Array(32).fill(7));
@@ -83,14 +85,12 @@ const testRun = (
 const ids = (runs: ReadonlyArray<Run>): ReadonlyArray<string> => runs.map((run) => run.id);
 
 /**
- * The queue behavior every adapter must have (runs, with the automation and log
- * operations that touch them), run against fresh stores per case: the memory
- * adapters, and the D1 adapters' SQL over SQLite.
+ * The behavior every store adapter must have (the queue: runs, with the
+ * automation and log operations that touch them; and the record updates), run
+ * against fresh stores per case: the memory adapters, and the D1 adapters' SQL
+ * over SQLite.
  */
-export const runStoreContract = (
-  name: string,
-  stores: Layer.Layer<RunStore | AutomationStore | RunLogStore>,
-): void => {
+export const storeContract = (name: string, stores: Layer.Layer<Stores>): void => {
   const seed = (automations: ReadonlyArray<Automation>, runs: ReadonlyArray<Run>) =>
     Effect.gen(function* () {
       const automationStore = yield* AutomationStore;
@@ -520,6 +520,51 @@ export const runStoreContract = (
         ]);
         expect(ids(yield* store.list({ status: "queued", limit: 1 }))).toEqual([runs[2]?.id]);
         expect(ids(yield* store.list({ status: "running", limit: 10 }))).toEqual([runs[0]?.id]);
+      }).pipe(Effect.provide(stores)),
+    );
+  });
+
+  describe(`${name} AutomationStore and SecretStore contract`, () => {
+    it.effect("update writes only a record that exists, and says whether it did", () =>
+      Effect.gen(function* () {
+        const automations = yield* AutomationStore;
+        const automation = testAutomation(1);
+        expect(yield* automations.update(automation)).toBe(false);
+        expect(yield* automations.get(automation.id)).toBeUndefined();
+        yield* automations.insert(automation);
+        const renamed = { ...automation, name: "renamed", updatedAt: at(5) };
+        expect(yield* automations.update(renamed)).toBe(true);
+        expect(yield* automations.get(automation.id)).toEqual(renamed);
+        yield* automations.remove({ id: automation.id, finishedAt: at(6) });
+        expect(yield* automations.update(renamed)).toBe(false);
+        expect(yield* automations.get(automation.id)).toBeUndefined();
+
+        const secrets = yield* SecretStore;
+        const secret = {
+          id: SecretId.make(`sec_${idBody(1)}`),
+          name: "API_KEY",
+          description: "",
+          ciphertext: "c1",
+          iv: "i1",
+          createdAt: at(0),
+          updatedAt: at(0),
+          lastUsedAt: null,
+        };
+        const change = {
+          id: secret.id,
+          description: "rotated",
+          ciphertext: "c2",
+          iv: "i2",
+          updatedAt: at(5),
+        };
+        expect(yield* secrets.update(change)).toBe(false);
+        expect(yield* secrets.get(secret.id)).toBeUndefined();
+        yield* secrets.insert(secret);
+        expect(yield* secrets.update(change)).toBe(true);
+        expect(yield* secrets.get(secret.id)).toEqual({ ...secret, ...change });
+        yield* secrets.remove(secret.id);
+        expect(yield* secrets.update(change)).toBe(false);
+        expect(yield* secrets.get(secret.id)).toBeUndefined();
       }).pipe(Effect.provide(stores)),
     );
   });

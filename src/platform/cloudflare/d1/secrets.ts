@@ -31,13 +31,14 @@ export const makeD1SecretStore = (raw: D1Client): SecretStoreShape => {
       return changes > 0;
     }),
     update: Effect.fn("D1SecretStore.update")(function* (change) {
-      yield* query.run(
+      const changes = yield* query.run(
         raw
           .prepare(
             "UPDATE secrets SET description = ?, ciphertext = ?, iv = ?, updated_at = ? WHERE id = ?",
           )
           .bind(change.description, change.ciphertext, change.iv, change.updatedAt, change.id),
       );
+      return changes > 0;
     }),
     list: Effect.fn("D1SecretStore.list")(function* () {
       return yield* decodeAll(

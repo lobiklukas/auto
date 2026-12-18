@@ -129,7 +129,9 @@ const make = Effect.gen(function* () {
       description: change.description?.trim() ?? stored.description,
       updatedAt: yield* nowIso,
     };
-    yield* store.update(written);
+    // A delete can land between the read and the write.
+    const found = yield* store.update(written);
+    if (!found) return yield* new SecretNotFound({ id });
     return toSecret({ ...stored, ...written }, yield* automations.list());
   });
 
