@@ -7,12 +7,13 @@ import * as Schema from "effect/Schema";
 import { Deliveries } from "../core/deliveries.ts";
 import { AutomationNotFound } from "../domain/Automation.ts";
 import { AutomationId, DeliveryId } from "../domain/Ids.ts";
-import { DeliveryListLimit, DeliveryStatus } from "../domain/Delivery.ts";
+import { Delivery, DeliveryListLimit, DeliveryStatus, HookResponse } from "../domain/Delivery.ts";
 import { PATTERNS } from "../routes.ts";
 import { adminRoute, publicRoute } from "./auth.ts";
 import { json } from "./respond.ts";
 
 const IdPath = Schema.Struct({ id: DeliveryId });
+const DeliveryList = Schema.Array(Delivery);
 
 const ListQuery = Schema.Struct({
   automationId: Schema.optional(AutomationId),
@@ -26,7 +27,7 @@ const list = adminRoute(
   Effect.gen(function* () {
     const query = yield* HttpRouter.schemaParams(ListQuery);
     const deliveries = yield* Deliveries;
-    return json(yield* deliveries.list(query));
+    return yield* json(DeliveryList, yield* deliveries.list(query));
   }),
 );
 
@@ -36,7 +37,7 @@ const get = adminRoute(
   Effect.gen(function* () {
     const { id } = yield* HttpRouter.schemaPathParams(IdPath);
     const deliveries = yield* Deliveries;
-    return json(yield* deliveries.get(id));
+    return yield* json(Delivery, yield* deliveries.get(id));
   }),
 );
 
@@ -46,7 +47,7 @@ const replay = adminRoute(
   Effect.gen(function* () {
     const { id } = yield* HttpRouter.schemaPathParams(IdPath);
     const deliveries = yield* Deliveries;
-    return json(yield* deliveries.replay(id));
+    return yield* json(Delivery, yield* deliveries.replay(id));
   }),
 );
 
@@ -72,7 +73,7 @@ const hook = publicRoute(
       automationId: id,
       request: { headers: { ...request.headers }, query: searchParams(request.url), rawBody },
     });
-    return json(result, 202);
+    return yield* json(HookResponse, result, 202);
   }),
 );
 

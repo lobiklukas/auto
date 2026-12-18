@@ -60,13 +60,26 @@ export type RouteError = ApiError | Schema.SchemaError | HttpServerError.HttpSer
 
 const apiHeaders = { "cache-control": "no-store", "x-content-type-options": "nosniff" };
 
-export const json = (body: unknown, status = 200): HttpServerResponse.HttpServerResponse =>
-  HttpServerResponse.jsonUnsafe(body, { status, headers: apiHeaders });
+/**
+ * A JSON response encoded with `schema`, so only the schema's fields leave the
+ * server. A value that does not encode is a bug, so it is a defect (500).
+ */
+export const json = <A>(
+  schema: Schema.ConstraintCodec<A, unknown>,
+  body: NoInfer<A>,
+  status = 200,
+): Effect.Effect<HttpServerResponse.HttpServerResponse> =>
+  HttpServerResponse.schemaJson(schema)(body, { status, headers: apiHeaders }).pipe(Effect.orDie);
+
+/** The answer of a delete or a session change. */
+export const OkBody = Schema.Struct({ ok: Schema.Boolean });
+
+export const ok: Effect.Effect<HttpServerResponse.HttpServerResponse> = json(OkBody, { ok: true });
 
 export const errorJson = (status: number, code: string, error: string) =>
-  json({ error, code } satisfies ErrorBody, status);
+  json(ErrorBody, { error, code }, status);
 
-const errorResponse = (error: RouteError): HttpServerResponse.HttpServerResponse => {
+const errorResponse = (error: RouteError): Effect.Effect<HttpServerResponse.HttpServerResponse> => {
   switch (error._tag) {
     case "SchemaError":
       return errorJson(400, "InvalidRequest", error.message);
@@ -108,4 +121,4 @@ const errorResponse = (error: RouteError): HttpServerResponse.HttpServerResponse
 export const respond = <R>(
   handler: Effect.Effect<HttpServerResponse.HttpServerResponse, RouteError, R>,
 ): Effect.Effect<HttpServerResponse.HttpServerResponse, never, R> =>
-  handler.pipe(Effect.catch((error) => Effect.succeed(errorResponse(error))));
+  handler.pipe(Effect.catch(errorResponse));

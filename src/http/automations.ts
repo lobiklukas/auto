@@ -4,20 +4,21 @@ import * as HttpRouter from "effect/http/HttpRouter";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import { Automations } from "../core/automations.ts";
-import { AutomationInput, AutomationPatch } from "../domain/Automation.ts";
+import { Automation, AutomationInput, AutomationPatch } from "../domain/Automation.ts";
 import { AutomationId } from "../domain/Ids.ts";
 import { PATTERNS } from "../routes.ts";
 import { adminRoute } from "./auth.ts";
-import { json } from "./respond.ts";
+import { json, ok } from "./respond.ts";
 
 const IdPath = Schema.Struct({ id: AutomationId });
+const AutomationList = Schema.Array(Automation);
 
 const list = adminRoute(
   "GET",
   PATTERNS.automations,
   Effect.gen(function* () {
     const automations = yield* Automations;
-    return json(yield* automations.list());
+    return yield* json(AutomationList, yield* automations.list());
   }),
 );
 
@@ -27,7 +28,7 @@ const create = adminRoute(
   Effect.gen(function* () {
     const { body } = yield* HttpRouter.schemaJson(Schema.Struct({ body: AutomationInput }));
     const automations = yield* Automations;
-    return json(yield* automations.create(body), 201);
+    return yield* json(Automation, yield* automations.create(body), 201);
   }),
 );
 
@@ -37,7 +38,7 @@ const get = adminRoute(
   Effect.gen(function* () {
     const { id } = yield* HttpRouter.schemaPathParams(IdPath);
     const automations = yield* Automations;
-    return json(yield* automations.get(id));
+    return yield* json(Automation, yield* automations.get(id));
   }),
 );
 
@@ -48,7 +49,7 @@ const patch = adminRoute(
     const { id } = yield* HttpRouter.schemaPathParams(IdPath);
     const { body } = yield* HttpRouter.schemaJson(Schema.Struct({ body: AutomationPatch }));
     const automations = yield* Automations;
-    return json(yield* automations.patch(id, body));
+    return yield* json(Automation, yield* automations.patch(id, body));
   }),
 );
 
@@ -59,7 +60,7 @@ const remove = adminRoute(
     const { id } = yield* HttpRouter.schemaPathParams(IdPath);
     const automations = yield* Automations;
     yield* automations.remove(id);
-    return json({ ok: true });
+    return yield* ok;
   }),
 );
 

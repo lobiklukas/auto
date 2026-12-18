@@ -10,15 +10,13 @@ import * as Schema from "effect/Schema";
 import { constantTimeEqual } from "../core/constantTime.ts";
 import { PATTERNS } from "../routes.ts";
 import { ApiAuth, publicRoute, SESSION_COOKIE } from "./auth.ts";
-import { json, Unauthorized } from "./respond.ts";
+import { json, ok, Unauthorized } from "./respond.ts";
 
 const SESSION_DAYS = 30;
 
-const health = publicRoute(
-  "GET",
-  PATTERNS.health,
-  Effect.succeed(json({ name: "auto", status: "ok" })),
-);
+const Health = Schema.Struct({ name: Schema.String, status: Schema.String });
+
+const health = publicRoute("GET", PATTERNS.health, json(Health, { name: "auto", status: "ok" }));
 
 const login = publicRoute(
   "POST",
@@ -28,13 +26,13 @@ const login = publicRoute(
       Schema.Struct({ body: Schema.Struct({ token: Schema.String }) }),
     );
     const { admin } = yield* ApiAuth;
-    if (Option.isNone(admin)) return json({ ok: true });
+    if (Option.isNone(admin)) return yield* ok;
     if (!constantTimeEqual(body.token, Redacted.value(admin.value.token))) {
       return yield* new Unauthorized({ message: "invalid admin token" });
     }
     const request = yield* HttpServerRequest.HttpServerRequest;
     const secure = new URL(request.url, "http://auto.invalid").protocol === "https:";
-    return json({ ok: true }).pipe(
+    return (yield* ok).pipe(
       HttpServerResponse.setCookieUnsafe(SESSION_COOKIE, Redacted.value(admin.value.session), {
         httpOnly: true,
         sameSite: "lax",
@@ -49,9 +47,7 @@ const login = publicRoute(
 const logout = publicRoute(
   "DELETE",
   PATTERNS.session,
-  Effect.succeed(
-    json({ ok: true }).pipe(HttpServerResponse.expireCookieUnsafe(SESSION_COOKIE, { path: "/" })),
-  ),
+  ok.pipe(Effect.map(HttpServerResponse.expireCookieUnsafe(SESSION_COOKIE, { path: "/" }))),
 );
 
 export const sessionRoutes = Layer.mergeAll(health, login, logout);

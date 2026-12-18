@@ -5,12 +5,20 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import { Runs } from "../core/runs.ts";
 import { AutomationId, RunId } from "../domain/Ids.ts";
-import { LogCursor, LogPageLimit, RunListLimit, RunStatus } from "../domain/Run.ts";
+import {
+  LogCursor,
+  LogPageLimit,
+  Run,
+  RunListLimit,
+  RunLogPage,
+  RunStatus,
+} from "../domain/Run.ts";
 import { PATTERNS } from "../routes.ts";
 import { adminRoute } from "./auth.ts";
 import { json } from "./respond.ts";
 
 const IdPath = Schema.Struct({ id: RunId });
+const RunList = Schema.Array(Run);
 
 const ListQuery = Schema.Struct({
   automationId: Schema.optional(AutomationId),
@@ -30,7 +38,7 @@ const list = adminRoute(
   Effect.gen(function* () {
     const query = yield* HttpRouter.schemaParams(ListQuery);
     const runs = yield* Runs;
-    return json(yield* runs.list(query));
+    return yield* json(RunList, yield* runs.list(query));
   }),
 );
 
@@ -40,7 +48,7 @@ const get = adminRoute(
   Effect.gen(function* () {
     const { id } = yield* HttpRouter.schemaPathParams(IdPath);
     const runs = yield* Runs;
-    return json(yield* runs.get(id));
+    return yield* json(Run, yield* runs.get(id));
   }),
 );
 
@@ -50,7 +58,7 @@ const logs = adminRoute(
   Effect.gen(function* () {
     const { id, after, limit } = yield* HttpRouter.schemaParams(LogsQuery);
     const runs = yield* Runs;
-    return json(yield* runs.logs(id, { after, limit }));
+    return yield* json(RunLogPage, yield* runs.logs(id, { after, limit }));
   }),
 );
 
@@ -60,7 +68,7 @@ const cancel = adminRoute(
   Effect.gen(function* () {
     const { id } = yield* HttpRouter.schemaPathParams(IdPath);
     const runs = yield* Runs;
-    return json(yield* runs.cancel(id));
+    return yield* json(Run, yield* runs.cancel(id));
   }),
 );
 
@@ -70,7 +78,7 @@ const retry = adminRoute(
   Effect.gen(function* () {
     const { id } = yield* HttpRouter.schemaPathParams(IdPath);
     const runs = yield* Runs;
-    return json(yield* runs.retry(id), 201);
+    return yield* json(Run, yield* runs.retry(id), 201);
   }),
 );
 
