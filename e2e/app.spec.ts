@@ -1,38 +1,48 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 import { serveApi } from "./api.ts";
+import { collectErrors, expectAccessible } from "./support.ts";
 
-const collectErrors = (page: Page) => {
-  const errors: Array<string> = [];
-  page.on("pageerror", (error) => errors.push(`pageerror: ${error.message}`));
-  page.on("console", (message) => {
-    if (message.type() === "error") errors.push(`console: ${message.text()}`);
-  });
-  return errors;
-};
-
-test("boots without page errors and shows the app shell", async ({ page }) => {
+test("boots without page errors, and every page passes axe", async ({ page }) => {
   await serveApi(page);
   const errors = collectErrors(page);
   await page.goto("./");
   await expect(page.getByRole("heading", { level: 1, name: "auto" })).toBeVisible();
   await expect(page.getByRole("region", { name: "Automations" })).toBeVisible();
   await expect(page.getByRole("region", { name: "Runs" })).toBeVisible();
-  expect(errors).toEqual([]);
-});
+  await expect(page.getByText("No automations yet")).toBeVisible();
+  await expectAccessible(page);
 
-test("rejects an empty create form without calling the API", async ({ page }) => {
-  await serveApi(page);
-  await page.goto("./");
-  const form = page.getByRole("form", { name: "Create automation" });
-  await form.getByRole("button", { name: "Create automation" }).click();
-  await expect(form.getByText("Name is required")).toBeVisible();
-  await expect(form.getByText("Repository is required")).toBeVisible();
+  const nav = page.getByRole("navigation", { name: "Main" });
+  await page.getByRole("link", { name: "New automation" }).click();
+  await expect(page.getByRole("form", { name: "Create automation" })).toBeVisible();
+  await expect(page).toHaveTitle("New automation · auto");
+  await expectAccessible(page);
+  await page.getByRole("radio", { name: "Sentry issue webhooks" }).check();
+  await expect(page.getByRole("group", { name: "Sentry filters" })).toBeVisible();
+  await expectAccessible(page);
+
+  await nav.getByRole("link", { name: "Secrets" }).click();
+  await expect(page.getByText("No secrets yet")).toBeVisible();
+  await expectAccessible(page);
+
+  await nav.getByRole("link", { name: "Deliveries" }).click();
+  await expect(page.getByRole("region", { name: "Delivery detail" })).toBeVisible();
+  await expect(page.getByText("No deliveries yet")).toBeVisible();
+  await expectAccessible(page);
+
+  await page.goto("./nowhere");
+  await expect(page.getByRole("heading", { name: "Page not found" })).toBeVisible();
+  expect(errors).toEqual([]);
 });
 
 test("creates an automation, queues a run, follows its logs, and retries it", async ({ page }) => {
   await serveApi(page);
-  await page.goto("./");
+  await page.goto("./automations/new");
   const form = page.getByRole("form", { name: "Create automation" });
+  await form.getByRole("button", { name: "Create automation" }).click();
+  await expect(form.getByText("Name is required")).toBeVisible();
+  await expect(form.getByText("Repository is required")).toBeVisible();
+
   await form.getByLabel("Name").fill("hello");
   await form.getByLabel("Repository").fill("examples/hello-auto");
   await form.getByRole("button", { name: "Add variable" }).click();

@@ -3,6 +3,7 @@ import { Schema } from "effect";
 import { Automation } from "./Automation.ts";
 import { Delivery } from "./Delivery.ts";
 import { Run, RunLogChunk, type RunStatus } from "./Run.ts";
+import { Secret } from "./Secret.ts";
 
 export const automationJson = {
   id: "aut_00000000000000000000000000",
@@ -21,7 +22,7 @@ export const automationJson = {
   updatedAt: "2026-01-01T00:00:00.000Z",
 };
 
-export const testAutomation = (fields: Partial<typeof automationJson> = {}): Automation =>
+export const testAutomation = (fields: Partial<typeof Automation.Encoded> = {}): Automation =>
   Schema.decodeUnknownSync(Automation)({ ...automationJson, ...fields });
 
 const FINISHED_AT: Partial<Record<RunStatus, string>> = {
@@ -88,4 +89,23 @@ export const testDelivery = (run: Run | null): Delivery =>
     event: run === null ? null : { name: "auto" },
     dedupeKey: null,
     runId: run?.id ?? null,
+  });
+
+export const testSecret = (
+  fields: {
+    readonly id?: string;
+    readonly name?: string;
+    readonly description?: string;
+    readonly lastUsedAt?: string | null;
+    readonly usedBy?: ReadonlyArray<string>;
+  } = {},
+): Secret =>
+  Schema.decodeUnknownSync(Secret)({
+    id: fields.id ?? "sec_00000000000000000000000000",
+    name: fields.name ?? "GH_TOKEN",
+    description: fields.description ?? "",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+    lastUsedAt: fields.lastUsedAt ?? null,
+    usedBy: fields.usedBy ?? [],
   });

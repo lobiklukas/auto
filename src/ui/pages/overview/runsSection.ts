@@ -4,12 +4,12 @@ import { Badge, type BadgeVariant } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Empty } from "@/components/ui/empty";
 import { formatDuration, formatEvent, formatTimestamp } from "@/lib/format";
-import type { AutomationId } from "../../domain/Ids.ts";
-import { isFinished, type Run, type RunLogChunk, type RunStatus } from "../../domain/Run.ts";
-import { AppMessage, type AppModel } from "../AppModel.ts";
-import { CancelRun, LoadRunDetail, LoadRuns, RetryRun } from "../commands.ts";
+import type { AutomationId } from "../../../domain/Ids.ts";
+import { isFinished, type Run, type RunLogChunk, type RunStatus } from "../../../domain/Run.ts";
+import { CancelRun, LoadRunDetail, LoadRuns, RetryRun } from "./commands.ts";
+import { OverviewMessage, type OverviewModel } from "./OverviewModel.ts";
 
-type H = Html.H<AppMessage>;
+type H = Html.H<OverviewMessage>;
 
 const statusLabel: Record<RunStatus, string> = {
   queued: "Queued",
@@ -43,7 +43,7 @@ const streamClass: Record<RunLogChunk["stream"], string> = {
 const preClass =
   "overflow-x-auto whitespace-pre-wrap break-words rounded-lg bg-muted/60 p-3 font-mono text-xs";
 
-const RunList = (h: H, model: AppModel, automationName: (id: AutomationId) => string) => {
+const RunList = (h: H, model: OverviewModel, automationName: (id: AutomationId) => string) => {
   if (h.isRunning(LoadRuns) && model.runs.length === 0) {
     return h.p.class("text-sm text-muted-foreground").children("Loading runs…");
   }
@@ -70,7 +70,7 @@ const RunList = (h: H, model: AppModel, automationName: (id: AutomationId) => st
               "w-full rounded-xl border p-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
               selected ? "border-primary bg-primary/5" : "border-border bg-card hover:bg-muted/50",
             )
-            .on("click", AppMessage.ClickedRun({ id: run.id }))
+            .on("click", OverviewMessage.ClickedRun({ id: run.id }))
             .children(
               h.div
                 .class("flex items-center justify-between gap-2")
@@ -103,7 +103,7 @@ const RunActions = (h: H, run: Run) => {
       variant: "outline",
       size: "sm",
       props: { type: "button", disabled: retrying },
-      onPress: AppMessage.ClickedRetryRun({ id: run.id }),
+      onPress: OverviewMessage.ClickedRetryRun({ id: run.id }),
     }).children(retrying ? "Retrying…" : "Retry");
   }
   const cancelling = h.isRunning(CancelRun) || run.cancelRequested;
@@ -111,7 +111,7 @@ const RunActions = (h: H, run: Run) => {
     variant: "destructive",
     size: "sm",
     props: { type: "button", disabled: cancelling },
-    onPress: AppMessage.ClickedCancelRun({ id: run.id }),
+    onPress: OverviewMessage.ClickedCancelRun({ id: run.id }),
   }).children(cancelling ? "Cancelling…" : "Cancel");
 };
 
@@ -121,7 +121,7 @@ const Fact = (h: H, label: string, value: string, mono = true) =>
     h.dd.class(mono ? "font-mono" : "font-medium").children(value),
   );
 
-const Logs = (h: H, model: AppModel) =>
+const Logs = (h: H, model: OverviewModel) =>
   h.div.class("flex flex-col gap-1").children(
     h.h4.class("text-sm font-medium").children(model.logsDone ? "Logs" : "Logs (live)"),
     h.pre
@@ -145,7 +145,7 @@ const Logs = (h: H, model: AppModel) =>
 
 const RunDetail = (
   h: H,
-  model: AppModel,
+  model: OverviewModel,
   run: Run | undefined,
   automationName: (id: AutomationId) => string,
 ) => {
@@ -206,7 +206,7 @@ const RunDetail = (
     );
 };
 
-export const RunsSection = (h: H, model: AppModel) => {
+export const RunsSection = (h: H, model: OverviewModel) => {
   const automationName = (id: AutomationId): string =>
     model.automations.find((automation) => automation.id === id)?.name ?? id;
   const selectedRun =
@@ -230,7 +230,7 @@ export const RunsSection = (h: H, model: AppModel) => {
             .id("run-filter")
             .class("h-8 rounded-lg border border-border bg-card px-2 text-sm")
             .value(model.runFilter ?? "")
-            .on("change", ({ value }) => AppMessage.ChangedRunFilter({ value }))
+            .on("change", ({ value }) => OverviewMessage.ChangedRunFilter({ value }))
             .children(
               h.option
                 .attr("value", "")
@@ -248,7 +248,7 @@ export const RunsSection = (h: H, model: AppModel) => {
             variant: "outline",
             size: "sm",
             props: { disabled: refreshing },
-            onPress: AppMessage.ClickedRefreshRuns(),
+            onPress: OverviewMessage.ClickedRefreshRuns(),
           }).children(refreshing ? "Refreshing…" : "Refresh"),
         ),
       ),

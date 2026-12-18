@@ -6,18 +6,22 @@
  */
 import type { Page, Route } from "@playwright/test";
 import * as Effect from "effect/Effect";
+import * as Base64 from "effect/encoding/Base64";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import * as ManagedRuntime from "effect/ManagedRuntime";
 import * as Schedule from "effect/Schedule";
 import { apiRoutes } from "../src/api.ts";
 import { coreLive } from "../src/core/app.ts";
 import { memoryInfrastructure } from "../src/core/memory/index.ts";
 import { RunQueue } from "../src/core/runQueue.ts";
+import { webCryptoSecretCipher } from "../src/core/secretCipher.ts";
 import { apiAuthLayer } from "../src/http/testing.ts";
 import { API_PREFIX, HOOKS_PREFIX } from "../src/routes.ts";
 
 const WORKER_ID = "e2e-worker";
+const SECRET_KEY = Base64.encode(new Uint8Array(32).fill(7));
 
 /** Claims every queued run and finishes it at once, as a worker that prints one line would. */
 const fakeExecutorPass = Effect.gen(function* () {
@@ -42,10 +46,22 @@ const fakeExecutorPass = Effect.gen(function* () {
   );
 });
 
-/** Routes API and trigger requests for `page` to the real portable routes. */
-export const serveApi = async (page: Page) => {
+/**
+ * Routes API and trigger requests for `page` to the real portable routes;
+ * with `adminToken`, the API asks for it (or the session cookie).
+ */
+export const serveApi = async (page: Page, options: { readonly adminToken?: string } = {}) => {
   const runtime = ManagedRuntime.make(
-    Layer.mergeAll(coreLive.pipe(Layer.provideMerge(memoryInfrastructure())), apiAuthLayer()),
+    Layer.mergeAll(
+      coreLive.pipe(
+        Layer.provideMerge(
+          memoryInfrastructure({
+            cipher: webCryptoSecretCipher(Redacted.make(SECRET_KEY)).pipe(Layer.orDie),
+          }),
+        ),
+      ),
+      apiAuthLayer(options.adminToken === undefined ? {} : { admin: options.adminToken }),
+    ),
   );
   const context = await runtime.context();
   const api = HttpRouter.toWebHandler(apiRoutes, { disableLogger: true });
