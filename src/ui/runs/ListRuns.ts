@@ -3,6 +3,7 @@
  * finished the list is read again every few seconds, so statuses move on.
  */
 import { Effect, Schema } from "effect";
+import { AsyncResult } from "effect/reactivity";
 import { Command, Query } from "effect/ui";
 import { AutoClient, AutoClientError } from "../../client/AutoClient.ts";
 import { AutomationId } from "../../domain/Ids.ts";
@@ -10,7 +11,7 @@ import { isFinished, Run } from "../../domain/Run.ts";
 
 export const RunsTag = Query.Tag("runs");
 
-const UNFINISHED_POLL = "2 seconds";
+export const UNFINISHED_POLL = "2 seconds";
 
 export class ListRuns extends Query.Service<ListRuns>()("auto/ListRuns", {
   args: { automationId: Schema.NullOr(AutomationId) },
@@ -18,7 +19,7 @@ export class ListRuns extends Query.Service<ListRuns>()("auto/ListRuns", {
   error: AutoClientError,
   staleTime: 0,
   refetchInterval: (result) =>
-    result._tag === "Success" && result.value.some((run) => !isFinished(run.status))
+    AsyncResult.isSuccess(result) && result.value.some((run) => !isFinished(run.status))
       ? UNFINISHED_POLL
       : undefined,
   tags: [RunsTag],

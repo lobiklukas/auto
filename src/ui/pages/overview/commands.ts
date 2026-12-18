@@ -40,7 +40,7 @@ export class CancelRun extends Command.Service<CancelRun>()("auto/CancelRun", {
         client.cancelRun(id).pipe(
           Effect.match({
             onSuccess: (run) => OverviewMessage.SucceededCancelRun({ run }),
-            onFailure: (error) => OverviewMessage.FailedCancelRun({ reason: error.message }),
+            onFailure: (error) => OverviewMessage.FailedCancelRun({ id, reason: error.message }),
           }),
         );
     }),
@@ -59,7 +59,7 @@ export class RetryRun extends Command.Service<RetryRun>()("auto/RetryRun", {
         client.retryRun(id).pipe(
           Effect.match({
             onSuccess: (run) => OverviewMessage.SucceededRetryRun({ run }),
-            onFailure: (error) => OverviewMessage.FailedRetryRun({ reason: error.message }),
+            onFailure: (error) => OverviewMessage.FailedRetryRun({ id, reason: error.message }),
           }),
         );
     }),

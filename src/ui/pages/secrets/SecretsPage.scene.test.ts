@@ -1,11 +1,13 @@
 import { describe, it } from "@effect/vitest";
-import { Effect, Redacted } from "effect";
+import { Effect } from "effect";
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
 import { AutoClientError } from "../../../client/AutoClient.ts";
 import { SecretId } from "../../../domain/Ids.ts";
 import { testAutomation, testSecret } from "../../../domain/testing.ts";
-import { CreateSecret, DeleteSecret, UpdateSecret } from "./commands.ts";
+import { DeleteSecret } from "./commands.ts";
+import { NewSecretForm, NewSecretFormEvents } from "./NewSecretForm.ts";
+import { SecretEditor, SecretEditorEvents } from "./SecretEditor.ts";
 import { SecretsMessage } from "./SecretsModel.ts";
 import { SecretsPageNoDeps } from "./SecretsPage.ts";
 
@@ -53,73 +55,35 @@ describe("SecretsPage", () => {
     }),
   );
 
-  it.effect("creates a secret with a hidden value, after checking its name", () =>
+  it.effect("tells what the create form created", () =>
     Effect.gen(function* () {
       const created = testSecret({ id: "sec_00000000000000000000000003", name: "NEW_TOKEN" });
       const s = yield* loadedScene;
-      s.type(HtmlLocator.label("Name"), "lower")
-        .click(HtmlLocator.role("button", { name: "Create secret" }))
-        .expect(
-          Locator.text("Use capital letters, digits and underscores, not starting with a digit"),
-        )
-        .toExist()
-        .expect(Locator.text("Value is required"))
-        .toExist()
-        .expectNone()
-        .type(HtmlLocator.label("Name"), "NEW_TOKEN")
-        .type(HtmlLocator.label("Value"), "s3cret")
-        .expect(HtmlLocator.label("Value"))
-        .toHaveAttribute("type", "password")
-        .type(HtmlLocator.label("Description"), "for the docs")
-        .click(HtmlLocator.role("button", { name: "Create secret" }))
-        .expectExact(
-          CreateSecret.make({
-            input: {
-              name: "NEW_TOKEN",
-              value: Redacted.make("s3cret"),
-              description: "for the docs",
-            },
-          }),
-        )
-        .resolve(CreateSecret, SecretsMessage.SucceededCreateSecret({ secret: created }))
-        .loaded("secrets", [used, unused, created])
+      s.childEmit(NewSecretForm, NewSecretFormEvents.Created({ secret: created }))
         .expect(HtmlLocator.role("status"))
-        .toHaveText("Created secret NEW_TOKEN.")
-        .expect(HtmlLocator.label("Value"))
-        .toHaveValue("");
+        .toHaveText("Created secret NEW_TOKEN.");
     }),
   );
 
-  it.effect("rotates a value and edits a description", () =>
+  it.effect("opens a secret's editor for a new value or description, and tells what it saved", () =>
     Effect.gen(function* () {
       const s = yield* loadedScene;
       s.click(HtmlLocator.role("button", { name: "Rotate GH_TOKEN" }))
-        .click(HtmlLocator.role("button", { name: "Save value" }))
-        .expect(HtmlLocator.role("alert"))
-        .toHaveText("Enter the new value")
-        .type(HtmlLocator.label("New value"), "rotated")
-        .click(HtmlLocator.role("button", { name: "Save value" }))
-        .expectExact(
-          UpdateSecret.make({ id: used.id, update: { value: Redacted.make("rotated") } }),
-        )
-        .resolve(UpdateSecret, SecretsMessage.SucceededUpdateSecret({ secret: used }))
+        .childEmit(SecretEditor, `${used.id}-rotate`, SecretEditorEvents.Saved({ secret: used }))
         .expect(HtmlLocator.role("status"))
         .toHaveText("Rotated GH_TOKEN.")
         .click(HtmlLocator.role("button", { name: "Edit description of SPARE" }))
-        .type(HtmlLocator.label("New description"), "kept for later")
-        .click(HtmlLocator.role("button", { name: "Save description" }))
-        .expectExact(
-          UpdateSecret.make({ id: unused.id, update: { description: "kept for later" } }),
+        .expect(HtmlLocator.role("status"))
+        .toBeAbsent()
+        .childEmit(SecretEditor, `${unused.id}-describe`, SecretEditorEvents.RequestedClose())
+        .click(HtmlLocator.role("button", { name: "Edit description of SPARE" }))
+        .childEmit(
+          SecretEditor,
+          `${unused.id}-describe`,
+          SecretEditorEvents.Saved({ secret: { ...unused, description: "kept for later" } }),
         )
-        .resolve(
-          UpdateSecret,
-          SecretsMessage.SucceededUpdateSecret({
-            secret: { ...unused, description: "kept for later" },
-          }),
-        )
-        .loaded("secrets", [used, { ...unused, description: "kept for later" }])
-        .expect(Locator.text("kept for later"))
-        .toExist();
+        .expect(HtmlLocator.role("status"))
+        .toHaveText("Updated the description of SPARE.");
     }),
   );
 

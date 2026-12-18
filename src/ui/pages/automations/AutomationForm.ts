@@ -4,10 +4,12 @@
  * env, secret bindings and trigger. It emits `Saved` once the API took it.
  */
 import { Effect, Option, Result, Schema } from "effect";
+import { AsyncResult } from "effect/reactivity";
 import { Command, Component } from "effect/ui";
 import { Html } from "effect/ui/html";
+import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { failureMessage, valueOr } from "@/lib/results";
+import { failureMessage } from "@/lib/results";
 import { AutoClient } from "../../../client/AutoClient.ts";
 import { Automation, AutomationInput } from "../../../domain/Automation.ts";
 import { AutomationId } from "../../../domain/Ids.ts";
@@ -145,12 +147,14 @@ export const AutomationFormNoDeps = Html.component({
       return Option.match(AutomationValidation.validate(form).value, {
         onNone: () => submitted,
         onSome: (values) =>
-          Result.match(automationInputOf(values, $.model.rows), {
-            // Each problem shows on its input.
-            onFailure: () => submitted,
-            onSuccess: (input) =>
-              submitted.run(SaveAutomation.make({ id: $.props.automation?.id ?? null, input })),
-          }),
+          // Each row's problem shows on its input; what the domain refuses shows under the form.
+          rowErrors(values, $.model.rows).size > 0
+            ? submitted
+            : Result.match(automationInputOf(values, $.model.rows), {
+                onFailure: (problem) => $.evolve({ form: () => form, submitError: problem }),
+                onSuccess: (input) =>
+                  submitted.run(SaveAutomation.make({ id: $.props.automation?.id ?? null, input })),
+              }),
       });
     },
     SucceededSaveAutomation: ($) => $.emit(AutomationFormEvents.Saved()),
@@ -161,7 +165,8 @@ export const AutomationFormNoDeps = Html.component({
     const title = editing ? "Edit automation" : "Create automation";
     const view = {
       model,
-      secrets: valueOr(h.queries.secrets, []),
+      fields: AutomationValidation.validate(model.form).fields,
+      secrets: AsyncResult.getOrElse(h.queries.secrets, () => []),
       secretsError: failureMessage(h.queries.secrets),
       rowErrors: model.form.submitted
         ? rowErrors(model.form.values, model.rows)
@@ -175,12 +180,11 @@ export const AutomationFormNoDeps = Html.component({
       .on("submit", AutomationFormMessage.SubmittedAutomationForm())
       .children(
         h.h2.class("text-lg font-medium").children(title),
-        RunSettings(h, model),
+        RunSettings(h, view),
         EnvRows(h, view),
         SecretBindings(h, view),
         TriggerFields(h, view),
-        model.submitError !== null &&
-          h.p.attr("role", "alert").class("text-sm text-destructive").children(model.submitError),
+        model.submitError !== null && Alert(h).children(model.submitError),
         h.div
           .class("flex items-center gap-3")
           .children(

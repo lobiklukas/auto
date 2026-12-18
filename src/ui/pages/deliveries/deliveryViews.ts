@@ -1,18 +1,26 @@
 /** The deliveries page's view: the filter, the list, and the selected delivery's detail. */
-import { Option, Schema } from "effect";
+import { Option } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import type { View } from "effect/ui";
 import type { Html } from "effect/ui/html";
+import { Alert, Notice } from "@/components/ui/alert";
 import { Badge, type BadgeVariant } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Empty } from "@/components/ui/empty";
 import { formatEvent, formatTimestamp } from "@/lib/format";
-import { failureMessage, isLoading, valueOr } from "@/lib/results";
+import { failureMessage } from "@/lib/results";
 import type { AutoClientError } from "../../../client/AutoClient.ts";
 import type { Automation } from "../../../domain/Automation.ts";
 import type { Delivery, DeliveryStatus } from "../../../domain/Delivery.ts";
-import { AutomationId } from "../../../domain/Ids.ts";
-import type { DeliveryDetail as DeliveryWithRun } from "../../deliveries/GetDelivery.ts";
+import type { AutomationId } from "../../../domain/Ids.ts";
+import {
+  AutomationFilter,
+  ListDetailSection,
+  ListItemLink,
+  nameOfAutomation,
+} from "@/components/ListDetailSection";
+import type { DeliveryDetail } from "../../deliveries/GetDelivery.ts";
+import { RefreshDeliveries } from "../../deliveries/ListDeliveries.ts";
 import { AppRoute } from "../../routes.ts";
 import { ReplayDelivery } from "./commands.ts";
 import {
@@ -28,7 +36,7 @@ export type DeliveriesData = {
   readonly route: DeliveriesRoute;
   readonly automations: AsyncResult.AsyncResult<ReadonlyArray<Automation>, AutoClientError>;
   readonly deliveries: AsyncResult.AsyncResult<ReadonlyArray<Delivery>, AutoClientError>;
-  readonly delivery: AsyncResult.AsyncResult<DeliveryWithRun, AutoClientError>;
+  readonly delivery: AsyncResult.AsyncResult<DeliveryDetail, AutoClientError>;
 };
 
 const statusVariant: Record<DeliveryStatus, BadgeVariant> = {
@@ -60,10 +68,10 @@ const Fact = (h: H, label: string, value: View.Children<DeliveriesMessage, never
   );
 
 const DeliveryList = (h: H, data: DeliveriesData, nameOf: (id: AutomationId) => string) => {
-  if (isLoading(data.deliveries)) {
+  if (AsyncResult.isInitial(data.deliveries)) {
     return h.p.class("text-sm text-muted-foreground").children("Loading deliveries…");
   }
-  const deliveries = valueOr(data.deliveries, []);
+  const deliveries = AsyncResult.getOrElse(data.deliveries, () => []);
   if (deliveries.length === 0) {
     return Empty(h).children(
       Empty.Header(h).children(
@@ -78,44 +86,38 @@ const DeliveryList = (h: H, data: DeliveriesData, nameOf: (id: AutomationId) => 
     .attr("aria-label", "Delivery history")
     .class("flex flex-col gap-2")
     .children(
-      deliveries.map((delivery) => {
-        const selected = delivery.id === data.route.search.delivery;
-        return h.li.key(delivery.id).children(
-          h.button
-            .attr("type", "button")
-            .attr("aria-pressed", selected ? "true" : "false")
-            .class(
-              "w-full rounded-xl border p-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
-              selected ? "border-primary bg-primary/5" : "border-border bg-card hover:bg-muted/50",
-            )
-            .on("click", DeliveriesMessage.ClickedDelivery({ id: delivery.id }))
-            .children(
-              h.div
-                .class("flex items-center justify-between gap-2")
-                .children(
-                  h.div
-                    .class("flex min-w-0 items-center gap-2")
-                    .children(
-                      StatusBadge(h, delivery.status),
-                      h.span
-                        .class("truncate text-sm font-medium")
-                        .children(nameOf(delivery.automationId)),
-                    ),
-                  h.span
-                    .class("shrink-0 font-mono text-xs text-muted-foreground")
-                    .children(formatTimestamp(delivery.receivedAt)),
-                ),
-              delivery.reason !== null &&
-                h.p
-                  .class("mt-1 break-words text-xs text-muted-foreground")
-                  .children(delivery.reason),
-            ),
-        );
-      }),
+      deliveries.map((delivery) =>
+        h.li.key(delivery.id).children(
+          ListItemLink(h, {
+            href: AppRoute.Deliveries.href({
+              search: { ...data.route.search, delivery: delivery.id },
+            }),
+            selected: delivery.id === data.route.search.delivery,
+          }).children(
+            h.div
+              .class("flex items-center justify-between gap-2")
+              .children(
+                h.div
+                  .class("flex min-w-0 items-center gap-2")
+                  .children(
+                    StatusBadge(h, delivery.status),
+                    h.span
+                      .class("truncate text-sm font-medium")
+                      .children(nameOf(delivery.automationId)),
+                  ),
+                h.span
+                  .class("shrink-0 font-mono text-xs text-muted-foreground")
+                  .children(formatTimestamp(delivery.receivedAt)),
+              ),
+            delivery.reason !== null &&
+              h.p.class("mt-1 break-words text-xs text-muted-foreground").children(delivery.reason),
+          ),
+        ),
+      ),
     );
 };
 
-const RunLink = (h: H, { delivery, run }: DeliveryWithRun) => {
+const RunLink = (h: H, { delivery, run }: DeliveryDetail) => {
   if (delivery.runId === null) return "—";
   const status = run?.id === delivery.runId ? ` (${run.status})` : "";
   return h.a
@@ -124,18 +126,8 @@ const RunLink = (h: H, { delivery, run }: DeliveryWithRun) => {
     .children(`${delivery.runId}${status}`);
 };
 
-const DeliveryDetail = (h: H, data: DeliveriesData, nameOf: (id: AutomationId) => string) => {
-  const detail = AsyncResult.value(data.delivery);
-  if (data.route.search.delivery === undefined || Option.isNone(detail)) {
-    return h.p
-      .class("text-sm text-muted-foreground")
-      .children(
-        data.route.search.delivery !== undefined && isLoading(data.delivery)
-          ? "Loading delivery…"
-          : "Select a delivery to see its request, its event and its run.",
-      );
-  }
-  const { delivery } = detail.value;
+const DeliveryFacts = (h: H, detail: DeliveryDetail, nameOf: (id: AutomationId) => string) => {
+  const { delivery } = detail;
   const replaying = h.isRunning(ReplayDelivery);
   return h.div.class("flex flex-col gap-4").children(
     h.div.class("flex flex-wrap items-center justify-between gap-2").children(
@@ -163,7 +155,7 @@ const DeliveryDetail = (h: H, data: DeliveriesData, nameOf: (id: AutomationId) =
         Fact(h, "Evaluated", formatTimestamp(delivery.evaluatedAt)),
         Fact(h, "Reason", delivery.reason ?? "—"),
         Fact(h, "Dedupe key", delivery.dedupeKey ?? "—"),
-        Fact(h, "Run", RunLink(h, detail.value)),
+        Fact(h, "Run", RunLink(h, detail)),
       ),
     Json(h, "Headers", delivery.headers),
     Json(h, "Body", delivery.body),
@@ -171,76 +163,58 @@ const DeliveryDetail = (h: H, data: DeliveriesData, nameOf: (id: AutomationId) =
   );
 };
 
-const toFilter = (value: string) =>
-  DeliveriesMessage.ChangedFilter({
-    automationId: Option.getOrNull(Schema.decodeUnknownOption(AutomationId)(value)),
-  });
+/** The selected delivery: loading, why it could not be read or replayed, or its facts and Replay. */
+const DeliveryDetailPanel = (
+  h: H,
+  model: DeliveriesModel,
+  data: DeliveriesData,
+  nameOf: (id: AutomationId) => string,
+) => {
+  const selected = data.route.search.delivery;
+  const detail = AsyncResult.value(data.delivery);
+  const replayError =
+    model.replayError !== null && model.replayError.delivery === selected
+      ? model.replayError.reason
+      : null;
+  const error = replayError ?? failureMessage(data.delivery);
+  return [
+    h.h3.class("text-base font-medium").children("Delivery detail"),
+    error !== null && Alert(h).children(error),
+    selected === undefined || Option.isNone(detail)
+      ? h.p
+          .class("text-sm text-muted-foreground")
+          .children(
+            selected !== undefined && AsyncResult.isInitial(data.delivery)
+              ? "Loading delivery…"
+              : "Select a delivery to see its request, its event and its run.",
+          )
+      : DeliveryFacts(h, detail.value, nameOf),
+  ];
+};
 
 export const DeliveriesView = (h: H, model: DeliveriesModel, data: DeliveriesData) => {
-  const automations = valueOr(data.automations, []);
-  const nameOf = (id: AutomationId): string =>
-    automations.find((automation) => automation.id === id)?.name ?? id;
-  const filter = data.route.search.automation ?? null;
-  const refreshing = AsyncResult.isWaiting(data.deliveries);
-  const listError = failureMessage(data.deliveries);
-  const detailError = model.replayError ?? failureMessage(data.delivery);
-  return h.section
-    .attr("aria-label", "Deliveries")
-    .class("flex flex-col gap-4")
-    .children(
-      h.div.class("flex flex-wrap items-center justify-between gap-3").children(
-        h.h2.class("text-lg font-medium").children("Deliveries"),
-        h.div.class("flex items-center gap-2").children(
-          h.label
-            .attr("for", "delivery-filter")
-            .class("text-sm text-muted-foreground")
-            .children("Filter by automation"),
-          h.select
-            .id("delivery-filter")
-            .class("h-8 rounded-lg border border-border bg-card px-2 text-sm")
-            .value(filter ?? "")
-            .on("change", ({ value }) => toFilter(value))
-            .children(
-              h.option
-                .attr("value", "")
-                .selected(filter === null)
-                .children("All automations"),
-              automations.map((automation) =>
-                h.option
-                  .key(automation.id)
-                  .attr("value", automation.id)
-                  .selected(filter === automation.id)
-                  .children(automation.name),
-              ),
-            ),
-          Button(h, {
-            variant: "outline",
-            size: "sm",
-            props: { type: "button", disabled: refreshing },
-            onPress: DeliveriesMessage.ClickedRefresh(),
-          }).children(refreshing ? "Refreshing…" : "Refresh"),
-        ),
-      ),
-      model.notice !== null &&
-        h.p
-          .attr("role", "status")
-          .class("rounded-lg border border-border bg-card px-3 py-2 text-sm")
-          .children(model.notice),
-      listError !== null &&
-        h.p.attr("role", "alert").class("text-sm text-destructive").children(listError),
-      h.div.class("grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]").children(
-        h.div.class("min-w-0").children(DeliveryList(h, data, nameOf)),
+  const automations = AsyncResult.getOrElse(data.automations, () => []);
+  const nameOf = nameOfAutomation(automations);
+  return h.div.class("flex flex-col gap-4").children(
+    model.notice !== null && Notice(h).children(model.notice),
+    ListDetailSection(h, {
+      title: "Deliveries",
+      filter: AutomationFilter(h, {
+        id: "delivery-filter",
+        automations,
+        selected: data.route.search.automation ?? null,
+        onChange: (automationId) => DeliveriesMessage.ChangedFilter({ automationId }),
+      }),
+      refreshing: h.isRunning(RefreshDeliveries),
+      onRefresh: DeliveriesMessage.ClickedRefresh(),
+      listError: failureMessage(data.deliveries),
+      list: [DeliveryList(h, data, nameOf)],
+      detail: [
         h.section
           .attr("aria-label", "Delivery detail")
-          .class(
-            "flex min-w-0 flex-col gap-3 rounded-xl border border-border bg-card p-4 shadow-card",
-          )
-          .children(
-            h.h3.class("text-base font-medium").children("Delivery detail"),
-            detailError !== null &&
-              h.p.attr("role", "alert").class("text-sm text-destructive").children(detailError),
-            DeliveryDetail(h, data, nameOf),
-          ),
-      ),
-    );
+          .class("flex flex-col gap-3 rounded-xl border border-border bg-card p-4 shadow-card")
+          .children(DeliveryDetailPanel(h, model, data, nameOf)),
+      ],
+    }),
+  );
 };

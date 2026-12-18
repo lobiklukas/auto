@@ -11,16 +11,16 @@ export type DeliveriesRoute = typeof DeliveriesRoute.Type;
 
 export const DeliveriesMessage = UiSchema.TaggedEnum({
   ChangedFilter: { automationId: Schema.NullOr(AutomationId) },
-  ClickedDelivery: { id: DeliveryId },
   ClickedRefresh: {},
   ClickedReplay: { id: DeliveryId },
   SucceededReplay: { delivery: Delivery },
-  FailedReplay: { reason: Schema.String },
+  FailedReplay: { id: DeliveryId, reason: Schema.String },
 });
 export type DeliveriesMessage = typeof DeliveriesMessage.Type;
 
 export const DeliveriesModel = Schema.Struct({
   notice: Schema.NullOr(Schema.String),
-  replayError: Schema.NullOr(Schema.String),
+  /** Why the delivery could not be replayed; shown while it is the selection. */
+  replayError: Schema.NullOr(Schema.Struct({ delivery: DeliveryId, reason: Schema.String })),
 });
 export type DeliveriesModel = typeof DeliveriesModel.Type;

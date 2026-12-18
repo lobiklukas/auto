@@ -7,6 +7,7 @@
 import { Layer, Schema } from "effect";
 import { Command, Component, Head, Router } from "effect/ui";
 import { Html } from "effect/ui/html";
+import { REFRESH_BUDGET } from "@/components/ListDetailSection";
 import { ListAutomations } from "../../automations/ListAutomations.ts";
 import { GetDelivery } from "../../deliveries/GetDelivery.ts";
 import { ListDeliveries, RefreshDeliveries } from "../../deliveries/ListDeliveries.ts";
@@ -30,6 +31,8 @@ export const DeliveriesPageNoDeps = Html.component({
     },
     delivery: {
       query: GetDelivery,
+      // Another delivery's detail would offer its Replay under this selection.
+      dropPrevious: true,
       args: ({ props }) => {
         const id = props.route.search.delivery;
         return id === undefined ? undefined : { id };
@@ -46,18 +49,17 @@ export const DeliveriesPageNoDeps = Html.component({
           delivery: undefined,
         }).pipe(Command.asNoop),
       ),
-    ClickedDelivery: ($, { id }) =>
-      $.evolve({ replayError: null }).run(
-        Router.patchSearch(AppRoute, $.props.route, { delivery: id }).pipe(Command.asNoop),
+    ClickedRefresh: ($) =>
+      $.evolve({ notice: null }).run(
+        RefreshDeliveries.make().pipe(Command.afterRefetch(REFRESH_BUDGET)),
       ),
-    ClickedRefresh: ($) => $.evolve({ notice: null }).run(RefreshDeliveries.make()),
     ClickedReplay: ($, { id }) =>
       $.evolve({ notice: null, replayError: null }).run(ReplayDelivery.make({ id })),
     SucceededReplay: ($, { delivery }) =>
       $.evolve({ notice: `Replayed as ${delivery.id}: ${delivery.status}.` }).run(
         Router.patchSearch(AppRoute, $.props.route, { delivery: delivery.id }).pipe(Command.asNoop),
       ),
-    FailedReplay: ($, { reason }) => $.evolve({ replayError: reason }),
+    FailedReplay: ($, { id, reason }) => $.evolve({ replayError: { delivery: id, reason } }),
   },
   head: () => [Head.title("Deliveries")],
   view: (h, model) =>

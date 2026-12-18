@@ -40,7 +40,7 @@ describe("manualRunOf", () => {
     assert.deepStrictEqual(manualRunOf("{", ""), Result.fail("The event must be JSON, e.g. {}."));
     assert.deepStrictEqual(
       manualRunOf("{}", "k".repeat(257)),
-      Result.fail("A dedupe key is at most 256 characters."),
+      Result.fail("dedupeKey must be at most 256 characters"),
     );
   });
 });
@@ -90,7 +90,7 @@ describe("RunNowForm", () => {
         .expect(HtmlLocator.role("alert"))
         .toHaveText("automation not found")
         .click(HtmlLocator.role("button", { name: "Cancel" }))
-        .emitted(RunNowFormEvents.Closed());
+        .emitted(RunNowFormEvents.RequestedClose());
     }),
   );
 });

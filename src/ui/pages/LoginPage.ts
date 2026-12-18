@@ -5,6 +5,7 @@
 import { Effect, Redacted, Schema } from "effect";
 import { Command, Component, Head, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
+import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { fieldDescriptionId, inputClass } from "@/components/ui/input";
 import { AutoClient } from "../../client/AutoClient.ts";
@@ -97,11 +98,7 @@ export const LoginPageNoDeps = Html.component({
             .on("input", ({ value }) => LoginMessage.UpdatedToken({ token: Redacted.make(value) })),
         ),
         model.error !== null &&
-          h.p
-            .attr("id", fieldDescriptionId(TOKEN_INPUT))
-            .attr("role", "alert")
-            .class("text-sm text-destructive")
-            .children(model.error),
+          Alert(h).attr("id", fieldDescriptionId(TOKEN_INPUT)).children(model.error),
         Button(h, { props: { type: "submit", disabled: busy } }).children(
           busy ? "Logging in…" : "Log in",
         ),

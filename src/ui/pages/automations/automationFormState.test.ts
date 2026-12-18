@@ -107,7 +107,9 @@ describe("automationFormState", () => {
       "secret-GH_TOKEN-env": "Use letters, digits and underscores, not starting with a digit",
       "row-5-key": "Name the tag",
     });
-    expect(automationInputOf(values, rows)).toEqual(Result.fail("Name the variable"));
+    // The form shows these on their inputs; past them the domain decoder still refuses.
+    const refused = automationInputOf(values, rows);
+    expect(Result.isFailure(refused) && refused.failure).toMatch(/^an env variable name is /);
     // An http trigger has no tag filters to check.
     expect(rowErrors({ ...values, trigger: "http" }, { ...emptyRows(), tags: rows.tags })).toEqual(
       new Map(),

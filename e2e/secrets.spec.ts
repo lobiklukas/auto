@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { serveApi } from "./api.ts";
-import { createSecret } from "./support.ts";
+import { createSecret, expectAccessible } from "./support.ts";
 
 test("creates, rotates, describes and deletes secrets, never showing a value", async ({ page }) => {
   await serveApi(page);
@@ -10,6 +10,10 @@ test("creates, rotates, describes and deletes secrets, never showing a value", a
 
   const list = page.getByRole("list", { name: "Secret list" });
   await list.getByRole("button", { name: "Rotate GH_TOKEN" }).click();
+  // Saved empty, the editor says so on its input.
+  await page.getByRole("button", { name: "Save value" }).click();
+  await expect(page.getByLabel("New value")).toHaveAttribute("aria-invalid", "true");
+  await expectAccessible(page);
   await page.getByLabel("New value").fill("ghp_rotated");
   await page.getByRole("button", { name: "Save value" }).click();
   await expect(page.getByRole("status")).toHaveText("Rotated GH_TOKEN.");

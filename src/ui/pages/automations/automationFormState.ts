@@ -11,7 +11,7 @@ import { Validation } from "effect/ui";
 import {
   AutoDir,
   type Automation,
-  type AutomationInput,
+  AutomationInput,
   AutomationName,
   Concurrency,
   DEFAULT_AUTO_DIR,
@@ -29,10 +29,9 @@ import {
 import {
   MinEvents,
   SentryBaseUrl,
-  type SentryFilters,
   SentryIssueEvent,
   SentryLevel,
-  type Trigger,
+  type SentryTrigger,
   TriggerKind,
 } from "../../../domain/Trigger.ts";
 
@@ -305,73 +304,58 @@ export const rowErrors = (values: AutomationFormValues, rows: FormRows): RowErro
       : []),
   ]);
 
-/** A text field decoded with the Schema its `Validation` rule checked. */
-const decodedText = <A>(schema: Schema.Codec<A, string>, text: string) =>
-  Schema.decodeUnknownResult(schema)(text.trim()).pipe(Result.mapError((error) => error.message));
+/** A number typed in a text field: its `Validation` rule checked that it decodes. */
+const typedNumber = (text: string): number => Number(text.trim());
 
-const sentryTrigger = (values: AutomationFormValues, rows: FormRows) =>
-  Result.gen(function* () {
-    const minEvents =
-      values.minEvents.trim() === ""
-        ? undefined
-        : yield* decodedText(MinEventsText, values.minEvents);
-    const isSet = (filter: SentryListFilter) => rows.setFilters.includes(filter);
-    const tags = filledRows(rows.tags).map(
-      (row) => [row.key.trim(), splitList(row.value)] as const,
-    );
-    const filters: SentryFilters = {
+const sentryTriggerOf = (
+  values: AutomationFormValues,
+  rows: FormRows,
+): typeof SentryTrigger.Encoded => {
+  const isSet = (filter: SentryListFilter) => rows.setFilters.includes(filter);
+  const tags = filledRows(rows.tags).map((row) => [row.key.trim(), splitList(row.value)] as const);
+  return {
+    kind: "sentry",
+    clientSecret: values.clientSecret,
+    authToken: values.authToken,
+    ...(values.baseUrl.trim() === "" ? {} : { baseUrl: values.baseUrl }),
+    filters: {
       on: rows.on,
       ...(isSet("projects") ? { projects: splitList(values.projects) } : {}),
       ...(isSet("environments") ? { environments: splitList(values.environments) } : {}),
       ...(tags.length === 0 ? {} : { tags: Object.fromEntries(tags) }),
       ...(isSet("levels") ? { levels: rows.levels } : {}),
       ...(rows.unhandledOnly ? { unhandledOnly: true } : {}),
-      ...(minEvents === undefined ? {} : { minEvents }),
-    };
-    const baseUrl = values.baseUrl.trim();
-    const trigger: Trigger = {
-      kind: "sentry",
-      clientSecret: values.clientSecret,
-      authToken: values.authToken,
-      ...(baseUrl === "" ? {} : { baseUrl }),
-      filters,
-    };
-    return trigger;
-  });
+      ...(values.minEvents.trim() === "" ? {} : { minEvents: typedNumber(values.minEvents) }),
+    },
+  };
+};
 
 /**
  * The whole automation the form describes (create and edit send every
- * field), or the first problem in it. The view shows each problem on its
- * input; `values` passed the `Validation`.
+ * field), decoded once by the domain's `AutomationInput`, or why it does not
+ * decode. The form checks `rowErrors` first, to show each on its input.
  */
 export const automationInputOf = (
   values: AutomationFormValues,
   rows: FormRows,
 ): Result.Result<AutomationInput, string> =>
-  Result.gen(function* () {
-    const [problem] = rowErrors(values, rows).values();
-    if (problem !== undefined) return yield* Result.fail(problem);
-    const ref = values.ref.trim();
-    const autoDir = values.autoDir.trim();
-    const tokenSecret = values.tokenSecret;
-    const trigger: Trigger = isSentry(values)
-      ? yield* sentryTrigger(values, rows)
-      : { kind: "http", ...(tokenSecret === "" ? {} : { tokenSecret }) };
-    return {
-      name: values.name.trim(),
-      repo: values.repo.trim(),
-      ref: ref === "" ? null : ref,
-      autoDir: autoDir === "" ? DEFAULT_AUTO_DIR : autoDir,
-      env: filledRows(rows.env).map((row) => ({ key: row.key.trim(), value: row.value.trim() })),
-      secrets: rows.bindings.map((binding) =>
-        binding.env.trim() === ""
-          ? { secret: binding.secret }
-          : { secret: binding.secret, env: binding.env.trim() },
-      ),
-      trigger,
-      concurrency: yield* decodedText(ConcurrencyText, values.concurrency),
-      maxAttempts: yield* decodedText(MaxAttemptsText, values.maxAttempts),
-      dedupe: yield* decodedText(DedupePolicy, values.dedupe),
-      enabled: rows.enabled,
-    };
-  });
+  // Untyped on the way in (`dedupe` is a select's text): the domain Schema checks every field.
+  Schema.decodeUnknownResult(AutomationInput)({
+    name: values.name,
+    repo: values.repo,
+    ref: values.ref.trim() === "" ? null : values.ref,
+    autoDir: values.autoDir.trim() === "" ? DEFAULT_AUTO_DIR : values.autoDir,
+    env: filledRows(rows.env).map((row) => ({ key: row.key.trim(), value: row.value.trim() })),
+    secrets: rows.bindings.map((binding) =>
+      binding.env.trim() === ""
+        ? { secret: binding.secret }
+        : { secret: binding.secret, env: binding.env.trim() },
+    ),
+    trigger: isSentry(values)
+      ? sentryTriggerOf(values, rows)
+      : { kind: "http", ...(values.tokenSecret === "" ? {} : { tokenSecret: values.tokenSecret }) },
+    concurrency: typedNumber(values.concurrency),
+    maxAttempts: typedNumber(values.maxAttempts),
+    dedupe: values.dedupe,
+    enabled: rows.enabled,
+  }).pipe(Result.mapError((error) => error.message));

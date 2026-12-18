@@ -1,24 +1,19 @@
-/** The secrets page's view: the create form and the list with each secret's inline editor. */
-import { Redacted } from "effect";
-import type { AsyncResult } from "effect/reactivity";
-import type { Validation } from "effect/ui";
+/** The secrets page's view: the list with each secret's inline editor, and the create form. */
+import { AsyncResult } from "effect/reactivity";
 import type { Html } from "effect/ui/html";
+import { nameOfAutomation } from "@/components/ListDetailSection";
+import { Alert, Notice } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Empty } from "@/components/ui/empty";
-import { fieldDescriptionId, Input, inputClass } from "@/components/ui/input";
 import { formatTimestamp } from "@/lib/format";
-import { failureMessage, isLoading, valueOr } from "@/lib/results";
+import { failureMessage } from "@/lib/results";
 import type { AutoClientError } from "../../../client/AutoClient.ts";
 import type { Automation } from "../../../domain/Automation.ts";
 import type { Secret } from "../../../domain/Secret.ts";
-import { CreateSecret, DeleteSecret, UpdateSecret } from "./commands.ts";
-import {
-  NewSecretValidation,
-  type SecretEdit,
-  SecretsMessage,
-  type SecretsModel,
-  usedByNames,
-} from "./SecretsModel.ts";
+import { DeleteSecret } from "./commands.ts";
+import { NewSecretForm } from "./NewSecretForm.ts";
+import { SecretEditor } from "./SecretEditor.ts";
+import { SecretsMessage, type SecretsModel } from "./SecretsModel.ts";
 
 type H = Html.H<SecretsMessage>;
 
@@ -26,112 +21,6 @@ type H = Html.H<SecretsMessage>;
 export type SecretsData = {
   readonly secrets: AsyncResult.AsyncResult<ReadonlyArray<Secret>, AutoClientError>;
   readonly automations: AsyncResult.AsyncResult<ReadonlyArray<Automation>, AutoClientError>;
-};
-
-const errorOf = <A>(field: Validation.Field<A>): string | null =>
-  field._tag === "Invalid" ? (field.errors[0] ?? null) : null;
-
-const FieldError = (h: H, id: string, error: string | null) =>
-  error !== null &&
-  h.p.attr("id", fieldDescriptionId(id)).class("text-sm text-destructive").children(error);
-
-const CreateForm = (h: H, model: SecretsModel) => {
-  const { fields } = NewSecretValidation.validate(model.newSecret);
-  const nameError = errorOf(fields.name);
-  const valueError = errorOf(fields.value);
-  const creating = h.isRunning(CreateSecret);
-  return h.form
-    .attr("aria-label", "Create secret")
-    .attr("novalidate", "")
-    .class("flex flex-col gap-3 rounded-xl border border-border bg-card p-5 shadow-card")
-    .on("submit", SecretsMessage.SubmittedNewSecret())
-    .children(
-      h.h3.class("text-base font-medium").children("Create secret"),
-      Input(h, {
-        id: "secret-name",
-        label: "Name",
-        value: model.newSecret.values.name,
-        invalid: nameError !== null,
-        hasExternalDescription: nameError !== null,
-        onUpdate: (value) => SecretsMessage.UpdatedNewField({ field: "name", value }),
-      }).attr("placeholder", "GH_TOKEN"),
-      FieldError(h, "secret-name", nameError),
-      h.div.class("flex flex-col gap-1.5").children(
-        h.label.attr("for", "secret-value").class("text-sm font-medium").children("Value"),
-        h.input
-          .id("secret-value")
-          .class(inputClass)
-          .attrs({
-            type: "password",
-            autocomplete: "off",
-            "aria-invalid": valueError === null ? undefined : "true",
-            "aria-describedby":
-              valueError === null ? undefined : fieldDescriptionId("secret-value"),
-          })
-          .value(Redacted.value(model.newSecret.values.value))
-          .on("input", ({ value }) =>
-            SecretsMessage.UpdatedNewValue({ value: Redacted.make(value) }),
-          ),
-      ),
-      FieldError(h, "secret-value", valueError),
-      Input(h, {
-        id: "secret-description",
-        label: "Description",
-        value: model.newSecret.values.description,
-        onUpdate: (value) => SecretsMessage.UpdatedNewField({ field: "description", value }),
-      }),
-      model.createError !== null &&
-        h.p.attr("role", "alert").class("text-sm text-destructive").children(model.createError),
-      h.div.children(
-        Button(h, { props: { type: "submit", disabled: creating } }).children(
-          creating ? "Creating…" : "Create secret",
-        ),
-      ),
-    );
-};
-
-const EditForm = (h: H, secret: Secret, edit: SecretEdit) => {
-  const saving = h.isRunning(UpdateSecret);
-  const inputId = `secret-edit-${secret.id}`;
-  const rotate = edit.mode === "rotate";
-  return h.form
-    .attr("aria-label", rotate ? `Rotate ${secret.name}` : `Describe ${secret.name}`)
-    .attr("novalidate", "")
-    .class("flex flex-col gap-2 rounded-lg bg-muted/60 p-3")
-    .on("submit", SecretsMessage.SubmittedEdit())
-    .children(
-      h.label
-        .attr("for", inputId)
-        .class("text-sm font-medium")
-        .children(rotate ? "New value" : "New description"),
-      rotate
-        ? h.input
-            .id(inputId)
-            .class(inputClass)
-            .attrs({ type: "password", autocomplete: "off" })
-            .value(Redacted.value(edit.value))
-            .on("input", ({ value }) =>
-              SecretsMessage.UpdatedEditValue({ value: Redacted.make(value) }),
-            )
-        : h.input
-            .id(inputId)
-            .class(inputClass)
-            .value(edit.description)
-            .on("input", ({ value }) => SecretsMessage.UpdatedEditDescription({ value })),
-      edit.error !== null &&
-        h.p.attr("role", "alert").class("text-sm text-destructive").children(edit.error),
-      h.div.class("flex gap-2").children(
-        Button(h, { size: "sm", props: { type: "submit", disabled: saving } }).children(
-          saving ? "Saving…" : rotate ? "Save value" : "Save description",
-        ),
-        Button(h, {
-          variant: "ghost",
-          size: "sm",
-          props: { type: "button" },
-          onPress: SecretsMessage.ClickedCancelEdit(),
-        }).children("Cancel"),
-      ),
-    );
 };
 
 /** Delete asks first: a deleted value cannot be brought back. */
@@ -175,7 +64,7 @@ const SecretRow = (
   automations: ReadonlyArray<Automation>,
   secret: Secret,
 ) => {
-  const users = usedByNames(automations, secret);
+  const users = secret.usedBy.map(nameOfAutomation(automations));
   const deleteError = model.deleteError?.id === secret.id ? model.deleteError : null;
   return h.article
     .class("flex flex-col gap-3 rounded-xl border border-border bg-card p-4 shadow-card")
@@ -201,10 +90,7 @@ const SecretRow = (
             variant: "outline",
             size: "sm",
             props: { type: "button" },
-            onPress: SecretsMessage.ClickedEditDescription({
-              id: secret.id,
-              description: secret.description,
-            }),
+            onPress: SecretsMessage.ClickedEditDescription({ id: secret.id }),
           })
             .attr("aria-label", `Edit description of ${secret.name}`)
             .children("Edit description"),
@@ -224,23 +110,28 @@ const SecretRow = (
           h.dd.class("font-mono").children(formatTimestamp(secret.updatedAt)),
         ),
       deleteError !== null &&
-        h.p
-          .attr("role", "alert")
-          .class("text-sm text-destructive")
-          .children(
-            deleteError.inUse
-              ? `${secret.name} is used by ${users.length === 0 ? "an automation" : users.join(", ")}: remove it from them first.`
-              : deleteError.reason,
-          ),
-      model.edit?.id === secret.id && EditForm(h, secret, model.edit),
+        Alert(h).children(
+          deleteError.inUse
+            ? `${secret.name} is used by ${users.length === 0 ? "an automation" : users.join(", ")}: remove it from them first.`
+            : deleteError.reason,
+        ),
+      model.editing?.id === secret.id &&
+        SecretEditor(h, {
+          key: `${secret.id}-${model.editing.mode}`,
+          props: { secret, mode: model.editing.mode },
+          onEmit: {
+            Saved: ({ secret }) => SecretsMessage.SavedSecretEditor({ secret }),
+            RequestedClose: () => SecretsMessage.RequestedCloseSecretEditor(),
+          },
+        }),
     );
 };
 
 const SecretList = (h: H, model: SecretsModel, data: SecretsData) => {
-  if (isLoading(data.secrets)) {
+  if (AsyncResult.isInitial(data.secrets)) {
     return h.p.class("text-sm text-muted-foreground").children("Loading secrets…");
   }
-  const secrets = valueOr(data.secrets, []);
+  const secrets = AsyncResult.getOrElse(data.secrets, () => []);
   if (secrets.length === 0) {
     return Empty(h).children(
       Empty.Header(h).children(
@@ -252,7 +143,7 @@ const SecretList = (h: H, model: SecretsModel, data: SecretsData) => {
     );
   }
   // Without the automations, a secret's users show as ids.
-  const automations = valueOr(data.automations, []);
+  const automations = AsyncResult.getOrElse(data.automations, () => []);
   return h.ul
     .attr("aria-label", "Secret list")
     .class("flex flex-col gap-3")
@@ -275,15 +166,15 @@ export const SecretsView = (h: H, model: SecretsModel, data: SecretsData) => {
         .children(
           "Values are encrypted on the server and only handed to the runs that use them; they are never shown again.",
         ),
-      model.notice !== null &&
-        h.p
-          .attr("role", "status")
-          .class("rounded-lg border border-border bg-card px-3 py-2 text-sm")
-          .children(model.notice),
-      secretsError !== null &&
-        h.p.attr("role", "alert").class("text-sm text-destructive").children(secretsError),
-      h.div
-        .class("grid gap-6 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]")
-        .children(h.div.children(SecretList(h, model, data)), h.div.children(CreateForm(h, model))),
+      model.notice !== null && Notice(h).children(model.notice),
+      secretsError !== null && Alert(h).children(secretsError),
+      h.div.class("grid gap-6 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]").children(
+        h.div.children(SecretList(h, model, data)),
+        h.div.children(
+          NewSecretForm(h, {
+            onEmit: { Created: ({ secret }) => SecretsMessage.CreatedSecret({ secret }) },
+          }),
+        ),
+      ),
     );
 };

@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { serveApi } from "./api.ts";
-import { createSecret } from "./support.ts";
+import { createSecret, expectAccessible } from "./support.ts";
 
 test("binds secrets in the form, then edits the automation into a Sentry trigger", async ({
   page,
@@ -12,6 +12,11 @@ test("binds secrets in the form, then edits the automation into a Sentry trigger
 
   await page.goto("./automations/new");
   const form = page.getByRole("form", { name: "Create automation" });
+  // Submitted empty, each required field says so on its input.
+  await form.getByRole("button", { name: "Create automation" }).click();
+  await expect(form.getByLabel("Name", { exact: true })).toHaveAttribute("aria-invalid", "true");
+  await expect(form.getByLabel("Repository")).toHaveAttribute("aria-required", "true");
+  await expectAccessible(page);
   await form.getByLabel("Name").fill("sentry-fix");
   await form.getByLabel("Repository").fill("examples/hello-auto");
   await form.getByRole("checkbox", { name: "GH_TOKEN" }).check();
@@ -57,6 +62,7 @@ test("binds secrets in the form, then edits the automation into a Sentry trigger
   await page.goto("./");
   await automations.getByRole("button", { name: "Run now: sentry-fix" }).click();
   const runNow = automations.getByRole("form", { name: "Run sentry-fix now" });
+  await expectAccessible(page);
   await runNow.getByLabel("Event (JSON)").fill('{"issue":"PAT-CM-C"}');
   await runNow.getByLabel("Dedupe key").fill("sentry:7904415565");
   await runNow.getByRole("button", { name: "Queue run" }).click();

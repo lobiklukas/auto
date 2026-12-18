@@ -72,15 +72,14 @@ describe("DeliveriesPage", () => {
         event: null,
       };
       const s = yield* loadedScene;
-      s.click(HtmlLocator.role("button", { name: /accepted/ }))
-        .expectExact(patched(filtered, { delivery: accepted.id }))
-        .resolve(Router.PatchSearch, "navigated")
+      s.expect(HtmlLocator.role("link", { name: /accepted/ }))
+        .toHaveAttribute("href", `/deliveries?automation=${automation.id}&delivery=${accepted.id}`)
         .props({ route: selected(accepted) })
         .expect(Locator.text("Loading delivery…"))
         .toExist()
         .loaded("delivery", { delivery: accepted, run })
-        .expect(HtmlLocator.role("button", { name: /accepted/ }))
-        .toHaveAttribute("aria-pressed", "true")
+        .expect(HtmlLocator.role("link", { name: /accepted/ }))
+        .toHaveAttribute("aria-current", "true")
         .expect(HtmlLocator.label("Headers"))
         .toHaveText(/sentry-hook-resource/)
         .expect(HtmlLocator.label("Event"))
@@ -93,7 +92,16 @@ describe("DeliveriesPage", () => {
         .expectExact(patched(selected(accepted), { delivery: replayed.id }))
         .resolve(Router.PatchSearch, "navigated")
         .expect(HtmlLocator.role("status"))
-        .toHaveText(`Replayed as ${replayed.id}: pending.`);
+        .toHaveText(`Replayed as ${replayed.id}: pending.`)
+        .props({ route: selected(replayed) })
+        // The source's detail, with its Replay, is not shown under the new selection.
+        .expect(Locator.text("Loading delivery…"))
+        .toExist()
+        .expect(HtmlLocator.role("button", { name: "Replay" }))
+        .toBeAbsent()
+        .loaded("delivery", { delivery: replayed, run: null })
+        .expect(Locator.text(replayed.id))
+        .toExist();
     }),
   );
 
@@ -106,6 +114,26 @@ describe("DeliveriesPage", () => {
         .loaded("delivery", { delivery: rejected, run: null })
         .expect(HtmlLocator.role("button", { name: "Replay" }))
         .toBeDisabled();
+    }),
+  );
+
+  it.effect("shows why a delivery could not be replayed while that delivery is selected", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(DeliveriesPageNoDeps, { route: selected(accepted) });
+      s.loaded("automations", [automation])
+        .loaded("deliveries", [ignored, accepted])
+        .loaded("delivery", { delivery: accepted, run })
+        .click(HtmlLocator.role("button", { name: "Replay" }))
+        .resolve(
+          ReplayDelivery,
+          DeliveriesMessage.FailedReplay({ id: accepted.id, reason: "server down" }),
+        )
+        .expect(HtmlLocator.role("alert"))
+        .toHaveText("server down")
+        .props({ route: selected(ignored) })
+        .loaded("delivery", { delivery: ignored, run: null })
+        .expect(HtmlLocator.role("alert"))
+        .toBeAbsent();
     }),
   );
 });

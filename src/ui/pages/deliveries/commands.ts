@@ -22,7 +22,7 @@ export class ReplayDelivery extends Command.Service<ReplayDelivery>()(
         client.replayDelivery(id).pipe(
           Effect.match({
             onSuccess: (delivery) => DeliveriesMessage.SucceededReplay({ delivery }),
-            onFailure: (error) => DeliveriesMessage.FailedReplay({ reason: error.message }),
+            onFailure: (error) => DeliveriesMessage.FailedReplay({ id, reason: error.message }),
           }),
         );
     }),

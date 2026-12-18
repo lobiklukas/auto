@@ -64,7 +64,7 @@ const SentryFilterFields = (h: H, view: FormView) => {
     h.div.class("flex flex-col gap-2").children(
       AnyToggle(h, view, "projects", "Any project"),
       isSet(view, "projects") &&
-        TextField(h, model, {
+        TextField(h, view, {
           field: "projects",
           id: "sentry-projects",
           label: "Projects",
@@ -75,7 +75,7 @@ const SentryFilterFields = (h: H, view: FormView) => {
     h.div.class("flex flex-col gap-2").children(
       AnyToggle(h, view, "environments", "Any environment"),
       isSet(view, "environments") &&
-        TextField(h, model, {
+        TextField(h, view, {
           field: "environments",
           id: "sentry-environments",
           label: "Environments",
@@ -110,7 +110,7 @@ const SentryFilterFields = (h: H, view: FormView) => {
       checked: model.rows.unhandledOnly,
       onChange: (selected) => AutomationFormMessage.ToggledUnhandledOnly({ selected }),
     }),
-    TextField(h, model, {
+    TextField(h, view, {
       field: "minEvents",
       id: "sentry-min-events",
       label: "Minimum events",
@@ -153,21 +153,23 @@ export const TriggerFields = (h: H, view: FormView) => {
       ),
     values.trigger === "sentry"
       ? h.div.class("flex flex-col gap-3").children(
-          SelectField(h, view.model, {
+          SelectField(h, view, {
             field: "clientSecret",
             id: "sentry-client-secret",
             label: "Client secret",
             choices: secretOptions(view.secrets, values.clientSecret, "Choose a secret"),
+            required: true,
             hint: "The Internal Integration's client secret: it signs each webhook.",
           }),
-          SelectField(h, view.model, {
+          SelectField(h, view, {
             field: "authToken",
             id: "sentry-auth-token",
             label: "API token",
             choices: secretOptions(view.secrets, values.authToken, "Choose a secret"),
+            required: true,
             hint: "Reads the issue and its latest event (Issue & Event: read).",
           }),
-          TextField(h, view.model, {
+          TextField(h, view, {
             field: "baseUrl",
             id: "sentry-base-url",
             label: "Sentry URL",
@@ -175,7 +177,7 @@ export const TriggerFields = (h: H, view: FormView) => {
           }),
           SentryFilterFields(h, view),
         )
-      : SelectField(h, view.model, {
+      : SelectField(h, view, {
           field: "tokenSecret",
           id: "http-token-secret",
           label: "Token secret",

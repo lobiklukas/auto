@@ -4,12 +4,14 @@
  * the trigger's secret selects. Values are never shown; only names and
  * descriptions are.
  */
+import { describedBy, Description } from "@/lib/fields";
+import { Alert } from "@/components/ui/alert";
 import { inputClass } from "@/components/ui/input";
 import type { Secret } from "../../../domain/Secret.ts";
 import { AppRoute } from "../../routes.ts";
 import { bindingInputId } from "./automationFormState.ts";
 import { AutomationFormMessage, type FormView } from "./AutomationFormModel.ts";
-import { type Choice, Description, describedBy, Group, type H } from "./formFields.ts";
+import { type Choice, Group, type H } from "./formFields.ts";
 
 export type SecretChoice = {
   readonly name: string;
@@ -60,8 +62,7 @@ export const SecretBindings = (h: H, view: FormView) => {
   return Group(
     h,
     "Secrets",
-    view.secretsError !== null &&
-      h.p.attr("role", "alert").class("text-sm text-destructive").children(view.secretsError),
+    view.secretsError !== null && Alert(h).children(view.secretsError),
     choices.length === 0
       ? h.p
           .class("text-sm text-muted-foreground")

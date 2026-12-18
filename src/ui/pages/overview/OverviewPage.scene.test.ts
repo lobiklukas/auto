@@ -13,7 +13,7 @@ import { OverviewPageNoDeps } from "./OverviewPage.ts";
 import { RunNowForm, RunNowFormEvents } from "./RunNowForm.ts";
 
 const automation = testAutomation();
-const runButton = (run: Run) => Locator.attr("data-run-id", run.id);
+const runLink = (run: Run) => Locator.attr("data-run-id", run.id);
 const home = AppRoute.Overview({ search: {} });
 const selecting = (run: Run) => AppRoute.Overview({ search: { run: run.id } });
 
@@ -132,9 +132,15 @@ describe("OverviewPage", () => {
         .loaded("runs", [run])
         .expect(HtmlLocator.label("Filter by automation"))
         .toHaveValue(automation.id)
-        .click(runButton(run))
-        .expectExact(patched(filtered, { run: run.id }))
-        .resolve(Router.PatchSearch, "navigated");
+        .expect(runLink(run))
+        .toHaveAttributes({
+          href: `/?automation=${automation.id}&run=${run.id}`,
+          "aria-current": false,
+        })
+        .props({ route: AppRoute.Overview({ search: { automation: automation.id, run: run.id } }) })
+        .expect(runLink(run))
+        .toHaveAttribute("aria-current", "true")
+        .loaded("run", followed(run));
     }),
   );
 
@@ -155,8 +161,8 @@ describe("OverviewPage", () => {
             testLogChunk(2, "boom\n", "stderr"),
           ]),
         )
-        .expect(runButton(failed))
-        .toHaveAttribute("aria-pressed", "true")
+        .expect(runLink(failed))
+        .toHaveAttribute("aria-current", "true")
         .expect(HtmlLocator.role("heading", { name: "Run detail" }))
         .toExist()
         .expect(Locator.text("hello from workflow"))
@@ -209,12 +215,37 @@ describe("OverviewPage", () => {
         .expectExact(patched(selecting(failed), { run: retried.id }))
         .resolve(Router.PatchSearch, "navigated")
         .props({ route: selecting(retried) })
+        // The retried run's detail, with its Retry, is not shown under the new selection.
+        .expect(Locator.text("Loading run…"))
+        .toExist()
+        .expect(HtmlLocator.role("button", { name: "Retry" }))
+        .toBeAbsent()
         .loaded("runs", [retried, failed])
         .loaded("run", followed(retried, [], false))
         .expect(HtmlLocator.role("status"))
         .toHaveText("Retry queued.")
         .expect(Locator.text(retried.id))
         .toExist();
+    }),
+  );
+
+  it.effect("shows why a run could not be cancelled while that run is selected", () =>
+    Effect.gen(function* () {
+      const running = testRun({ status: "running" });
+      const other = testRun({ id: "run_00000000000000000000000001", status: "running" });
+      const s = yield* loadedScene([running, other], selecting(running));
+      s.loaded("run", followed(running, [], false))
+        .click(HtmlLocator.role("button", { name: "Cancel" }))
+        .resolve(
+          CancelRun,
+          OverviewMessage.FailedCancelRun({ id: running.id, reason: "server down" }),
+        )
+        .expect(HtmlLocator.role("alert"))
+        .toHaveText("server down")
+        .props({ route: selecting(other) })
+        .loaded("run", followed(other, [], false))
+        .expect(HtmlLocator.role("alert"))
+        .toBeAbsent();
     }),
   );
 });

@@ -6,6 +6,7 @@ import { Option, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component, Head, Router, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
+import { Alert } from "@/components/ui/alert";
 import { failureMessage } from "@/lib/results";
 import { AutomationId } from "../../../domain/Ids.ts";
 import { GetAutomation } from "../../automations/GetAutomation.ts";
@@ -21,7 +22,7 @@ export const AutomationFormPageNoDeps = Html.component({
   name: "AutomationFormPage",
   /** The automation to edit; null creates one. */
   props: Schema.Struct({ automationId: Schema.NullOr(AutomationId) }),
-  model: Schema.Struct({}),
+  model: Schema.Null,
   message: AutomationFormPageMessage,
   queries: {
     automation: {
@@ -30,7 +31,7 @@ export const AutomationFormPageNoDeps = Html.component({
     },
   },
 }).make({
-  init: () => ({}),
+  init: () => null,
   update: {
     SavedAutomationForm: ($) => $.run(AppNavigation.Overview.push().pipe(Command.asNoop)),
   },
@@ -59,7 +60,7 @@ export const AutomationFormPageNoDeps = Html.component({
         h.h2.class("text-lg font-medium").children("Edit automation"),
         error === null
           ? h.p.class("text-sm text-muted-foreground").children("Loading automation…")
-          : h.p.attr("role", "alert").class("text-sm text-destructive").children(error),
+          : Alert(h).children(error),
       );
   },
 });

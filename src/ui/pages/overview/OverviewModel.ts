@@ -18,10 +18,9 @@ export const OverviewMessage = UiSchema.TaggedEnum({
   ClickedRefreshAutomations: {},
   ClickedRefreshRuns: {},
   ChangedRunFilter: { automationId: Schema.NullOr(AutomationId) },
-  ClickedRun: { id: RunId },
   ClickedRunNow: { automationId: AutomationId },
   QueuedRunNowForm: { response: HookResponse },
-  ClosedRunNowForm: {},
+  RequestedCloseRunNowForm: {},
   ClickedCopyHookUrl: { automationId: AutomationId },
   CopiedHookUrl: { url: Schema.String, copied: Schema.Boolean },
   ClickedDeleteAutomation: { id: AutomationId },
@@ -31,10 +30,10 @@ export const OverviewMessage = UiSchema.TaggedEnum({
   FailedDeleteAutomation: { reason: Schema.String },
   ClickedCancelRun: { id: RunId },
   SucceededCancelRun: { run: Run },
-  FailedCancelRun: { reason: Schema.String },
+  FailedCancelRun: { id: RunId, reason: Schema.String },
   ClickedRetryRun: { id: RunId },
   SucceededRetryRun: { run: Run },
-  FailedRetryRun: { reason: Schema.String },
+  FailedRetryRun: { id: RunId, reason: Schema.String },
 });
 export type OverviewMessage = typeof OverviewMessage.Type;
 
@@ -44,7 +43,8 @@ export const OverviewModel = Schema.Struct({
   /** The automation whose Delete waits for a confirmation. */
   confirmingDelete: Schema.NullOr(AutomationId),
   automationError: Schema.NullOr(Schema.String),
-  runError: Schema.NullOr(Schema.String),
+  /** Why the run could not be cancelled or retried; shown while it is the selection. */
+  runError: Schema.NullOr(Schema.Struct({ run: RunId, reason: Schema.String })),
   notice: Schema.NullOr(Schema.String),
 });
 export type OverviewModel = typeof OverviewModel.Type;

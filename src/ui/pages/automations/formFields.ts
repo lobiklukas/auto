@@ -4,71 +4,41 @@
  * filters) with each row's problem on its input, and the run settings and env
  * sections.
  */
-import type { Validation, View } from "effect/ui";
+import type { View } from "effect/ui";
 import type { Html } from "effect/ui/html";
 import { Button } from "@/components/ui/button";
-import { fieldDescriptionId, Input, inputClass } from "@/components/ui/input";
+import { Input, inputClass, requiredLabelClass, selectClass } from "@/components/ui/input";
+import { describedBy, Description, errorOf } from "@/lib/fields";
 import { DedupePolicy } from "../../../domain/Automation.ts";
 import {
-  AutomationValidation,
   type FormField,
   type KeyValueList,
   type KeyValueRow,
   rowInputId,
 } from "./automationFormState.ts";
-import {
-  AutomationFormMessage,
-  type AutomationFormModel,
-  type FormView,
-} from "./AutomationFormModel.ts";
+import { AutomationFormMessage, type FormView } from "./AutomationFormModel.ts";
 
 export type H = Html.H<AutomationFormMessage>;
 
-export const selectClass = "h-8 rounded-lg border border-border bg-card px-2 text-sm";
-
-const errorOf = (field: Validation.Field<string>): string | null =>
-  field._tag === "Invalid" ? (field.errors[0] ?? null) : null;
-
-const fieldError = (model: AutomationFormModel, field: FormField): string | null =>
-  errorOf(AutomationValidation.validate(model.form).fields[field]);
-
-/** The error, else the hint, under a control; its id is the control's description id. */
-export const Description = (h: H, id: string, error: string | null, hint: string | undefined) =>
-  error !== null
-    ? h.p.attr("id", fieldDescriptionId(id)).class("text-sm text-destructive").children(error)
-    : hint !== undefined &&
-      h.p.attr("id", fieldDescriptionId(id)).class("text-xs text-muted-foreground").children(hint);
-
-/** `aria-invalid` and `aria-describedby` for a control with this error or hint. */
-export const describedBy = (
-  id: string,
-  error: string | null,
-  hint?: string,
-): {
-  readonly "aria-invalid": "true" | undefined;
-  readonly "aria-describedby": string | undefined;
-} => ({
-  "aria-invalid": error === null ? undefined : "true",
-  "aria-describedby": error === null && hint === undefined ? undefined : fieldDescriptionId(id),
-});
-
 export const TextField = (
   h: H,
-  model: AutomationFormModel,
+  view: FormView,
   options: {
     readonly field: FormField;
     readonly id: string;
     readonly label: string;
     readonly placeholder?: string;
     readonly hint?: string;
+    readonly required?: boolean;
   },
 ) => {
-  const error = fieldError(model, options.field);
+  const error = errorOf(view.fields[options.field]);
   return h.div.class("flex flex-col gap-1.5").children(
     Input(h, {
       id: options.id,
       label: options.label,
-      value: model.form.values[options.field],
+      required: options.required === true,
+      value: view.model.form.values[options.field],
       invalid: error !== null,
       hasExternalDescription: error !== null || options.hint !== undefined,
       onUpdate: (value) => AutomationFormMessage.UpdatedField({ field: options.field, value }),
@@ -81,23 +51,30 @@ export type Choice = { readonly value: string; readonly label: string };
 
 export const SelectField = (
   h: H,
-  model: AutomationFormModel,
+  view: FormView,
   options: {
     readonly field: FormField;
     readonly id: string;
     readonly label: string;
     readonly choices: ReadonlyArray<Choice>;
     readonly hint?: string;
+    readonly required?: boolean;
   },
 ) => {
-  const error = fieldError(model, options.field);
-  const value = model.form.values[options.field];
+  const error = errorOf(view.fields[options.field]);
+  const value = view.model.form.values[options.field];
   return h.div.class("flex flex-col gap-1.5").children(
-    h.label.attr("for", options.id).class("text-sm font-medium").children(options.label),
+    h.label
+      .attr("for", options.id)
+      .class("text-sm font-medium", options.required === true && requiredLabelClass)
+      .children(options.label),
     h.select
       .id(options.id)
       .class(selectClass)
-      .attrs(describedBy(options.id, error, options.hint))
+      .attrs({
+        ...describedBy(options.id, error, options.hint),
+        "aria-required": options.required === true ? "true" : undefined,
+      })
       .value(value)
       .on("change", ({ value }) =>
         AutomationFormMessage.UpdatedField({ field: options.field, value }),
@@ -214,41 +191,42 @@ export const KeyValueRows = (
   );
 };
 
-export const RunSettings = (h: H, model: AutomationFormModel) =>
+export const RunSettings = (h: H, view: FormView) =>
   Group(
     h,
     "Workflow",
-    TextField(h, model, { field: "name", id: "automation-name", label: "Name" }),
-    TextField(h, model, {
+    TextField(h, view, { field: "name", id: "automation-name", label: "Name", required: true }),
+    TextField(h, view, {
       field: "repo",
       id: "automation-repo",
       label: "Repository",
       placeholder: "Local path or git URL",
+      required: true,
     }),
-    TextField(h, model, {
+    TextField(h, view, {
       field: "ref",
       id: "automation-ref",
       label: "Branch or commit",
       placeholder: "Default branch",
     }),
-    TextField(h, model, {
+    TextField(h, view, {
       field: "autoDir",
       id: "automation-auto-dir",
       label: "Workflow folder",
       placeholder: ".auto",
     }),
     h.div.class("grid gap-3 sm:grid-cols-3").children(
-      TextField(h, model, {
+      TextField(h, view, {
         field: "concurrency",
         id: "automation-concurrency",
         label: "Concurrency",
       }),
-      TextField(h, model, {
+      TextField(h, view, {
         field: "maxAttempts",
         id: "automation-max-attempts",
         label: "Max attempts",
       }),
-      SelectField(h, model, {
+      SelectField(h, view, {
         field: "dedupe",
         id: "automation-dedupe",
         label: "Deduplicate",
@@ -258,7 +236,7 @@ export const RunSettings = (h: H, model: AutomationFormModel) =>
     Checkbox(h, {
       id: "automation-enabled",
       label: "Enabled (a disabled automation records its deliveries as ignored)",
-      checked: model.rows.enabled,
+      checked: view.model.rows.enabled,
       onChange: (enabled) => AutomationFormMessage.ToggledEnabled({ enabled }),
     }),
   );

@@ -6,6 +6,7 @@
 import { Effect, Schema, Stream } from "effect";
 import { Command, Component, Head, Router, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
+import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { AutoClient } from "../client/AutoClient.ts";
 import { AutomationFormPage } from "./pages/automations/AutomationFormPage.ts";
@@ -158,8 +159,7 @@ export const AppNoDeps = AppDef.make({
             }).children("Log out"),
           ),
       ),
-      model.logoutError !== null &&
-        h.p.attr("role", "alert").class("text-sm text-destructive").children(model.logoutError),
+      model.logoutError !== null && Alert(h).children(model.logoutError),
       h.main.children(model.signedOut ? LoginPage(h, {}) : pageOf(h, model.route)),
     ),
 });

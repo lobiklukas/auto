@@ -6,16 +6,12 @@
 import { Effect, Result, Schema } from "effect";
 import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
+import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { fieldDescriptionId, inputClass } from "@/components/ui/input";
 import { AutoClient } from "../../../client/AutoClient.ts";
 import { Automation } from "../../../domain/Automation.ts";
-import {
-  DedupeKey,
-  HookResponse,
-  MAX_DEDUPE_KEY_CHARS,
-  ManualRunInput,
-} from "../../../domain/Delivery.ts";
+import { DedupeKey, HookResponse, ManualRunInput } from "../../../domain/Delivery.ts";
 import { AutomationId } from "../../../domain/Ids.ts";
 import { DeliveriesTag } from "../../deliveries/ListDeliveries.ts";
 import { RunsTag } from "../../runs/ListRuns.ts";
@@ -32,7 +28,7 @@ export type RunNowFormMessage = typeof RunNowFormMessage.Type;
 
 export const RunNowFormEvents = UiSchema.TaggedEnum({
   Queued: { response: HookResponse },
-  Closed: {},
+  RequestedClose: {},
 });
 
 export class RunAutomation extends Command.Service<RunAutomation>()("auto/RunAutomation", {
@@ -67,7 +63,7 @@ export const manualRunOf = (
     );
     if (dedupeKeyText.trim() === "") return { event };
     const dedupeKey = yield* Schema.decodeUnknownResult(DedupeKey)(dedupeKeyText).pipe(
-      Result.mapError(() => `A dedupe key is at most ${MAX_DEDUPE_KEY_CHARS} characters.`),
+      Result.mapError((error) => error.message),
     );
     return { event, dedupeKey };
   });
@@ -96,7 +92,7 @@ export const RunNowFormNoDeps = Html.component({
             RunAutomation.make({ automationId: $.props.automation.id, input }),
           ),
       }),
-    ClickedCancel: ($) => $.emit(RunNowFormEvents.Closed()),
+    ClickedCancel: ($) => $.emit(RunNowFormEvents.RequestedClose()),
     SucceededRunAutomation: ($, { response }) => $.emit(RunNowFormEvents.Queued({ response })),
     FailedRunAutomation: ($, { reason }) => $.evolve({ error: reason }),
   },
@@ -144,8 +140,7 @@ export const RunNowFormNoDeps = Html.component({
               `Optional: a run already going with this key is reused (dedupe ${automation.dedupe}).`,
             ),
         ),
-        model.error !== null &&
-          h.p.attr("role", "alert").class("text-sm text-destructive").children(model.error),
+        model.error !== null && Alert(h).children(model.error),
         h.div.class("flex gap-2").children(
           Button(h, { size: "sm", props: { type: "submit", disabled: queueing } }).children(
             queueing ? "Queueing…" : "Queue run",

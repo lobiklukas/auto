@@ -45,9 +45,13 @@ export const AutomationFormModel = Schema.Struct({
 });
 export type AutomationFormModel = typeof AutomationFormModel.Type;
 
-/** What the form's views read: the Model, the secrets to choose from, and each row's problem. */
+/**
+ * What the form's views read: the Model, its text fields as validated once
+ * per render, the secrets to choose from, and each row's problem.
+ */
 export type FormView = {
   readonly model: AutomationFormModel;
+  readonly fields: ReturnType<typeof AutomationValidation.validate>["fields"];
   readonly secrets: ReadonlyArray<Secret>;
   readonly secretsError: string | null;
   /** Empty until a submit was tried, as the text fields' errors are. */

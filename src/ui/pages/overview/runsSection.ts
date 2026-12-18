@@ -1,15 +1,24 @@
 /** The runs section: the filtered run list and the selected run's detail with its live logs. */
-import { Option, Schema } from "effect";
+import { Option } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import type { Html } from "effect/ui/html";
+import { Alert } from "@/components/ui/alert";
 import { Badge, type BadgeVariant } from "@/components/ui/badge";
+import {
+  AutomationFilter,
+  ListDetailSection,
+  ListItemLink,
+  nameOfAutomation,
+} from "@/components/ListDetailSection";
 import { Button } from "@/components/ui/button";
 import { Empty } from "@/components/ui/empty";
 import { formatDuration, formatEvent, formatTimestamp } from "@/lib/format";
-import { failureMessage, isLoading, valueOr } from "@/lib/results";
-import { AutomationId } from "../../../domain/Ids.ts";
+import { failureMessage } from "@/lib/results";
+import type { AutomationId } from "../../../domain/Ids.ts";
 import { isFinished, type Run, type RunLogChunk, type RunStatus } from "../../../domain/Run.ts";
+import { AppRoute } from "../../routes.ts";
 import type { FollowedRun } from "../../runs/FollowRun.ts";
+import { RefreshRuns } from "../../runs/ListRuns.ts";
 import type { OverviewData } from "./automationList.ts";
 import { CancelRun, RetryRun } from "./commands.ts";
 import { OverviewMessage, type OverviewModel } from "./OverviewModel.ts";
@@ -49,10 +58,10 @@ const preClass =
   "overflow-x-auto whitespace-pre-wrap break-words rounded-lg bg-muted/60 p-3 font-mono text-xs";
 
 const RunList = (h: H, data: OverviewData, automationName: (id: AutomationId) => string) => {
-  if (isLoading(data.runs)) {
+  if (AsyncResult.isInitial(data.runs)) {
     return h.p.class("text-sm text-muted-foreground").children("Loading runs…");
   }
-  const runs = valueOr(data.runs, []);
+  const runs = AsyncResult.getOrElse(data.runs, () => []);
   if (runs.length === 0) {
     return Empty(h).children(
       Empty.Header(h).children(
@@ -65,18 +74,13 @@ const RunList = (h: H, data: OverviewData, automationName: (id: AutomationId) =>
     .class("flex flex-col gap-2")
     .attr("aria-label", "Run history")
     .children(
-      runs.map((run) => {
-        const selected = run.id === data.route.search.run;
-        return h.li.key(run.id).children(
-          h.button
-            .attr("type", "button")
+      runs.map((run) =>
+        h.li.key(run.id).children(
+          ListItemLink(h, {
+            href: AppRoute.Overview.href({ search: { ...data.route.search, run: run.id } }),
+            selected: run.id === data.route.search.run,
+          })
             .attr("data-run-id", run.id)
-            .attr("aria-pressed", selected ? "true" : "false")
-            .class(
-              "w-full rounded-xl border p-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
-              selected ? "border-primary bg-primary/5" : "border-border bg-card hover:bg-muted/50",
-            )
-            .on("click", OverviewMessage.ClickedRun({ id: run.id }))
             .children(
               h.div
                 .class("flex items-center justify-between gap-2")
@@ -97,8 +101,8 @@ const RunList = (h: H, data: OverviewData, automationName: (id: AutomationId) =>
                 .class("mt-1 font-mono text-xs text-muted-foreground")
                 .children(formatTimestamp(run.queuedAt)),
             ),
-        );
-      }),
+        ),
+      ),
     );
 };
 
@@ -151,7 +155,7 @@ const Logs = (h: H, { logs, done }: FollowedRun) =>
 
 const RunDetail = (
   h: H,
-  model: OverviewModel,
+  runError: string | null,
   followed: FollowedRun | undefined,
   automationName: (id: AutomationId) => string,
 ) => {
@@ -201,8 +205,7 @@ const RunDetail = (
             "rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive",
           )
           .children(run.error),
-      model.runError !== null &&
-        h.p.attr("role", "alert").class("text-sm text-destructive").children(model.runError),
+      runError !== null && Alert(h).children(runError),
       Logs(h, followed),
       h.div
         .class("flex flex-col gap-1")
@@ -213,11 +216,6 @@ const RunDetail = (
     );
 };
 
-const toRunFilter = (value: string) =>
-  OverviewMessage.ChangedRunFilter({
-    automationId: Option.getOrNull(Schema.decodeUnknownOption(AutomationId)(value)),
-  });
-
 /** The selected run's detail: loading, why it could not be read, or the run as followed. */
 const SelectedRun = (
   h: H,
@@ -225,70 +223,37 @@ const SelectedRun = (
   data: OverviewData,
   automationName: (id: AutomationId) => string,
 ) => {
-  if (data.route.search.run === undefined) return RunDetail(h, model, undefined, automationName);
-  if (isLoading(data.run))
+  const selected = data.route.search.run;
+  if (selected === undefined) return RunDetail(h, null, undefined, automationName);
+  if (AsyncResult.isInitial(data.run)) {
     return h.p.class("text-sm text-muted-foreground").children("Loading run…");
+  }
   const followed = AsyncResult.value(data.run);
   const error = failureMessage(data.run);
+  const runError = model.runError?.run === selected ? model.runError.reason : null;
   return h.div
     .class("flex flex-col gap-2")
     .children(
-      error !== null && h.p.attr("role", "alert").class("text-sm text-destructive").children(error),
-      Option.isSome(followed) && RunDetail(h, model, followed.value, automationName),
+      error !== null && Alert(h).children(error),
+      Option.isSome(followed) && RunDetail(h, runError, followed.value, automationName),
     );
 };
 
 export const RunsSection = (h: H, model: OverviewModel, data: OverviewData) => {
-  const automations = valueOr(data.automations, []);
-  const automationName = (id: AutomationId): string =>
-    automations.find((automation) => automation.id === id)?.name ?? id;
-  const filter = data.route.search.automation ?? null;
-  const refreshing = AsyncResult.isWaiting(data.runs);
-  const listError = failureMessage(data.runs);
-  return h.section
-    .attr("aria-label", "Runs")
-    .class("flex flex-col gap-4")
-    .children(
-      h.div.class("flex flex-wrap items-center justify-between gap-3").children(
-        h.h2.class("text-lg font-medium").children("Runs"),
-        h.div.class("flex items-center gap-2").children(
-          h.label
-            .attr("for", "run-filter")
-            .class("text-sm text-muted-foreground")
-            .children("Filter by automation"),
-          h.select
-            .id("run-filter")
-            .class("h-8 rounded-lg border border-border bg-card px-2 text-sm")
-            .value(filter ?? "")
-            .on("change", ({ value }) => toRunFilter(value))
-            .children(
-              h.option
-                .attr("value", "")
-                .selected(filter === null)
-                .children("All automations"),
-              automations.map((automation) =>
-                h.option
-                  .key(automation.id)
-                  .attr("value", automation.id)
-                  .selected(filter === automation.id)
-                  .children(automation.name),
-              ),
-            ),
-          Button(h, {
-            variant: "outline",
-            size: "sm",
-            props: { type: "button", disabled: refreshing },
-            onPress: OverviewMessage.ClickedRefreshRuns(),
-          }).children(refreshing ? "Refreshing…" : "Refresh"),
-        ),
-      ),
-      listError !== null &&
-        h.p.attr("role", "alert").class("text-sm text-destructive").children(listError),
-      h.div
-        .class("grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]")
-        .children(
-          h.div.class("min-w-0").children(RunList(h, data, automationName)),
-          h.div.class("min-w-0").children(SelectedRun(h, model, data, automationName)),
-        ),
-    );
+  const automations = AsyncResult.getOrElse(data.automations, () => []);
+  const automationName = nameOfAutomation(automations);
+  return ListDetailSection(h, {
+    title: "Runs",
+    filter: AutomationFilter(h, {
+      id: "run-filter",
+      automations,
+      selected: data.route.search.automation ?? null,
+      onChange: (automationId) => OverviewMessage.ChangedRunFilter({ automationId }),
+    }),
+    refreshing: h.isRunning(RefreshRuns),
+    onRefresh: OverviewMessage.ClickedRefreshRuns(),
+    listError: failureMessage(data.runs),
+    list: [RunList(h, data, automationName)],
+    detail: [SelectedRun(h, model, data, automationName)],
+  });
 };

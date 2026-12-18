@@ -7,6 +7,8 @@
 import { Layer, Schema } from "effect";
 import { Command, Component, Head, Router } from "effect/ui";
 import { Html } from "effect/ui/html";
+import { REFRESH_BUDGET } from "@/components/ListDetailSection";
+import { Alert, Notice } from "@/components/ui/alert";
 import { Button, buttonClass } from "@/components/ui/button";
 import { failureMessage } from "@/lib/results";
 import type { HookResponse } from "../../../domain/Delivery.ts";
@@ -17,7 +19,6 @@ import { ListRuns, RefreshRuns } from "../../runs/ListRuns.ts";
 import { AutomationList, type OverviewData } from "./automationList.ts";
 import { CancelRun, CopyHookUrl, DeleteAutomation, RetryRun } from "./commands.ts";
 import { initModel, OverviewMessage, OverviewModel, OverviewRoute } from "./OverviewModel.ts";
-import { RunNowForm } from "./RunNowForm.ts";
 import { RunsSection } from "./runsSection.ts";
 
 const queuedNotice = ({ delivery, run }: HookResponse): string => {
@@ -30,11 +31,7 @@ const queuedNotice = ({ delivery, run }: HookResponse): string => {
 const overviewView = (h: Html.H<OverviewMessage>, model: OverviewModel, data: OverviewData) => {
   const automationError = model.automationError ?? failureMessage(data.automations);
   return h.div.class("flex flex-col gap-8").children(
-    model.notice !== null &&
-      h.p
-        .attr("role", "status")
-        .class("rounded-lg border border-border bg-card px-3 py-2 text-sm")
-        .children(model.notice),
+    model.notice !== null && Notice(h).children(model.notice),
     h.section
       .attr("aria-label", "Automations")
       .class("flex flex-col gap-4")
@@ -54,18 +51,8 @@ const overviewView = (h: Html.H<OverviewMessage>, model: OverviewModel, data: Ov
               .children("New automation"),
           ),
         ),
-        automationError !== null &&
-          h.p.attr("role", "alert").class("text-sm text-destructive").children(automationError),
-        AutomationList(h, model, data, (automation) =>
-          RunNowForm(h, {
-            key: automation.id,
-            props: { automation },
-            onEmit: {
-              Queued: ({ response }) => OverviewMessage.QueuedRunNowForm({ response }),
-              Closed: () => OverviewMessage.ClosedRunNowForm(),
-            },
-          }),
-        ),
+        automationError !== null && Alert(h).children(automationError),
+        AutomationList(h, model, data),
       ),
     RunsSection(h, model, data),
   );
@@ -84,6 +71,8 @@ const OverviewDef = Html.component({
     },
     run: {
       query: FollowRun,
+      // Another run's detail would offer its Cancel or Retry under this selection.
+      dropPrevious: true,
       args: ({ props }) => {
         const id = props.route.search.run;
         return id === undefined ? undefined : { id };
@@ -98,17 +87,16 @@ export const OverviewPageNoDeps = OverviewDef.make({
   update: {
     ClickedRefreshAutomations: ($) =>
       $.evolve({ automationError: null, notice: null }).run(RefreshAutomations.make()),
-    ClickedRefreshRuns: ($) => $.evolve({ runError: null }).run(RefreshRuns.make()),
+    ClickedRefreshRuns: ($) =>
+      $.evolve({ runError: null }).run(
+        RefreshRuns.make().pipe(Command.afterRefetch(REFRESH_BUDGET)),
+      ),
     ChangedRunFilter: ($, { automationId }) =>
       $.evolve({ runError: null }).run(
         Router.patchSearch(AppRoute, $.props.route, {
           automation: automationId ?? undefined,
           run: undefined,
         }).pipe(Command.asNoop),
-      ),
-    ClickedRun: ($, { id }) =>
-      $.evolve({ runError: null }).run(
-        Router.patchSearch(AppRoute, $.props.route, { run: id }).pipe(Command.asNoop),
       ),
     ClickedRunNow: ($, { automationId }) =>
       $.evolve({
@@ -125,7 +113,7 @@ export const OverviewPageNoDeps = OverviewDef.make({
             ),
           );
     },
-    ClosedRunNowForm: ($) => $.evolve({ runNowFor: null }),
+    RequestedCloseRunNowForm: ($) => $.evolve({ runNowFor: null }),
     ClickedCopyHookUrl: ($, { automationId }) =>
       $.evolve({ notice: null }).run(CopyHookUrl.make({ automationId })),
     CopiedHookUrl: ($, { url, copied }) =>
@@ -152,14 +140,14 @@ export const OverviewPageNoDeps = OverviewDef.make({
       $.evolve({ runError: null, notice: null }).run(CancelRun.make({ id })),
     SucceededCancelRun: ($, { run }) =>
       $.evolve({ notice: run.status === "cancelled" ? "Run cancelled." : "Cancel requested." }),
-    FailedCancelRun: ($, { reason }) => $.evolve({ runError: reason }),
+    FailedCancelRun: ($, { id, reason }) => $.evolve({ runError: { run: id, reason } }),
     ClickedRetryRun: ($, { id }) =>
       $.evolve({ runError: null, notice: null }).run(RetryRun.make({ id })),
     SucceededRetryRun: ($, { run }) =>
       $.evolve({ notice: "Retry queued." }).run(
         Router.patchSearch(AppRoute, $.props.route, { run: run.id }).pipe(Command.asNoop),
       ),
-    FailedRetryRun: ($, { reason }) => $.evolve({ runError: reason }),
+    FailedRetryRun: ($, { id, reason }) => $.evolve({ runError: { run: id, reason } }),
   },
   head: () => [Head.title("Automations")],
   view: (h, model) =>

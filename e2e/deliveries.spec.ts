@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { serveApi } from "./api.ts";
+import { expectAccessible } from "./support.ts";
 
 test("lists an automation's deliveries, shows one with its run, and replays it", async ({
   page,
@@ -31,11 +32,13 @@ test("lists an automation's deliveries, shows one with its run, and replays it",
   const history = page.getByRole("list", { name: "Delivery history" });
   await expect(history.getByRole("listitem")).toHaveCount(2);
   const detail = page.getByRole("region", { name: "Delivery detail" });
-  const accepted = history.getByRole("button", { name: /accepted/ });
+  const accepted = history.getByRole("link", { name: /accepted/ });
   await accepted.first().click();
   await expect(page).toHaveURL(/delivery=dlv_/);
   await expect(detail.getByText("manual", { exact: true })).toBeVisible();
   await expect(detail.getByLabel("Body")).toContainText('"by": "hand"');
+  await expect(accepted.first()).toHaveAttribute("aria-current", "true");
+  await expectAccessible(page);
 
   await accepted.last().click();
   await expect(detail.getByLabel("Body")).toContainText('"name": "auto"');

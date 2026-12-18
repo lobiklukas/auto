@@ -3,21 +3,20 @@
  * now, copy the webhook URL, edit, deliveries, delete), and the "Run now"
  * form under the card it was opened on.
  */
-import type { AsyncResult } from "effect/reactivity";
-import type { View } from "effect/ui";
+import { AsyncResult } from "effect/reactivity";
 import type { Html } from "effect/ui/html";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonClass } from "@/components/ui/button";
 import { Empty } from "@/components/ui/empty";
-import { isLoading, valueOr } from "@/lib/results";
 import type { AutoClientError } from "../../../client/AutoClient.ts";
 import type { Automation } from "../../../domain/Automation.ts";
-import { apiPaths } from "../../../routes.ts";
-import type { FollowedRun } from "../../runs/FollowRun.ts";
-import { AppRoute } from "../../routes.ts";
 import type { Run } from "../../../domain/Run.ts";
+import { apiPaths } from "../../../routes.ts";
+import { AppRoute } from "../../routes.ts";
+import type { FollowedRun } from "../../runs/FollowRun.ts";
 import { DeleteAutomation } from "./commands.ts";
 import { OverviewMessage, type OverviewModel, type OverviewRoute } from "./OverviewModel.ts";
+import { RunNowForm } from "./RunNowForm.ts";
 
 type H = Html.H<OverviewMessage>;
 
@@ -28,9 +27,6 @@ export type OverviewData = {
   readonly runs: AsyncResult.AsyncResult<ReadonlyArray<Run>, AutoClientError>;
   readonly run: AsyncResult.AsyncResult<FollowedRun, AutoClientError>;
 };
-
-/** The "Run now" form of an automation, placed by the page. */
-type RunNowSlot<R> = (automation: Automation) => View.Child<OverviewMessage, R>;
 
 const linkClass = buttonClass({ variant: "outline", size: "sm" });
 
@@ -80,12 +76,7 @@ const DeleteControls = (h: H, model: OverviewModel, automation: Automation) => {
   ];
 };
 
-const AutomationCard = <R>(
-  h: H,
-  model: OverviewModel,
-  automation: Automation,
-  runNowForm: RunNowSlot<R>,
-) => {
+const AutomationCard = (h: H, model: OverviewModel, automation: Automation) => {
   const runNowOpen = model.runNowFor === automation.id;
   return h.article
     .class("rounded-xl border border-border bg-card p-4 shadow-card flex flex-col gap-3")
@@ -153,20 +144,23 @@ const AutomationCard = <R>(
           .attr("aria-label", `Copy webhook URL of ${automation.name}`)
           .children("Copy webhook URL"),
       ),
-      runNowOpen && runNowForm(automation),
+      runNowOpen &&
+        RunNowForm(h, {
+          key: automation.id,
+          props: { automation },
+          onEmit: {
+            Queued: ({ response }) => OverviewMessage.QueuedRunNowForm({ response }),
+            RequestedClose: () => OverviewMessage.RequestedCloseRunNowForm(),
+          },
+        }),
     );
 };
 
-export const AutomationList = <R>(
-  h: H,
-  model: OverviewModel,
-  data: OverviewData,
-  runNowForm: RunNowSlot<R>,
-) => {
-  if (isLoading(data.automations)) {
+export const AutomationList = (h: H, model: OverviewModel, data: OverviewData) => {
+  if (AsyncResult.isInitial(data.automations)) {
     return h.p.class("text-sm text-muted-foreground").children("Loading automations…");
   }
-  const automations = valueOr(data.automations, []);
+  const automations = AsyncResult.getOrElse(data.automations, () => []);
   if (automations.length === 0) {
     return Empty(h).children(
       Empty.Header(h).children(
@@ -182,7 +176,7 @@ export const AutomationList = <R>(
       h.li
         .key(automation.id)
         .attr("data-automation-id", automation.id)
-        .children(AutomationCard(h, model, automation, runNowForm)),
+        .children(AutomationCard(h, model, automation)),
     ),
   );
 };
