@@ -3,7 +3,10 @@ import { defineConfig } from "vitest/config";
 
 export default defineConfig({
   resolve: {
-    alias: { "@/": fileURLToPath(new URL("./src/ui/", import.meta.url)) },
+    alias: {
+      "@/": fileURLToPath(new URL("./src/ui/", import.meta.url)),
+      "@auto/sdk": fileURLToPath(new URL("./packages/sdk/src/index.ts", import.meta.url)),
+    },
     dedupe: ["effect"],
   },
   test: {
