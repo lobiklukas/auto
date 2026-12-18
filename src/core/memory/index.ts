@@ -4,6 +4,7 @@ import type { Infrastructure } from "../app.ts";
 import { inlineBackground } from "../background.ts";
 import { DEFAULT_LEASE_MS, RunQueueConfig } from "../runQueue.ts";
 import { type SecretCipher, unconfiguredSecretCipher } from "../secretCipher.ts";
+import { type SentryApi, unavailableSentryApi } from "../sentryApi.ts";
 import type { Stores } from "../stores.ts";
 import { memoryAutomationStore } from "./automations.ts";
 import { memoryDeliveryStore } from "./deliveries.ts";
@@ -21,11 +22,15 @@ export const memoryStores: Layer.Layer<Stores> = Layer.mergeAll(
   memoryDeliveryStore,
 ).pipe(Layer.provide(MemoryTables.layer));
 
-/** Memory stores, inline background work and the given cipher (no key by default). */
+/**
+ * Memory stores, inline background work, the given cipher (no key by default)
+ * and the given Sentry API (none by default: every call fails).
+ */
 export const memoryInfrastructure = (
   options: {
     readonly cipher?: Layer.Layer<SecretCipher>;
     readonly leaseMs?: number;
+    readonly sentryApi?: Layer.Layer<SentryApi>;
   } = {},
 ): Layer.Layer<Infrastructure> =>
   Layer.mergeAll(
@@ -33,4 +38,5 @@ export const memoryInfrastructure = (
     options.cipher ?? unconfiguredSecretCipher,
     inlineBackground,
     RunQueueConfig.layer(options.leaseMs ?? DEFAULT_LEASE_MS),
+    options.sentryApi ?? unavailableSentryApi,
   );

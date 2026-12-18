@@ -2,7 +2,8 @@
  * Executes one claimed run: workspace, `auto.config`, runtime, then the setup
  * and run commands under the config's timeout, with its output streamed to the
  * server. A heartbeat keeps the lease; a requested cancel or a lost lease
- * stops the process (closing its scope kills the process group).
+ * stops the workflow (closing its scope kills the process group, or removes
+ * the run's containers).
  */
 import {
   Clock,
@@ -18,11 +19,14 @@ import {
   Stream,
 } from "effect";
 import type { ClaimedRun } from "../domain/Executor.ts";
-import { loadAutoConfig } from "./autoConfig.ts";
+import { runAutoConfig } from "./autoConfig.ts";
 import { ExecutorClient, ExecutorClientError, isTransient, type Outcome } from "./client.ts";
 import { workflowEnv } from "./env.ts";
 import { type LogShipper, makeLogShipper, maskSecrets } from "./logShipper.ts";
-import { type ProcessSpec, type RuntimeAdapter, Runtimes } from "./runtime.ts";
+import { renewRunDirs } from "./retention.ts";
+import { runStateDir } from "./runDirs.ts";
+import type { RunSession } from "./runtime/contract.ts";
+import { Runtimes } from "./runtimes.ts";
 import { ExecutorSettings, PORTS_PER_SLOT } from "./settings.ts";
 import { Workspaces } from "./workspace.ts";
 
@@ -37,10 +41,10 @@ const systemLine = (shipper: LogShipper, text: string) =>
 
 const FINISH_RETRIES = 5;
 
-const runCommand = (adapter: RuntimeAdapter, spec: ProcessSpec, shipper: LogShipper) =>
+const runCommand = (session: RunSession, command: string, shipper: LogShipper) =>
   Effect.scoped(
     Effect.gen(function* () {
-      const running = yield* adapter.start(spec);
+      const running = yield* session.start(command);
       yield* running.output.pipe(Stream.runForEach(shipper.push));
       return yield* running.exitCode;
     }),
@@ -54,16 +58,14 @@ const runWorkflow = Effect.fn("executor.runWorkflow")(
     const runtimes = yield* Runtimes;
     const { run, automation } = claimed;
 
-    const workspace = yield* workspaces.prepare({
-      run,
-      automation,
-      log: (line) => systemLine(shipper, line),
-    });
-    const config = yield* loadAutoConfig(workspace.dir, automation.autoDir);
+    const log = (line: string) => systemLine(shipper, line);
+
+    const workspace = yield* workspaces.prepare({ claimed, log });
+    const config = yield* runAutoConfig(claimed, workspace.dir);
     const adapter = yield* runtimes.forConfig(config);
     const env = workflowEnv({
       claimed,
-      baseEnv: settings.baseEnv,
+      baseEnv: adapter.baseEnv,
       workdir: workspace.dir,
       autoDir: automation.autoDir,
       runtime: config.runtime,
@@ -71,17 +73,24 @@ const runWorkflow = Effect.fn("executor.runWorkflow")(
       portBase,
       apiUrl: settings.apiUrl,
     });
-    const spec = (command: string): ProcessSpec => ({ command, cwd: workspace.dir, env });
+    const session = yield* adapter.open({
+      run,
+      automation,
+      workspace,
+      stateDir,
+      env,
+      log,
+    });
 
     const steps = Effect.gen(function* () {
       const setup = config.setup?.trim() ?? "";
       if (setup !== "") {
         yield* systemLine(shipper, `setup: ${setup}`);
-        const code = yield* runCommand(adapter, spec(setup), shipper);
+        const code = yield* runCommand(session, setup, shipper);
         if (code !== 0) return failed(`setup exited with code ${code}`, code);
       }
       yield* systemLine(shipper, `run: ${config.run}`);
-      const code = yield* runCommand(adapter, spec(config.run), shipper);
+      const code = yield* runCommand(session, config.run, shipper);
       return code === 0
         ? { status: "succeeded" as const, exitCode: 0, error: null }
         : failed(`workflow exited with code ${code}`, code);
@@ -176,11 +185,14 @@ export const executeRun = Effect.fn("executor.executeRun")(function* (
     Effect.forkScoped,
   );
 
-  const stateDir = path.join(settings.stateRoot, run.id);
+  const stateDir = runStateDir(path, settings.stateRoot, run.id);
+  // The retention of the run's dirs counts from when this worker lets go of it.
+  yield* Effect.addFinalizer(() => renewRunDirs(run.id));
   if (claimed.resume) {
     yield* systemLine(shipper, `attempt ${run.attempt}: resuming with the state in ${stateDir}`);
   }
   const workflow = fs.makeDirectory(stateDir, { recursive: true }).pipe(
+    Effect.andThen(renewRunDirs(run.id)),
     Effect.matchEffect({
       onFailure: (error) =>
         Effect.succeed(failed(`could not create the state dir: ${error.message}`)),

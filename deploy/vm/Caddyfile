@@ -1,0 +1,32 @@
+# TLS for AUTO_DOMAIN (Let's Encrypt, automatic) in front of the auto server.
+{$AUTO_DOMAIN} {
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		# The headers the Cloudflare site sends (public/_headers); test/securityHeaders.test.ts keeps them equal.
+		Content-Security-Policy "default-src 'none'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "no-referrer"
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		-Server
+	}
+
+	# The worker reaches the server directly (http://server:8080); a claim carries decrypted secrets.
+	handle /api/executor/* {
+		respond 404
+	}
+
+	# Trigger endpoints are public: bound the body before it reaches the server.
+	handle /hooks/* {
+		request_body {
+			max_size 5MB
+		}
+		reverse_proxy server:8080
+	}
+
+	handle {
+		reverse_proxy server:8080
+	}
+}

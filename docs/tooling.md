@@ -13,6 +13,7 @@ in `mise.toml` (Bun 1.4.5, Node 24.23.0).
 | Vite + Tailwind v4               | UI dev server/build, token CSS                                                         |
 | Oxfmt / Oxlint + Effect plugin   | Formatting, linting (`no-explicit-any`, no `as` casts, Effect rules)                   |
 | Playwright + axe                 | Browser tests and accessibility                                                        |
+| Docker + Caddy                   | Self-hosted image (`Dockerfile`) and the single-VM stack (`deploy/vm/compose.yml`)     |
 
 `.mcp.json` registers the Effect UI DevTools MCP server at `http://127.0.0.1:4774/mcp`, which
 `DevToolsVite.plugin()` starts under Vite dev (`mise run dev`). It inspects the running app's models and
@@ -28,6 +29,8 @@ TypeScript tooling.
 mise trust && mise install
 mise run check       # typecheck, lint, test, format:check
 mise run dev         # alchemy dev
+mise run serve       # self-hosted Bun server (SQLite) on :8080
+mise run worker      # executor worker against it
 mise run build       # vite build
 mise run test:e2e
 ```

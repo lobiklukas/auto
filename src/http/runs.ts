@@ -1,8 +1,6 @@
 /** Run routes: list, detail, logs, cancel, retry. */
-import * as Effect from "effect/Effect";
+import { Effect, Layer, Schema } from "effect";
 import * as HttpRouter from "effect/http/HttpRouter";
-import * as Layer from "effect/Layer";
-import * as Schema from "effect/Schema";
 import { Runs } from "../core/runs.ts";
 import { AutomationId, RunId } from "../domain/Ids.ts";
 import {

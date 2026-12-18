@@ -121,12 +121,19 @@ Every change keeps the current boundaries (domain → core → api, adapters in 
 - The executor keeps its own record (run → container id) so that it can reattach to a container that is still running
   after its own restart, instead of starting a second one.
 
+As built, the executor keeps no record and never reattaches: a container lives only as long as the attempt that
+started it. A worker removes, at start and every hour, the containers of runs it no longer holds (labels `auto.run`
+and `auto.worker`); the server requeues a run whose lease expired, and its next attempt resumes from
+`AUTO_STATE_DIR` and the kept checkout. Reattaching would need the worker to recover an exec stream it lost, for no
+gain over a resume the workflow has to support anyway.
+
 ### A4. Self-hosted platform adapter (`src/platform/bun/`)
 
-- A Bun HTTP server that serves the same `src/api.ts` routes and the built UI. SQLite stores use `bun:sqlite` with the
-  same `migrations/`, and the executor and scheduler run in the same process.
+- A Bun HTTP server that serves the same `src/api.ts` routes and the built UI. The D1 stores' SQL runs on a SQLite file
+  through `node:sqlite` (built into Bun, and into Node for the tests), with the same `migrations/` applied at boot.
+  The executor runs as its own process (the compose `worker` service), as on Cloudflare.
 - Cloudflare stays as it is: the core does not change, only a second platform is added beside it.
-- `Dockerfile` + `deploy/vm/compose.yml` (auto-server, caddy) + a systemd-free setup (`restart: unless-stopped`).
+- `Dockerfile` + `deploy/vm/compose.yml` (server, worker, caddy) + a systemd-free setup (`restart: unless-stopped`).
 
 ### A5. Runtime adapters
 
@@ -139,6 +146,13 @@ Every change keeps the current boundaries (domain → core → api, adapters in 
   everything the run started).
 - Workspace provider: one shared bare mirror per repo URL (`git fetch`, under a lock), then `git worktree add` per run.
   This replaces `clone --depth 1` + delete. Worktrees are pruned with the state dir.
+
+As built, a run's checkout is a `git clone --shared` of the mirror instead of a `git worktree`: it borrows the
+mirror's objects but has its own refs, config and hooks, with `origin` set to the repository URL. With worktrees, a
+workflow's `git checkout main` made every later fetch into the mirror fail, a fetch pruned a branch the workflow had
+made, and a container that could write the mirror (a worktree's git dir lives in it) could plant config or hooks that
+the worker's own git then ran on the host. The mirror is now mounted read-only and never garbage-collected. For the
+same reason a run's `auto.config` is loaded on its first attempt only and kept outside every mount.
 
 ### A6. Trigger adapters and secrets
 
@@ -208,6 +222,14 @@ It lives in `packages/cli` (Bun, Effect CLI, the client generated from the same 
 so it can never drift from the API. It is tested with e2e tests against the self-hosted server: create, trigger,
 wait, logs, a signed Sentry delivery that is accepted, one that is ignored by a filter, and one with a bad
 signature.
+
+As built (`src/cli/`), it differs from the above in six ways: automations have `apply` (create or update
+by name) and no separate `create`/`update`; `run` has no `--docker` (the executor runs `process` only);
+`validate` checks the config, not trigger filters (they are validated when the spec is applied); `trigger`
+takes `--secret-env VAR` instead of `--sentry`, and the automation's trigger decides what `$VAR` is (an
+`http` trigger's token, or the Sentry client secret that signs the body); the skill
+is `.pi/skills/auto/SKILL.md`; and the client (`src/client/AutoClient.ts`) is written by hand over the
+domain Schemas and `routes.ts`, shared with the UI, not generated from an `HttpApi`.
 
 Registration on the VM is done **with the CLI**: the `sentry-fix` automation is created with
 `auto automations apply -f deploy/vm/automations/sentry-fix.json`, and its secrets with `auto secrets set`. This both

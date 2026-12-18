@@ -47,7 +47,7 @@ export const Run = Schema.Struct({
 });
 export type Run = typeof Run.Type;
 
-/** `system` chunks are the executor's and the server's own lines (clone, setup, restarts). */
+/** `system` chunks are the executor's and the server's own lines (checkout, setup, restarts). */
 export const LogStream = Schema.Literals(["stdout", "stderr", "system"]);
 export type LogStream = typeof LogStream.Type;
 

@@ -6,14 +6,11 @@
  * token is unset too, because a claim carries decrypted secrets. The platform
  * warns at start.
  */
-import * as Context from "effect/Context";
-import * as Effect from "effect/Effect";
+import { Context, Effect, Option, Redacted } from "effect";
 import * as Hex from "effect/encoding/Hex";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import type * as HttpServerResponse from "effect/http/HttpServerResponse";
-import * as Option from "effect/Option";
-import * as Redacted from "effect/Redacted";
 import { constantTimeEqual } from "../core/constantTime.ts";
 import { type RouteError, respond, Unauthorized } from "./respond.ts";
 

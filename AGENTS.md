@@ -11,18 +11,38 @@ Read `README.md` and `docs/` first. This is the `auto` automation orchestrator (
 - `src/api.ts` merges the portable HTTP routes in `src/http/` (`effect/http` HttpRouter layers, one module per
   resource; `src/http/respond.ts` maps typed errors to statuses). They require the core services and
   `ApiAuth`; the platform or a test provides them.
-- `src/platform/` holds adapters: Cloudflare D1 stores, the server config, the Alchemy stack, the Worker
-  entry points. Platform imports domain/core, never the reverse.
-- `src/executor/` is the executor worker (a `Command.Dev` resource under `alchemy dev`). It pulls runs over
-  the executor protocol and runs each workflow as a normal program (`executeRun`). It imports domain and
-  routes only, never the API, core services or platform code.
+- `src/platform/` holds adapters; platform imports domain/core, never the reverse.
+  - `d1/`: the store SQL, written once against D1's statement API (`D1Client`), plus the `node:sqlite`
+    driver and boot migrations. Both hosts use it; do not fork the SQL per platform.
+  - `cloudflare/`: the Alchemy stack, the API Worker and the Website edge. Alchemy/Cloudflare imports
+    stay here (and in `alchemy.run.ts` and `test/stack.test.ts`).
+  - `bun/`: the self-hosted server (`main.ts`). Only `main.ts` imports `@effect/platform-bun`; the rest
+    takes an `HttpServer` and platform services so tests run it on Node.
+  - `serverConfig.ts`: the settings both hosts share.
+- `deploy/vm/` is the single-VM deployment (compose, Caddy, runbook) of the root `Dockerfile`.
+- `src/executor/` is the executor worker (a `Command.Dev` resource under `alchemy dev`, `mise run worker`
+  or the compose `worker` service). It pulls runs over the executor protocol and runs each workflow as a
+  normal program (`executeRun`). It imports domain and routes only, never the API, core services or
+  platform code.
+- `src/client/` is the typed API client (`AutoClient`, over `effect/http` `HttpClient`, decoding with the
+  domain schemas). The UI and the CLI both use it; add an endpoint here, not a second client.
+- `src/cli/` is the `auto` CLI. It reaches the server through `src/client/` only, and runs workflows
+  locally through the executor's modules (`src/cli/localRun.ts`). It may import pure core modules
+  (`automationRules`, `ids`, `time`, `triggers/sentrySignature`), never services or platform code; its
+  test support (`src/cli/testing.ts`) is the exception, serving the API in process from `core/testing.ts`
+  and `http/testing.ts`.
 - `src/ui/` is the Effect UI app; it talks to the API over HTTP only. See `src/ui/AGENTS.md` when present
   and `node_modules/effect/ai-docs/src/90_ui/`.
 - `packages/sandbox*` is a kept runtime seam from the old repo; it is not wired into the executor yet.
 
+## Using auto
+
+To set up, run or debug a workflow or automation, use the `auto` CLI: `.pi/skills/auto/SKILL.md`.
+
 ## Effect rules
 
-- Import modules directly (`import * as Effect from "effect/Effect"`).
+- Import core modules from the `effect` barrel (`import { Effect, Layer, Schema } from "effect"`); import
+  sub-packages by path (`effect/http/HttpRouter`, `effect/ui`, `effect/cli`, `effect/process`, `effect/testing`).
 - Decode untrusted input (HTTP bodies, config files, responses, storage rows) with Schema.
 - Model expected failures with `Schema.TaggedError`; map them to HTTP responses in `src/http/respond.ts`.
 - Services describe capabilities; layers build implementations. Read configuration at the edges.
@@ -39,7 +59,15 @@ The source of truth is `docs/plans/contract.md`; change it there first. In short
   concurrency, maxAttempts, dedupe, enabled, createdAt, updatedAt }`. `repo` is a local directory path
   (relative to the worker's cwd) or a git URL.
 - Workflow config: `.auto/auto.config.ts` → `{ runtime: "process"|"container"|"sandbox", setup?, run,
-  timeout? (max 12h), image?, dockerfile?, resources?, docker?, cache? }`. The executor runs `process` only.
+  timeout? (max 12h), image?, dockerfile?, resources?, docker?, cache? }`. The executor runs `process` (host
+  shell) and `container` (one Docker container per attempt, `docker exec` steps, env via a `0600` env file,
+  workspace/state/mirror mounted at their host paths, cleanup by the `auto.run` label and compose projects
+  named `auto-<runId>*`); `sandbox` is refused.
+- Workspaces: a local path runs in place; a git URL gets a checkout (kept across attempts) that is a
+  `clone --shared` of a bare mirror under `AUTO_MIRRORS_DIR` (read-only in containers), with `origin` the
+  repo URL; a `GIT_TOKEN`/`GH_TOKEN` secret authenticates https fetches per command and is never stored.
+  A run's `auto.config` is loaded once and kept for its resumed attempts. Run dirs are pruned
+  `AUTO_STATE_RETENTION` after the run.
 - Trigger endpoint: `POST /hooks/:automationId` with any JSON body → `202 { delivery, run }`; the run is
   `queued` and never awaited.
 - Runs: `queued → running → succeeded | failed | cancelled`, or back to `queued` / `interrupted` when a

@@ -4,12 +4,7 @@
  * feature off (open admin API, closed executor routes unless both tokens are
  * unset, no secrets) with a warning instead of failing the start.
  */
-import * as Config from "effect/Config";
-import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
-import * as Redacted from "effect/Redacted";
-import * as Schema from "effect/Schema";
+import { Config, Effect, Layer, Option, Redacted, Schema } from "effect";
 import { DEFAULT_LEASE_MS, RunQueueConfig } from "../core/runQueue.ts";
 import {
   type SecretCipher,

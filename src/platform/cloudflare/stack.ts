@@ -6,8 +6,7 @@
 import * as Command from "alchemy/Command";
 import * as Alchemy from "alchemy";
 import * as Cloudflare from "@alchemy.run/cloudflare";
-import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
+import { Effect, Layer } from "effect";
 import { WORKER_FIRST_PATTERNS } from "../../routes.ts";
 import Api from "./api.ts";
 import { Database } from "./database.ts";

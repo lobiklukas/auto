@@ -1,10 +1,10 @@
-/** Automation CRUD routes. */
-import * as Effect from "effect/Effect";
+/** Automation CRUD routes, and an operator's manual run of one. */
+import { Effect, Layer, Schema } from "effect";
 import * as HttpRouter from "effect/http/HttpRouter";
-import * as Layer from "effect/Layer";
-import * as Schema from "effect/Schema";
 import { Automations } from "../core/automations.ts";
+import { Deliveries } from "../core/deliveries.ts";
 import { Automation, AutomationInput, AutomationPatch } from "../domain/Automation.ts";
+import { HookResponse, ManualRunInput } from "../domain/Delivery.ts";
 import { AutomationId } from "../domain/Ids.ts";
 import { PATTERNS } from "../routes.ts";
 import { adminRoute } from "./auth.ts";
@@ -64,4 +64,16 @@ const remove = adminRoute(
   }),
 );
 
-export const automationRoutes = Layer.mergeAll(list, create, get, patch, remove);
+/** Queues a run with the given event, past the trigger's verification and filters. */
+const runManually = adminRoute(
+  "POST",
+  PATTERNS.automationRuns,
+  Effect.gen(function* () {
+    const { id } = yield* HttpRouter.schemaPathParams(IdPath);
+    const { body } = yield* HttpRouter.schemaJson(Schema.Struct({ body: ManualRunInput }));
+    const deliveries = yield* Deliveries;
+    return yield* json(HookResponse, yield* deliveries.runManually(id, body), 201);
+  }),
+);
+
+export const automationRoutes = Layer.mergeAll(list, create, get, patch, remove, runManually);

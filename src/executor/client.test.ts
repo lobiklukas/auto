@@ -6,7 +6,7 @@ import { TestClock } from "effect/testing";
 import { RunId } from "../domain/Ids.ts";
 import { ExecutorClient, ExecutorClientLive } from "./client.ts";
 import { ExecutorSettings } from "./settings.ts";
-import { testSettings } from "./testing.ts";
+import { testSettings, testWorkerSettings } from "./testing.ts";
 
 type Sent = { readonly url: string; readonly auth: string | undefined; readonly body: unknown };
 
@@ -27,12 +27,13 @@ const clientOver = (reply: (url: string) => Effect.Effect<Response>) =>
         return HttpClientResponse.fromWeb(request, yield* reply(url.toString()));
       }),
     );
-    const settings = testSettings("/tmp", {
-      executorToken: Option.some(Redacted.make("exec-token")),
-    });
+    const settings = testSettings("/tmp");
     const layer = ExecutorClientLive.pipe(
       Layer.provide(Layer.succeed(HttpClient.HttpClient, http)),
       Layer.provide(Layer.succeed(ExecutorSettings, ExecutorSettings.of(settings))),
+      Layer.provide(
+        testWorkerSettings({ executorToken: Option.some(Redacted.make("exec-token")) }),
+      ),
     );
     return { layer, sent: Ref.get(sent), settings };
   });

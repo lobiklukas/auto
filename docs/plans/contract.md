@@ -46,11 +46,11 @@ SentryTrigger = {
   kind: "sentry",
   clientSecret: SecretName,          // the Internal Integration's client secret: verifies Sentry-Hook-Signature
   authToken: SecretName,             // a Sentry API token: reads the latest event for the filters
-  baseUrl?: string,                  // default "https://sentry.io"
+  baseUrl?: string,                  // an http(s) URL (400 InvalidRequest otherwise); default "https://sentry.io"
   filters: SentryFilters,
 }
 SentryFilters = {
-  on: ("created" | "regression")[],  // default ["created"]; regression = issue.unresolved for a regressed issue
+  on: ("created" | "regression")[],  // default ["created"]; regression = issue.unresolved with substatus "regressed"
   projects?: string[],               // glob, e.g. "pat-*"
   environments?: string[],
   tags?: Record<string, string[]>,   // e.g. { branch: ["MOB-00000-new-pat"] }; all keys must match, any value per key
@@ -59,6 +59,42 @@ SentryFilters = {
   minEvents?: number,
 }
 Trigger = HttpTrigger | SentryTrigger                        // tagged on `kind`; default { kind: "http" }
+```
+
+### The `sentry` trigger
+
+A hook is verified before anything is stored: `Sentry-Hook-Signature` must be the hex HMAC-SHA256 of the raw body
+with the `clientSecret` secret's value, compared in constant time. A missing or wrong signature is `401 HookRejected`
+and the delivery is `rejected`. A verified hook is stored `pending` and answered `202 { delivery, run: null }` at once
+(Sentry waits about a second); it is evaluated after the response (`Background`):
+
+1. The `Sentry-Hook-Resource` header and the body say what it is. `issue` with action `created` is on `created`;
+   `issue` with action `unresolved` and the issue's `substatus` `regressed` is on `regression` (an issue someone
+   unresolved by hand, substatus `ongoing`, is ignored); `event_alert` (an alert rule's notification) carries its event
+   inline and is not subject to `on` (the alert rule decides when it fires). Anything else (another resource such as
+   `installation`, another issue action, a body that is not such a webhook) is `ignored` with the reason, never an error.
+2. `on` must list the issue webhook's kind.
+3. `SentryApi` reads the issue (`GET {baseUrl}/api/0/issues/:id/`) and, unless the alert carried it, its latest event
+   (`.../events/latest/`), with the `authToken` secret as a bearer token, within 10 s each.
+4. The filters apply in this order, the first that says no naming itself in the reason: `projects` (globs on the
+   project slug: `*` any run, `?` one character), `environments`, `levels` (the event's level, else the issue's),
+   `unhandledOnly` (an exception mechanism with `handled: false`, or the tag `handled: no`), `minEvents` (the issue's
+   event count), `tags` (every key present, with one of its values). A filter left out matches everything; a list
+   that is set must contain the value, so an empty list matches nothing.
+5. A run is queued with `dedupeKey` `"sentry:<issueId>"` and the event below, or the delivery is `ignored` with a
+   reason such as `levels: warning is not one of error, fatal`. A Sentry API failure (or a missing secret) makes it
+   `failed`; a replay re-evaluates the stored body and headers, without the signature.
+
+```ts
+SentryEvent = {                     // the run's AUTO_EVENT
+  source: "sentry", issueId: string, shortId: string,
+  project: string,                  // the project slug
+  url: string | null,               // the issue's permalink
+  environment: string | null, release: string | null,
+  tags: Record<string, string>,     // the event's tags
+  title: string, culprit: string | null,
+  level: string,                    // the event's level, else the issue's
+}
 ```
 
 ## Automation (`src/domain/Automation.ts`)
@@ -89,7 +125,7 @@ env name; a secret env name equal to a plain env key; a plain env key declared t
 
 ## Delivery (`src/domain/Delivery.ts`)
 
-Every request to `/hooks/:id` is recorded.
+Every request to `/hooks/:id` is recorded, and so is every manual run (`POST /api/automations/:id/runs`).
 
 ```ts
 DeliveryStatus = "pending" | "accepted" | "ignored" | "rejected" | "failed"
@@ -98,7 +134,7 @@ DeliveryStatus = "pending" | "accepted" | "ignored" | "rejected" | "failed"
 //  ignored  - a filter or a disabled automation said no, or the automation was deleted meanwhile (reason says which)
 //  rejected - authentication failed (bad signature / token), or the body is not JSON; body is not stored, only its size
 //  failed   - evaluation crashed (reason); can be replayed
-Delivery = { id, automationId, source: "http" | "sentry", status, reason: string | null,
+Delivery = { id, automationId, source: "http" | "sentry" | "manual", status, reason: string | null,
              receivedAt, evaluatedAt: Timestamp | null,
              headers: Record<string,string>,          // allowlist only: content-type, user-agent, sentry-hook-resource, sentry-hook-timestamp, request-id
              body: unknown, event: unknown | null,    // event = the normalized event handed to the run
@@ -123,7 +159,7 @@ RunLogChunk = { runId, seq: number (1..), stream: "stdout" | "stderr" | "system"
 ```
 
 `stdout`/`stderr` are no longer columns on the run: logs are chunks in `run_logs(run_id, seq, stream, text, at)`.
-`system` chunks are the executor's own lines (clone, setup, config errors, attempt restarts). A terminal reason the
+`system` chunks are the executor's own lines (checkout, image, setup, config errors, attempt restarts). A terminal reason the
 server decides (a claimed run that cannot start, an expired lease) goes in the run's `error` only, never in its logs.
 
 ### Lifecycle
@@ -181,8 +217,8 @@ ClaimedRun = {
 }
 ```
 
-The lease is 60 s by default (`AUTO_LEASE_MS`, 3 s..1 h; a value out of range fails the server's start). The server expires leases lazily on every claim (a timer in
-self-hosted mode is a future lane). A worker masks every secret value in log chunks (`***`) before sending them.
+The lease is 60 s by default (`AUTO_LEASE_MS`, 3 s..1 h; a value out of range fails the server's start). The server expires leases lazily on every claim and, in
+self-hosted mode, on a timer every half lease. A worker masks every secret value in log chunks (`***`) before sending them.
 
 The worker sets this env for the workflow process (in addition to the plain env and the secret bindings):
 `AUTO_EVENT`, `AUTO_RUN_ID`, `AUTO_AUTOMATION_ID`, `AUTO_AUTOMATION_NAME`, `AUTO_WORKDIR`, `AUTO_AUTO_DIR`,
@@ -192,7 +228,35 @@ The worker sets this env for the workflow process (in addition to the plain env 
 The process starts from the worker's own env minus its `AUTO_*` settings (so `PATH`, `HOME` and tool config carry
 over), then the plain env, the secret bindings and the `AUTO_*` contract. The `process` runtime is not a sandbox: the
 workflow runs as the worker's user, with that user's env and files, so a worker must not hold credentials (in its env
-or home) that its workflows may not use.
+or home) that its workflows may not use. On a worker that holds the Docker socket (the VM deploy) a `process` run can
+use it too, so it is root on the host.
+
+The `container` runtime runs each attempt in one container (`auto-<runId>-<attempt>`, labels `auto.run=<runId>` and
+`auto.worker=<workerId>`) and `docker exec`s `setup` and `run` into it. Its env starts from `HOME=/tmp` only (not the
+worker's env), then the plain env, the secret bindings and the `AUTO_*` contract, and reaches the container through a
+`0600` `--env-file` in a worker-private temp dir (deleted once the container starts), never argv; a value with a line
+break fails the run. It runs as the worker's `uid:gid` with `no-new-privileges` on Docker's default bridge network (egress
+not restricted), with the workspace and
+`AUTO_STATE_DIR` bind-mounted read-write and a checkout's mirror read-only, all at their host paths (so `AUTO_WORKDIR`
+and `AUTO_STATE_DIR` hold inside and out). `docker: true` adds the host's Docker socket and its group (asked of the
+daemon once per worker). When the attempt ends for any reason, the worker removes the run's containers and every compose
+project named `auto-<runId>` or `auto-<runId>-<suffix>` (label `com.docker.compose.project`), with their volumes and
+networks; a workflow names its compose projects `auto-$AUTO_RUN_ID[-suffix]`. Anything else a `docker: true` workflow
+starts (plain `docker run`, `docker build`, volumes) is the workflow's to remove. At start and every hour the worker
+also removes the resources of runs whose containers carry its `auto.worker` label but which it no longer holds.
+`sandbox` is refused with a clear error.
+
+**Workspaces.** A local `repo` path runs in place. A git URL is fetched into one bare mirror per URL under the worker's
+mirrors root (`AUTO_MIRRORS_DIR`, default `<stateRoot>/mirrors`; never garbage-collected), under a lock, and the run gets
+a checkout at `<stateRoot>/checkouts/<runId>`: a `git clone --shared` of the mirror (its own refs, config and hooks,
+the mirror's objects borrowed), detached at `ref` (the remote's default branch when null), with `origin` set to the
+`repo` URL and the remote's branches as `origin/<branch>`. It is kept across attempts: a resumed attempt
+(`attempt > 1`) reuses it as it is. The run's `auto.config` is loaded on its first attempt and kept in
+`<stateRoot>/configs/<runId>` (never mounted into a container); resumed attempts use that copy. **Git token rule:** when the run's resolved secrets bind the env name `GIT_TOKEN` (else `GH_TOKEN`)
+and the repo is an `http(s)` URL, fetches send `Authorization: Basic base64("x-access-token:<token>")` through
+`http.extraheader` given in that one git command's env (not argv); neither the token nor the URL is stored in the
+mirror's config. A run's state dir, checkout and kept config are kept `AUTO_STATE_RETENTION` (default 7 days, at least
+1 day) after the worker lets go of the run, then pruned by a periodic janitor.
 
 ## Public routes
 
@@ -206,6 +270,7 @@ POST   /api/automations        AutomationInput         → 201 Automation
 GET    /api/automations/:id                            → Automation
 PATCH  /api/automations/:id    AutomationPatch         → Automation
 DELETE /api/automations/:id                            → { ok }   (its queued runs are cancelled)
+POST   /api/automations/:id/runs  { event, dedupeKey? } → 201 { delivery, run }   (a manual run; see below)
 
 GET    /api/secrets                                    → Secret[]
 POST   /api/secrets            SecretInput             → 201 Secret
@@ -226,8 +291,6 @@ POST   /api/deliveries/:id/replay                      → Delivery (a new deliv
 POST   /hooks/:automationId                            (public; verified by the automation's trigger)
        → 202 { delivery: Delivery, run: Run | null }   (http: evaluated synchronously, run set)
        → 202 { delivery, run: null }                    (sentry: evaluated asynchronously; delivery pending)
-                                                         (until the sentry lane lands the sentry handler is a stub:
-                                                          every sentry hook is 401, recorded as rejected)
        → 401 { error } on a failed signature/token (the delivery is recorded as rejected)
        → 400 { error } InvalidHookBody when the body is not JSON (an empty body is {}); checked after the
                         signature/token, and the delivery is recorded as rejected
@@ -236,6 +299,13 @@ POST   /hooks/:automationId                            (public; verified by the 
                         the delivery's outcome fails (the stored delivery then stays pending)
        → 404 unknown automation
 ```
+
+A manual run (`POST /api/automations/:id/runs`) is an operator's: it skips the trigger's verification and
+filters, and queues a run with `event` (any JSON) as its event. It is recorded as a delivery with source `manual`,
+no headers, `event` as its body, and `dedupeKey` (1..256 chars after trimming; absent = null, never deduplicated):
+the automation's `dedupe` policy applies to that key, so `sentry:<issueId>` lines up with the Sentry webhooks' runs.
+A disabled automation records it `ignored` ("automation is disabled") with `run: null`. Replaying a manual delivery
+queues its event again with its `dedupeKey`.
 
 Auth for every `/api/*` route except health, session and executor: `Authorization: Bearer $AUTO_ADMIN_TOKEN` or the
 session cookie. When `AUTO_ADMIN_TOKEN` is unset (local dev), auth is off and the server logs a warning at start.
@@ -251,21 +321,40 @@ decode (including a field rule or a limit out of range) is `400` with code `Inva
 
 - `Automations`, `Secrets`, `Runs`, `Deliveries`, `RunQueue` (claim/heartbeat/logs/finish/expire).
 - Stores: `AutomationStore`, `SecretStore`, `RunStore` (+ `claim` and `expireLeases` as store operations, because they
-  must be atomic), `RunLogStore`, `DeliveryStore`. Memory adapters for tests; D1 adapters in `src/platform/`.
-- `SecretCipher` (encrypt/decrypt) and `Background` (run an effect after the response: `waitUntil` on Workers, inline in
-  tests). The platform provides them.
-- Future lanes: Bun-SQLite store adapters and a forked-fiber `Background` for a self-hosted (Bun) server, and
-  `SentryApi` (read an issue's latest event) with the sentry trigger.
+  must be atomic), `RunLogStore`, `DeliveryStore`. Memory adapters for tests; one SQL adapter in
+  `src/platform/d1/` over D1 (Workers) or a SQLite file through `node:sqlite` (self-hosted Bun).
+- `SecretCipher` (encrypt/decrypt) and `Background` (run an effect after the response: `waitUntil` on Workers, a fiber
+  in the server's scope on Bun, inline in tests). The platform provides them.
+- `SentryApi` (read an issue and its latest event): one implementation over `HttpClient` (`fetch` on both hosts),
+  provided with the infrastructure so tests can stand in for Sentry.
 
 ## Workflow config (`@auto/sdk`)
 
 ```ts
-AutoConfig = {
-  runtime: "process" | "container" | "sandbox",     // "isolate" is removed (never implemented); "process" = host process
-  setup?: string, run: string, timeout?: string,    // e.g. "30s", "5m", "3h"; default 60s, max 12h (decodes to a Duration)
-  image?: string, dockerfile?: string,              // container: exactly one of them
-  resources?: { cpus?: number, memory?: string },   // container limits, e.g. { cpus: 2, memory: "12g" }
-  docker?: boolean,                                 // container: mount the Docker socket (compose, testcontainers)
-  cache?: string[],                                 // container: named cache volumes, e.g. ["yarn:/home/node/.yarn/berry/cache"]
+Common = { setup?: string, run: string, timeout?: string }  // e.g. "30s", "5m", "3h"; default 60s, max 12h (decodes to a Duration)
+
+AutoConfig =                                        // one shape per runtime ("isolate" is removed, never implemented)
+  | { runtime: "process", ...Common }               // a host process
+  | { runtime: "sandbox", ...Common }               // refused by the executor
+  | { runtime: "container", ...Common, ...Container, image: string }
+  | { runtime: "container", ...Common, ...Container, dockerfile: string }
+
+Container = {
+  resources?: { cpus?: number, memory?: string },   // limits, e.g. { cpus: 2, memory: "12g" }
+  docker?: boolean,                                 // mount the Docker socket (compose, testcontainers)
+  cache?: string[],                                 // "name:/abs/path" → volume auto-cache-<automationId>-<name>
 }
 ```
+
+The shapes are exclusive: a container config has exactly one of `image` and `dockerfile`, and a `process` or
+`sandbox` config none of the container fields; the schema (and the `defineConfig` type) refuses anything else.
+
+A `dockerfile` (a path inside the repository) is built with its own directory as the context, tagged
+`auto-image:<hash of that directory and the Dockerfile's name>`, and not rebuilt while the directory is unchanged; an
+`image` is pulled when the host lacks it. A `cache` entry is `name:/absolute/path` (the name a letter or digit, then
+letters, digits, `_`, `.` or `-`); the schema refuses anything else. A container's image needs `sh` and `tail` (steps
+run as `sh -c`, the container idles on `tail -f /dev/null`), plus `stat` with `docker: true` and `chown` with `cache`.
+
+`@auto/sdk` also exports `runContext({ event?, env? })`: the `AUTO_*` variables and the event (decoded with an optional
+Schema) as a typed `RunContext`, throwing `RunContextError` when they are missing or malformed. It has no dependency
+beyond `effect`.

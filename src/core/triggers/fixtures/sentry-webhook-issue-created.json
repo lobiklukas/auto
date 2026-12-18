@@ -1,0 +1,49 @@
+{
+  "action": "created",
+  "installation": { "uuid": "7a485448-a9e2-4c85-8a3c-4f44175783c9" },
+  "data": {
+    "issue": {
+      "id": "7904415565",
+      "shareId": null,
+      "shortId": "PAT-CM-C",
+      "title": "Error: database error; statement and values withheld",
+      "culprit": "GET /api/v2/app-map-recorder-webapp/rest/v1/recordings/:id",
+      "permalink": null,
+      "logger": null,
+      "level": "error",
+      "status": "unresolved",
+      "statusDetails": {},
+      "substatus": "new",
+      "isPublic": false,
+      "platform": "node",
+      "project": {
+        "id": "4512582307545088",
+        "name": "pat-cm",
+        "slug": "pat-cm",
+        "platform": "node-nestjs"
+      },
+      "type": "error",
+      "metadata": {
+        "value": "database error; statement and values withheld",
+        "type": "Error",
+        "filename": "webpack://@pat/context-manager/./src/api/feature-flags/feature-flags.repository.ts",
+        "function": "FeatureFlagsRepository.findByKey"
+      },
+      "numComments": 0,
+      "assignedTo": null,
+      "isBookmarked": false,
+      "isSubscribed": false,
+      "hasSeen": false,
+      "annotations": [],
+      "isUnhandled": true,
+      "count": "1",
+      "userCount": 0,
+      "firstSeen": "2026-12-17T10:08:30.835000Z",
+      "lastSeen": "2026-12-17T10:08:30.835000Z",
+      "url": "https://sentry.io/api/0/organizations/example/issues/7904415565/",
+      "web_url": "https://sentry.io/organizations/example/issues/7904415565/",
+      "project_url": "https://sentry.io/organizations/example/issues/?project=4512582307545088"
+    }
+  },
+  "actor": { "type": "application", "id": "sentry", "name": "Sentry" }
+}

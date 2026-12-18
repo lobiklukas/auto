@@ -1,6 +1,7 @@
 import { NodeServices } from "@effect/platform-node";
 import { describe, expect, it } from "@effect/vitest";
 import { Clock, Duration, Effect, FileSystem, Path } from "effect";
+import { existsSync } from "node:fs";
 import type { ClaimedRun } from "../domain/Executor.ts";
 import { executeRun } from "./execute.ts";
 import {
@@ -210,10 +211,11 @@ describe("executeRun", () => {
 
   it.live("kills the process and finishes cancelled when a cancel is requested", () =>
     Effect.gen(function* () {
-      const repo = yield* workflowRepo({ run: "echo $$ > pid; echo started; exec sleep 30" });
+      const repo = yield* workflowRepo({ run: "echo started; echo $$ > pid; exec sleep 30" });
       const [elapsed, calls] = yield* Effect.timed(
         execute(claimedRun({ repo, leaseMs: 300 }), {
-          heartbeat: (beat) => (beat >= 3 ? "cancel" : "ok"),
+          // Once the workflow is surely running, however slow its start.
+          heartbeat: () => (existsSync(`${repo}/pid`) ? "cancel" : "ok"),
         }),
       );
       expect(Duration.toMillis(elapsed)).toBeLessThan(10_000);
