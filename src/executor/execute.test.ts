@@ -1,6 +1,6 @@
 import { NodeServices } from "@effect/platform-node";
 import { describe, expect, it } from "@effect/vitest";
-import { Duration, Effect, FileSystem, Path } from "effect";
+import { Clock, Duration, Effect, FileSystem, Path } from "effect";
 import type { ClaimedRun } from "../domain/Executor.ts";
 import { executeRun } from "./execute.ts";
 import {
@@ -28,6 +28,8 @@ const execute = (
   options: {
     readonly slot?: number;
     readonly root?: string;
+    /** When the claim was sent; now by default. */
+    readonly claimSentAt?: number;
     readonly heartbeat?: (beat: number) => HeartbeatReply;
     readonly logs?: (call: number) => CallReply;
     readonly finish?: (call: number) => CallReply;
@@ -40,7 +42,8 @@ const execute = (
       logs: options.logs,
       finish: options.finish,
     });
-    yield* executeRun(claimed, options.slot ?? 0).pipe(
+    const claimSentAt = options.claimSentAt ?? (yield* Clock.currentTimeMillis);
+    yield* executeRun(claimed, options.slot ?? 0, claimSentAt).pipe(
       Effect.provide(executorLayer(testSettings(root), client.layer)),
     );
     return yield* client.calls;
@@ -257,6 +260,26 @@ describe("executeRun", () => {
         }),
       );
       expect(Duration.toMillis(elapsed)).toBeLessThan(10_000);
+      expect(finishAttempts(calls)).toEqual([]);
+      const fs = yield* FileSystem.FileSystem;
+      const pid = Number((yield* fs.readFileString(`${repo}/pid`)).trim());
+      expect(isAlive(pid)).toBe(false);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("counts the lease from when the claim was sent, not from when the run starts", () =>
+    Effect.gen(function* () {
+      const repo = yield* workflowRepo({ run: "echo $$ > pid; exec sleep 30" });
+      // A slow claim: its answer came 2 s after it was sent, so 2 s of the 4 s lease are gone.
+      const claimSentAt = (yield* Clock.currentTimeMillis) - 2_000;
+      const [elapsed, calls] = yield* Effect.timed(
+        execute(claimedRun({ repo, leaseMs: 4_000 }), {
+          claimSentAt,
+          heartbeat: () => "hang",
+        }),
+      );
+      expect(Duration.toMillis(elapsed)).toBeGreaterThanOrEqual(1_900);
+      expect(Duration.toMillis(elapsed)).toBeLessThan(3_500);
       expect(finishAttempts(calls)).toEqual([]);
       const fs = yield* FileSystem.FileSystem;
       const pid = Number((yield* fs.readFileString(`${repo}/pid`)).trim());
