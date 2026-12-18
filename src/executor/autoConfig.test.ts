@@ -1,0 +1,63 @@
+import { NodeServices } from "@effect/platform-node";
+import { describe, expect, it } from "@effect/vitest";
+import { Effect, FileSystem, Layer, Path } from "effect";
+import { loadAutoConfig } from "./autoConfig.ts";
+import { ExecutorSettings } from "./settings.ts";
+import { testSettings } from "./testing.ts";
+
+const layer = Layer.succeed(ExecutorSettings, ExecutorSettings.of(testSettings("/tmp"))).pipe(
+  Layer.provideMerge(NodeServices.layer),
+);
+
+const repoWithConfig = Effect.fn("test.repoWithConfig")(function* (file: string, source: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const dir = yield* fs.makeTempDirectoryScoped({ prefix: "auto-config-" });
+  yield* fs.makeDirectory(path.join(dir, ".auto"));
+  const write = (text: string) => fs.writeFileString(path.join(dir, ".auto", file), text);
+  yield* write(source);
+  return { dir, write };
+});
+
+describe("loadAutoConfig", () => {
+  it.live("loads a TypeScript config that imports @auto/sdk", () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const config = yield* loadAutoConfig(path.resolve("examples/hello-auto"), ".auto");
+      expect(config).toEqual({
+        runtime: "process",
+        run: "bun run .auto/workflow.ts",
+        timeout: "30s",
+      });
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.live("sees each edit of the config on the next load", () =>
+    Effect.gen(function* () {
+      const repo = yield* repoWithConfig(
+        "auto.config.mjs",
+        'export default { runtime: "process", run: "echo one" };\n',
+      );
+      expect((yield* loadAutoConfig(repo.dir, ".auto")).run).toBe("echo one");
+      yield* repo.write('export default { runtime: "process", run: "echo two" };\n');
+      expect((yield* loadAutoConfig(repo.dir, ".auto")).run).toBe("echo two");
+    }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
+
+  it.live("reports a config that throws, or exports no valid config", () =>
+    Effect.gen(function* () {
+      const throwing = yield* repoWithConfig(
+        "auto.config.ts",
+        'throw new Error("boom in config");\nexport default {};\n',
+      );
+      expect((yield* Effect.flip(loadAutoConfig(throwing.dir, ".auto"))).message).toBe(
+        "could not load .auto/auto.config.ts: error: boom in config",
+      );
+
+      const invalid = yield* repoWithConfig("auto.config.js", "export default { run: 1 };\n");
+      expect((yield* Effect.flip(loadAutoConfig(invalid.dir, ".auto"))).message).toMatch(
+        /^invalid \.auto\/auto\.config\.js: /,
+      );
+    }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
+});

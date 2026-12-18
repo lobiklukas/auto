@@ -17,8 +17,9 @@ hosts it. The contract every part implements is [`plans/contract.md`](plans/cont
    atomically moves queued runs to `running` — FIFO, within each automation's `concurrency` — and
    returns them with their automation and decrypted secrets.
 5. For each claimed run the worker prepares a workspace (local directory in place, or a git clone at the
-   automation's `ref`), loads `<autoDir>/auto.config.ts`, and runs `setup` then `run` through the runtime
-   adapter with the plain env, the secrets and the `AUTO_*` contract. Output is masked and shipped in
+   automation's `ref`), loads `<autoDir>/auto.config.ts` in a short-lived `bun` process (the worker never
+   imports repository code), and runs `setup` then `run` through the runtime adapter with the plain env,
+   the secrets and the `AUTO_*` contract. Output and the finish error are masked; output is shipped in
    batches to `POST /api/executor/runs/:id/logs`; a heartbeat keeps the lease and carries cancel
    requests; the result goes to `.../finish`.
 6. Under `alchemy dev`, the API Worker runs in workerd with D1 simulated locally, the UI runs on Vite, and

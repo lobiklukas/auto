@@ -63,11 +63,7 @@ const runWorkflow = Effect.fn("executor.runWorkflow")(function* (
         automation,
         log: (line) => systemLine(shipper, line),
       });
-      const config = yield* loadAutoConfig(
-        workspace.dir,
-        automation.autoDir,
-        `${run.id}-${run.attempt}`,
-      );
+      const config = yield* loadAutoConfig(workspace.dir, automation.autoDir);
       const adapter = yield* runtimes.forConfig(config);
       const timeoutMs = parseTimeoutMs(config.timeout) ?? DEFAULT_TIMEOUT_MS;
       const env = workflowEnv({
