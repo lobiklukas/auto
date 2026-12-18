@@ -2,6 +2,7 @@ import { NodeServices } from "@effect/platform-node";
 import { describe, expect, it } from "@effect/vitest";
 import { Effect, FileSystem, Layer, Path, Redacted, Schema } from "effect";
 import { Automation } from "../domain/Automation.ts";
+import type { ClaimedRun } from "../domain/Executor.ts";
 import { MirrorsLive } from "./mirrors.ts";
 import { ExecutorSettings } from "./settings.ts";
 import { claimedRun, gitRepo, sh, testSettings } from "./testing.ts";
@@ -13,8 +14,16 @@ import {
   type WorkspacesShape,
 } from "./workspace.ts";
 
-const automationFor = (repo: string, ref: string | null): Automation =>
-  Schema.decodeUnknownSync(Automation)({ ...claimedRun({ repo }).automation, ref });
+/** A claimed attempt of a run of `repo` at `ref`. */
+const claimedAt = (
+  repo: string,
+  ref: string | null,
+  options: { readonly runId?: string; readonly attempt?: number } = {},
+): ClaimedRun => {
+  const claimed = claimedRun({ repo, ...options });
+  const automation = Schema.decodeUnknownSync(Automation)({ ...claimed.automation, ref });
+  return { ...claimed, automation };
+};
 
 /** Runs `body` with the live `Workspaces` over a temp root (state dirs and mirrors under it). */
 const withWorkspaces = <A, E, R>(
@@ -46,9 +55,7 @@ describe("Workspaces", { timeout: 30_000 }, () => {
           Effect.gen(function* () {
             const lines: Array<string> = [];
             const workspace = yield* workspaces.prepare({
-              run: claimedRun({ repo: repo.url, runId }).run,
-              automation: automationFor(repo.url, ref),
-              secrets: [],
+              claimed: claimedAt(repo.url, ref, { runId }),
               log: (line) => Effect.sync(() => lines.push(line)),
             });
             const version = (yield* fs.readFileString(path.join(workspace.dir, "version"))).trim();
@@ -83,9 +90,7 @@ describe("Workspaces", { timeout: 30_000 }, () => {
             Effect.gen(function* () {
               const lines: Array<string> = [];
               const workspace = yield* workspaces.prepare({
-                run: claimedRun({ repo: repo.url, runId, attempt }).run,
-                automation: automationFor(repo.url, null),
-                secrets: [],
+                claimed: claimedAt(repo.url, null, { runId, attempt }),
                 log: (line) => Effect.sync(() => lines.push(line)),
               });
               return { dir: workspace.dir, lines };
@@ -113,9 +118,7 @@ describe("Workspaces", { timeout: 30_000 }, () => {
         const fs = yield* FileSystem.FileSystem;
         const prepare = (repo: string) =>
           workspaces.prepare({
-            run: claimedRun({ repo }).run,
-            automation: automationFor(repo, null),
-            secrets: [],
+            claimed: claimedAt(repo, null),
             log: () => Effect.void,
           });
 
@@ -134,9 +137,7 @@ describe("Workspaces", { timeout: 30_000 }, () => {
         const repo = "--upload-pack=touch pwned.git";
         const error = yield* workspaces
           .prepare({
-            run: claimedRun({ repo }).run,
-            automation: automationFor(repo, null),
-            secrets: [],
+            claimed: claimedAt(repo, null),
             log: () => Effect.void,
           })
           .pipe(Effect.flip);

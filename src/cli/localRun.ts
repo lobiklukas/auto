@@ -14,7 +14,7 @@ import { ExecutorClient, type Outcome } from "../executor/client.ts";
 import { DockerCliLive } from "../executor/docker/cli.ts";
 import { executeRun } from "../executor/execute.ts";
 import { MirrorsLive } from "../executor/mirrors.ts";
-import { MIRRORS_DIR } from "../executor/runDirs.ts";
+import { MIRRORS_DIR, runStateDir } from "../executor/runDirs.ts";
 import { RuntimesLive } from "../executor/runtimes.ts";
 import { baseEnvOf, ExecutorSettings } from "../executor/settings.ts";
 import { WorkspacesLive } from "../executor/workspace.ts";
@@ -150,7 +150,7 @@ export const runLocally = Effect.fn("cli.runLocally")(function* <R>(input: Local
   const result: LocalRunResult = {
     ...finished.value,
     runId: claimed.run.id,
-    stateDir: path.join(settings.stateRoot, claimed.run.id),
+    stateDir: runStateDir(path, settings.stateRoot, claimed.run.id),
   };
   return result;
 });

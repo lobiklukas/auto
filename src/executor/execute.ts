@@ -60,13 +60,8 @@ const runWorkflow = Effect.fn("executor.runWorkflow")(
 
     const log = (line: string) => systemLine(shipper, line);
 
-    const workspace = yield* workspaces.prepare({
-      run,
-      automation,
-      secrets: claimed.secrets,
-      log,
-    });
-    const config = yield* runAutoConfig(run.id, workspace.dir, automation.autoDir);
+    const workspace = yield* workspaces.prepare({ claimed, log });
+    const config = yield* runAutoConfig(claimed, workspace.dir);
     const adapter = yield* runtimes.forConfig(config);
     const env = workflowEnv({
       claimed,

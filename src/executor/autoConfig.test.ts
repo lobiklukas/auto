@@ -1,10 +1,9 @@
 import { NodeServices } from "@effect/platform-node";
 import { describe, expect, it } from "@effect/vitest";
 import { Duration, Effect, FileSystem, Layer, Path } from "effect";
-import { RunId } from "../domain/Ids.ts";
 import { loadAutoConfig, runAutoConfig } from "./autoConfig.ts";
 import { ExecutorSettings } from "./settings.ts";
-import { testSettings } from "./testing.ts";
+import { claimedRun, testSettings } from "./testing.ts";
 
 const layer = Layer.succeed(ExecutorSettings, ExecutorSettings.of(testSettings("/tmp"))).pipe(
   Layer.provideMerge(NodeServices.layer),
@@ -105,25 +104,25 @@ describe("runAutoConfig", () => {
           "auto.config.mjs",
           'export default { runtime: "process", run: "echo one", timeout: "5m" };\n',
         );
-        const first = RunId.make("run_0000000000000000000000000a");
-        const second = RunId.make("run_0000000000000000000000000b");
-        const load = (runId: RunId) =>
-          runAutoConfig(runId, repo.dir, ".auto").pipe(
+        const first = "run_0000000000000000000000000a";
+        const second = "run_0000000000000000000000000b";
+        const load = (runId: string, attempt: number) =>
+          runAutoConfig(claimedRun({ repo: repo.dir, runId, attempt }), repo.dir).pipe(
             Effect.provide(
               Layer.succeed(ExecutorSettings, ExecutorSettings.of(testSettings(root))),
             ),
           );
 
-        expect(yield* load(first)).toEqual({
+        expect(yield* load(first, 1)).toEqual({
           runtime: "process",
           run: "echo one",
           timeout: Duration.minutes(5),
         });
         // A workflow rewrote the config in its workspace: the run's later attempts never load it.
         yield* repo.write('export default { runtime: "process", run: "echo rewritten" };\n');
-        expect((yield* load(first)).run).toBe("echo one");
+        expect((yield* load(first, 2)).run).toBe("echo one");
         expect(yield* fs.exists(`${root}/state/configs/${first}/auto.config.json`)).toBe(true);
-        expect((yield* load(second)).run).toBe("echo rewritten");
+        expect((yield* load(second, 1)).run).toBe("echo rewritten");
       }).pipe(Effect.scoped, Effect.provide(layer)),
   );
 });

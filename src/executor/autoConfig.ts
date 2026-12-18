@@ -9,7 +9,7 @@
  */
 import { AutoConfig } from "@auto/sdk";
 import { Effect, FileSystem, Path, Schema } from "effect";
-import type { RunId } from "../domain/Ids.ts";
+import type { ClaimedRun } from "../domain/Executor.ts";
 import { runToCompletion } from "./process.ts";
 import { runConfigDir } from "./runDirs.ts";
 import { ExecutorSettings } from "./settings.ts";
@@ -80,13 +80,13 @@ const KeptConfig = Schema.fromJsonString(AutoConfig);
  * The run's config: loaded from the workspace once, then kept in the run's
  * config dir for the attempts that resume the run. The config runs on the
  * worker's host and an attempt's workflow can rewrite the workspace, so a
- * later attempt never loads it from there again.
+ * resumed attempt never loads it from there again once it was kept.
  */
 export const runAutoConfig = Effect.fn("runAutoConfig")(function* (
-  runId: RunId,
+  { run, automation, resume }: ClaimedRun,
   workdir: string,
-  autoDir: string,
 ) {
+  const runId = run.id;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const settings = yield* ExecutorSettings;
@@ -95,15 +95,17 @@ export const runAutoConfig = Effect.fn("runAutoConfig")(function* (
   const failure = (reason: string) =>
     new AutoConfigError({ message: `the config kept for ${runId}: ${reason}` });
 
-  if (yield* fs.exists(file).pipe(Effect.mapError((error) => failure(error.message)))) {
-    const kept = yield* fs
+  const kept =
+    resume && (yield* fs.exists(file).pipe(Effect.mapError((error) => failure(error.message))));
+  if (kept) {
+    const contents = yield* fs
       .readFileString(file)
       .pipe(Effect.mapError((error) => failure(error.message)));
-    return yield* Schema.decodeUnknownEffect(KeptConfig)(kept).pipe(
+    return yield* Schema.decodeUnknownEffect(KeptConfig)(contents).pipe(
       Effect.mapError((issue) => failure(issue.message)),
     );
   }
-  const config = yield* loadAutoConfig(workdir, autoDir);
+  const config = yield* loadAutoConfig(workdir, automation.autoDir);
   const encoded = yield* Schema.encodeEffect(KeptConfig)(config).pipe(
     Effect.mapError((issue) => failure(issue.message)),
   );

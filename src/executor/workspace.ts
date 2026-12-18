@@ -8,7 +8,6 @@
 import { Context, Effect, FileSystem, Layer, Path, type Redacted, Schema } from "effect";
 import type { Automation } from "../domain/Automation.ts";
 import type { ClaimedRun } from "../domain/Executor.ts";
-import type { Run } from "../domain/Run.ts";
 import { type MirrorError, Mirrors } from "./mirrors.ts";
 import { runCheckoutDir } from "./runDirs.ts";
 import { ExecutorSettings } from "./settings.ts";
@@ -25,9 +24,7 @@ export type Workspace = {
 
 export type WorkspacesShape = {
   readonly prepare: (input: {
-    readonly run: Run;
-    readonly automation: Automation;
-    readonly secrets: ClaimedRun["secrets"];
+    readonly claimed: ClaimedRun;
     /** A `system` log line for the run. */
     readonly log: (line: string) => Effect.Effect<void>;
   }) => Effect.Effect<Workspace, WorkspaceError | MirrorError>;
@@ -60,15 +57,22 @@ export const WorkspacesLive: Layer.Layer<
     const path = yield* Path.Path;
 
     const checkout = Effect.fn("Workspaces.checkout")(function* (
-      run: Run,
-      automation: Automation,
-      secrets: ClaimedRun["secrets"],
+      { run, automation, secrets, resume }: ClaimedRun,
       log: (line: string) => Effect.Effect<void>,
     ) {
       const dir = runCheckoutDir(path, settings.stateRoot, run.id);
       const mirrorDir = mirrors.mirrorDirOf(automation.repo);
-      const made = yield* fs.exists(dir).pipe(Effect.orElseSucceed(() => false));
-      if (made && run.attempt > 1) {
+      const made =
+        resume &&
+        (yield* fs
+          .exists(dir)
+          .pipe(
+            Effect.mapError(
+              (error) =>
+                new WorkspaceError({ message: `could not inspect ${dir}: ${error.message}` }),
+            ),
+          ));
+      if (made) {
         yield* log(`attempt ${run.attempt}: reusing the checkout ${dir} as it is`);
         return { dir, mirrorDir };
       }
@@ -106,10 +110,10 @@ export const WorkspacesLive: Layer.Layer<
     });
 
     return Workspaces.of({
-      prepare: ({ run, automation, secrets, log }) =>
-        isGitRepo(automation.repo)
-          ? checkout(run, automation, secrets, log)
-          : local(automation, log),
+      prepare: ({ claimed, log }) =>
+        isGitRepo(claimed.automation.repo)
+          ? checkout(claimed, log)
+          : local(claimed.automation, log),
     });
   }),
 );
