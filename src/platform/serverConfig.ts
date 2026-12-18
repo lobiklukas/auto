@@ -1,7 +1,8 @@
 /**
  * The server's configuration, read at the platform edge: the API tokens, the
  * secret encryption key and the lease length. An unset token or key turns that
- * feature off with a warning instead of failing the start.
+ * feature off (open admin API, closed executor routes unless both tokens are
+ * unset, no secrets) with a warning instead of failing the start.
  */
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
@@ -38,7 +39,11 @@ export const warnAboutServerConfig = Effect.fn("ServerConfig.warn")(function* (
     yield* Effect.logWarning("AUTO_ADMIN_TOKEN is not set: the API is open (local dev only)");
   }
   if (Option.isNone(config.executorToken)) {
-    yield* Effect.logWarning("AUTO_EXECUTOR_TOKEN is not set: any caller can act as an executor");
+    yield* Effect.logWarning(
+      Option.isNone(config.adminToken)
+        ? "AUTO_EXECUTOR_TOKEN is not set: any caller can act as an executor (local dev only)"
+        : "AUTO_EXECUTOR_TOKEN is not set: the executor routes are closed",
+    );
   }
   if (Option.isNone(config.secretKey)) {
     yield* Effect.logWarning("AUTO_SECRET_KEY is not set: secrets cannot be created or used");

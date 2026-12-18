@@ -199,6 +199,10 @@ POST   /hooks/:automationId                            (public; verified by the 
 Auth for every `/api/*` route except health, session and executor: `Authorization: Bearer $AUTO_ADMIN_TOKEN` or the
 session cookie. When `AUTO_ADMIN_TOKEN` is unset (local dev), auth is off and the server logs a warning at start.
 
+The executor routes take `Authorization: Bearer $AUTO_EXECUTOR_TOKEN`. They fail closed: with `AUTO_EXECUTOR_TOKEN`
+unset they are open only while `AUTO_ADMIN_TOKEN` is unset too (local dev); with an admin token but no executor token
+every executor call is `401 Unauthorized` (a claim carries decrypted secrets), and the server warns at start.
+
 Errors are `{ error: string, code: string }` with `code` = the tagged error's tag.
 
 ## Core services (portable: `src/core/`)

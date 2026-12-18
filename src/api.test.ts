@@ -131,6 +131,20 @@ describe("auto API", () => {
     }).pipe(Effect.provide(withAuth({}))),
   );
 
+  it.effect("closes the executor routes when only the admin token is configured", () =>
+    Effect.gen(function* () {
+      const fetch = yield* inProcessApi;
+      const claim = { body: { workerId: "w1", slots: 1 } };
+      for (const credentials of [{}, admin, { token: "anything" }]) {
+        const error = yield* expectJson(fetch, "POST", "/api/executor/claim", 401, ErrorBody, {
+          ...claim,
+          ...credentials,
+        });
+        expect(error.code).toBe("Unauthorized");
+      }
+    }).pipe(Effect.provide(withAuth({ admin: ADMIN }))),
+  );
+
   it.effect("creates, reads, patches and deletes automations, with typed 4xx errors", () =>
     Effect.gen(function* () {
       const fetch = yield* inProcessApi;
@@ -230,6 +244,7 @@ describe("auto API", () => {
       yield* expectJson(fetch, "POST", `/api/runs/${run.id}/retry`, 409, ErrorBody, admin);
 
       const claimed = yield* expectJson(fetch, "POST", "/api/executor/claim", 200, ClaimResponse, {
+        ...executor,
         body: { workerId: "w1", slots: 1 },
       });
       expect(claimed.runs[0]?.run.id).toBe(run.id);
@@ -241,18 +256,22 @@ describe("auto API", () => {
         200,
         HeartbeatResponse,
         {
+          ...executor,
           body: { workerId: "w1" },
         },
       );
       expect(beat.cancelRequested).toBe(false);
       yield* expectJson(fetch, "POST", `${runPath}/heartbeat`, 409, ErrorBody, {
+        ...executor,
         body: { workerId: "w2" },
       });
       const logged = yield* expectJson(fetch, "POST", `${runPath}/logs`, 200, LogsResponse, {
+        ...executor,
         body: { workerId: "w1", chunks: [{ stream: "stdout", text: "hola, auto!\n" }] },
       });
       expect(logged.lastSeq).toBe(1);
       const finished = yield* expectJson(fetch, "POST", `${runPath}/finish`, 200, Run, {
+        ...executor,
         body: { workerId: "w1", status: "succeeded", exitCode: 0, error: null },
       });
       expect(finished.status).toBe("succeeded");
@@ -291,7 +310,7 @@ describe("auto API", () => {
       expect(yield* expectJson(fetch, "GET", `/api/runs/${retried.id}`, 200, Run, admin)).toEqual(
         cancelled,
       );
-    }).pipe(Effect.provide(withAuth({ admin: ADMIN }))),
+    }).pipe(Effect.provide(withAuth({ admin: ADMIN, executor: EXECUTOR }))),
   );
 
   it.effect(
@@ -346,11 +365,12 @@ describe("auto API", () => {
           200,
           ClaimResponse,
           {
+            ...executor,
             body: { workerId: "w1", slots: 1 },
           },
         );
         expect(claimed.runs[0]?.secrets).toEqual([{ env: "GH_TOKEN", value }]);
-      }).pipe(Effect.provide(withAuth({ admin: ADMIN }))),
+      }).pipe(Effect.provide(withAuth({ admin: ADMIN, executor: EXECUTOR }))),
   );
 
   it.effect("lists, gets and replays deliveries; a rejected one cannot be replayed", () =>

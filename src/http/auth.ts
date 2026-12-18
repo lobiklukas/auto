@@ -1,7 +1,10 @@
 /**
  * API authentication. Admin routes take `Authorization: Bearer $AUTO_ADMIN_TOKEN`
  * or the `auto_session` cookie; executor routes take `$AUTO_EXECUTOR_TOKEN`.
- * An unset token turns that check off (local dev); the platform warns at start.
+ * An unset admin token turns the admin check off (local dev). Executor routes
+ * fail closed: without an executor token they are open only while the admin
+ * token is unset too, because a claim carries decrypted secrets. The platform
+ * warns at start.
  */
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -68,8 +71,13 @@ export const requireAdmin = Effect.gen(function* () {
 });
 
 export const requireExecutor = Effect.gen(function* () {
-  const { executorToken } = yield* ApiAuth;
-  if (Option.isNone(executorToken)) return;
+  const { admin, executorToken } = yield* ApiAuth;
+  if (Option.isNone(executorToken)) {
+    if (Option.isNone(admin)) return;
+    return yield* new Unauthorized({
+      message: "AUTO_EXECUTOR_TOKEN is not set, so the executor routes are closed",
+    });
+  }
   const request = yield* HttpServerRequest.HttpServerRequest;
   if (matches(bearerToken(request), executorToken.value)) return;
   return yield* new Unauthorized({ message: "the executor token is required" });

@@ -98,12 +98,12 @@ curl http://localhost:5173/api/runs/<run-id>/logs
 
 Configuration (all optional in local dev):
 
-| Server (API Worker)   | Meaning                                                                    |
-| --------------------- | -------------------------------------------------------------------------- |
-| `AUTO_ADMIN_TOKEN`    | Bearer token (or `auto_session` cookie) for `/api/*`; unset = open, warned |
-| `AUTO_EXECUTOR_TOKEN` | Bearer token for `/api/executor/*`; unset = open, warned                   |
-| `AUTO_SECRET_KEY`     | Base64 32-byte AES-GCM key for secrets; unset = secrets cannot be used     |
-| `AUTO_LEASE_MS`       | Run lease length (default 60000); workers heartbeat every third of it      |
+| Server (API Worker)   | Meaning                                                                                    |
+| --------------------- | ------------------------------------------------------------------------------------------ |
+| `AUTO_ADMIN_TOKEN`    | Bearer token (or `auto_session` cookie) for `/api/*`; unset = open, warned                 |
+| `AUTO_EXECUTOR_TOKEN` | Bearer token for `/api/executor/*`; unset = closed (open only with no admin token), warned |
+| `AUTO_SECRET_KEY`     | Base64 32-byte AES-GCM key for secrets; unset = secrets cannot be used                     |
+| `AUTO_LEASE_MS`       | Run lease length (default 60000); workers heartbeat every third of it                      |
 
 | Executor worker         | Meaning                                                          |
 | ----------------------- | ---------------------------------------------------------------- |

@@ -48,4 +48,5 @@ hosts it. The contract every part implements is [`plans/contract.md`](plans/cont
   executor and a lost worker costs only its lease.
 - **Leases are settled lazily** on every claim; the attempt budget (`maxAttempts`) bounds restarts.
 - **Auth at the edge of the API**: admin token or session cookie for `/api/*`, executor token for
-  `/api/executor/*`; hooks are verified by their trigger. Unset tokens turn auth off for local dev.
+  `/api/executor/*`; hooks are verified by their trigger. With no tokens at all auth is off (local dev);
+  the executor routes otherwise fail closed without their token, since a claim carries decrypted secrets.
