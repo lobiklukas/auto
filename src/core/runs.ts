@@ -1,91 +1,166 @@
 /**
- * Application operations for runs: trigger an automation, record the run as
- * running, execute the workflow through the Executor boundary, then store the
- * outcome. A failed executor call becomes a failed run rather than a lost one.
+ * Application operations for runs: queue one (deduplicated per the
+ * automation's policy), read runs and their logs, cancel, retry.
  */
-import { Clock, Context, Effect, Layer } from "effect";
-import type { AutomationError } from "../domain/Automation.ts";
-import { type AutomationId, RunId } from "../domain/Ids.ts";
-import { type Run, RunNotFound, type RunStorageError, type WorkflowResult } from "../domain/Run.ts";
-import { Executor } from "./executor.ts";
-import { mintRunId } from "./ids.ts";
-import { RunStore } from "./stores.ts";
+import { Context, Effect, Layer } from "effect";
+import type {
+  Automation,
+  AutomationNotFound,
+  AutomationStorageError,
+  DedupePolicy,
+} from "../domain/Automation.ts";
+import type { AutomationId, DeliveryId, RunId } from "../domain/Ids.ts";
+import {
+  DEFAULT_LOG_PAGE_LIMIT,
+  DEFAULT_RUN_LIST_LIMIT,
+  InvalidRunState,
+  isFinished,
+  MAX_LOG_PAGE_LIMIT,
+  MAX_RUN_LIST_LIMIT,
+  type Run,
+  type RunLogPage,
+  RunNotFound,
+  type RunStatus,
+  type RunStorageError,
+} from "../domain/Run.ts";
 import { Automations } from "./automations.ts";
+import { mintRunId } from "./ids.ts";
+import { type EnqueueResult, RunLogStore, RunStore } from "./stores.ts";
+import { nowIso } from "./time.ts";
+
+export type EnqueueInput = {
+  readonly automation: Automation;
+  readonly event: unknown;
+  readonly dedupeKey: string | null;
+  readonly deliveryId: DeliveryId | null;
+};
+
+export type RunListInput = {
+  readonly automationId?: AutomationId | undefined;
+  readonly status?: RunStatus | undefined;
+  readonly limit?: number | undefined;
+};
+
+export type LogPageInput = {
+  readonly after?: number | undefined;
+  readonly limit?: number | undefined;
+};
 
 export type RunsShape = {
-  readonly trigger: (
-    automationId: AutomationId,
-    event: unknown,
-  ) => Effect.Effect<Run, AutomationError | RunStorageError>;
-  readonly list: (
-    automationId?: AutomationId,
-  ) => Effect.Effect<ReadonlyArray<Run>, RunStorageError>;
+  readonly enqueue: (input: EnqueueInput) => Effect.Effect<EnqueueResult, RunStorageError>;
+  readonly list: (input: RunListInput) => Effect.Effect<ReadonlyArray<Run>, RunStorageError>;
   readonly get: (id: RunId) => Effect.Effect<Run, RunNotFound | RunStorageError>;
+  readonly logs: (
+    id: RunId,
+    page: LogPageInput,
+  ) => Effect.Effect<RunLogPage, RunNotFound | RunStorageError>;
+  /** Cancels a queued run, asks the worker of a running one to stop; a finished run is unchanged. */
+  readonly cancel: (id: RunId) => Effect.Effect<Run, RunNotFound | RunStorageError>;
+  /** Queues a new run with the same event, skipping dedupe. Only finished runs can be retried. */
+  readonly retry: (
+    id: RunId,
+  ) => Effect.Effect<
+    Run,
+    RunNotFound | InvalidRunState | AutomationNotFound | AutomationStorageError | RunStorageError
+  >;
 };
 
 export class Runs extends Context.Service<Runs, RunsShape>()("auto/Runs") {}
 
+const DEDUPE_STATUSES: Record<DedupePolicy, ReadonlyArray<RunStatus>> = {
+  none: [],
+  active: ["queued", "running"],
+  "active-or-succeeded": ["queued", "running", "succeeded"],
+};
+
+const clamp = (value: number | undefined, fallback: number, max: number): number =>
+  value === undefined ? fallback : Math.min(Math.max(Math.trunc(value), 1), max);
+
 const make = Effect.gen(function* () {
-  const runStore = yield* RunStore;
+  const store = yield* RunStore;
+  const logStore = yield* RunLogStore;
   const automations = yield* Automations;
-  const executor = yield* Executor;
 
-  const trigger = Effect.fn("Runs.trigger")(function* (automationId: AutomationId, event: unknown) {
-    const automation = yield* automations.get(automationId);
-
-    const id = yield* mintRunId;
-    const startedAt = new Date(yield* Clock.currentTimeMillis).toISOString();
-    const running: Run = {
-      id,
-      automationId,
-      status: "running",
-      event,
-      stdout: "",
-      stderr: "",
+  const newRun = Effect.fn("Runs.newRun")(function* (input: EnqueueInput) {
+    const run: Run = {
+      id: yield* mintRunId,
+      automationId: input.automation.id,
+      deliveryId: input.deliveryId,
+      status: "queued",
+      event: input.event,
+      dedupeKey: input.dedupeKey,
+      attempt: 0,
+      maxAttempts: input.automation.maxAttempts,
+      cancelRequested: false,
+      workerId: null,
+      leaseExpiresAt: null,
       exitCode: null,
       error: null,
-      startedAt,
+      queuedAt: yield* nowIso,
+      startedAt: null,
       finishedAt: null,
     };
-    yield* runStore.insert(running);
-
-    const outcome = yield* Effect.result(executor.run({ runId: id, automation, event }));
-    const result: WorkflowResult =
-      outcome._tag === "Success"
-        ? outcome.success
-        : {
-            status: "failed",
-            exitCode: null,
-            stdout: "",
-            stderr: "",
-            error: outcome.failure.message,
-          };
-
-    const finishedAt = new Date(yield* Clock.currentTimeMillis).toISOString();
-    const finished: Run = {
-      ...running,
-      status: result.status,
-      stdout: result.stdout,
-      stderr: result.stderr,
-      exitCode: result.exitCode,
-      error: result.error,
-      finishedAt,
-    };
-    yield* runStore.update(finished);
-    return finished;
+    return run;
   });
 
-  const list = Effect.fn("Runs.list")(function* (automationId?: AutomationId) {
-    return yield* runStore.list(automationId);
+  const enqueue = Effect.fn("Runs.enqueue")(function* (input: EnqueueInput) {
+    const run = yield* newRun(input);
+    return yield* store.enqueue(run, DEDUPE_STATUSES[input.automation.dedupe]);
+  });
+
+  const list = Effect.fn("Runs.list")(function* (input: RunListInput) {
+    return yield* store.list({
+      automationId: input.automationId,
+      status: input.status,
+      limit: clamp(input.limit, DEFAULT_RUN_LIST_LIMIT, MAX_RUN_LIST_LIMIT),
+    });
   });
 
   const get = Effect.fn("Runs.get")(function* (id: RunId) {
-    const found = yield* runStore.get(id);
+    const found = yield* store.get(id);
     if (found === undefined) return yield* new RunNotFound({ id });
     return found;
   });
 
-  return Runs.of({ trigger, list, get });
+  const logs = Effect.fn("Runs.logs")(function* (id: RunId, page: LogPageInput) {
+    const run = yield* get(id);
+    const after = Math.max(0, Math.trunc(page.after ?? 0));
+    const limit = clamp(page.limit, DEFAULT_LOG_PAGE_LIMIT, MAX_LOG_PAGE_LIMIT);
+    const [chunks, lastSeq] = yield* Effect.all([
+      logStore.list(id, { after, limit }),
+      logStore.lastSeq(id),
+    ]);
+    const reached = chunks.at(-1)?.seq ?? after;
+    return { chunks, lastSeq, done: isFinished(run.status) && reached >= lastSeq };
+  });
+
+  const cancel = Effect.fn("Runs.cancel")(function* (id: RunId) {
+    const cancelled = yield* store.cancel({ id, finishedAt: yield* nowIso });
+    if (cancelled === undefined) return yield* new RunNotFound({ id });
+    return cancelled;
+  });
+
+  const retry = Effect.fn("Runs.retry")(function* (id: RunId) {
+    const previous = yield* get(id);
+    if (!isFinished(previous.status)) {
+      return yield* new InvalidRunState({
+        id,
+        status: previous.status,
+        message: "only a finished run can be retried",
+      });
+    }
+    const automation = yield* automations.get(previous.automationId);
+    const run = yield* newRun({
+      automation,
+      event: previous.event,
+      dedupeKey: previous.dedupeKey,
+      deliveryId: previous.deliveryId,
+    });
+    const queued = yield* store.enqueue(run, []);
+    return queued.run;
+  });
+
+  return Runs.of({ enqueue, list, get, logs, cancel, retry });
 });
 
 export const RunsLive = Layer.effect(Runs, make);

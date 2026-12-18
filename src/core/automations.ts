@@ -1,28 +1,46 @@
 /**
- * Application operations for automations: validate input, mint an id, and keep
- * the record in the AutomationStore.
+ * Application operations for automations: validate the fields (including that
+ * every secret they name exists), mint ids, and keep the record in the store.
  */
-import { Clock, Context, Effect, Layer } from "effect";
+import { Context, Effect, Layer, Result } from "effect";
 import {
   type Automation,
-  type AutomationError,
   type AutomationInput,
-  AUTO_DIR_PATTERN,
   AutomationNotFound,
-  DEFAULT_AUTO_DIR,
-  InvalidAutomation,
-  MAX_AUTOMATION_NAME_CHARS,
+  type AutomationPatch,
   type AutomationStorageError,
+  InvalidAutomation,
 } from "../domain/Automation.ts";
 import type { AutomationId } from "../domain/Ids.ts";
+import type { RunStorageError } from "../domain/Run.ts";
+import type { SecretStorageError } from "../domain/Secret.ts";
+import {
+  type AutomationFields,
+  fieldsFromInput,
+  fieldsWithPatch,
+  validateFields,
+} from "./automationRules.ts";
 import { mintAutomationId } from "./ids.ts";
-import { AutomationStore } from "./stores.ts";
+import { automationSecretNames } from "./secrets.ts";
+import { AutomationStore, RunStore, SecretStore } from "./stores.ts";
+import { nowIso } from "./time.ts";
+
+type WriteError = InvalidAutomation | AutomationStorageError | SecretStorageError;
 
 export type AutomationsShape = {
-  readonly create: (input: AutomationInput) => Effect.Effect<Automation, AutomationError>;
+  readonly create: (input: AutomationInput) => Effect.Effect<Automation, WriteError>;
   readonly list: () => Effect.Effect<ReadonlyArray<Automation>, AutomationStorageError>;
-  readonly get: (id: AutomationId) => Effect.Effect<Automation, AutomationError>;
-  readonly remove: (id: AutomationId) => Effect.Effect<void, AutomationError>;
+  readonly get: (
+    id: AutomationId,
+  ) => Effect.Effect<Automation, AutomationNotFound | AutomationStorageError>;
+  readonly patch: (
+    id: AutomationId,
+    patch: AutomationPatch,
+  ) => Effect.Effect<Automation, AutomationNotFound | WriteError>;
+  /** Removes the automation and cancels its queued runs; running ones finish. */
+  readonly remove: (
+    id: AutomationId,
+  ) => Effect.Effect<void, AutomationNotFound | AutomationStorageError | RunStorageError>;
 };
 
 export class Automations extends Context.Service<Automations, AutomationsShape>()(
@@ -31,44 +49,33 @@ export class Automations extends Context.Service<Automations, AutomationsShape>(
 
 const make = Effect.gen(function* () {
   const store = yield* AutomationStore;
+  const secrets = yield* SecretStore;
+  const runs = yield* RunStore;
+
+  const validate = Effect.fn("Automations.validate")(function* (fields: AutomationFields) {
+    const checked = validateFields(fields);
+    if (Result.isFailure(checked)) {
+      return yield* new InvalidAutomation({ message: checked.failure });
+    }
+    const valid = checked.success;
+    const names = automationSecretNames(valid);
+    const known = new Set((yield* secrets.getByNames(names)).map((secret) => secret.name));
+    const unknown = names.filter((name) => !known.has(name));
+    if (unknown.length > 0) {
+      return yield* new InvalidAutomation({ message: `unknown secret: ${unknown.join(", ")}` });
+    }
+    return valid;
+  });
 
   const create = Effect.fn("Automations.create")(function* (input: AutomationInput) {
-    const name = input.name.trim();
-    if (name.length === 0) return yield* new InvalidAutomation({ message: "name is required" });
-    if (name.length > MAX_AUTOMATION_NAME_CHARS) {
-      return yield* new InvalidAutomation({
-        message: `name must be at most ${MAX_AUTOMATION_NAME_CHARS} characters`,
-      });
-    }
-    const repo = input.repo.trim();
-    if (repo.length === 0) return yield* new InvalidAutomation({ message: "repo is required" });
-    const autoDir = (input.autoDir ?? DEFAULT_AUTO_DIR).trim();
-    if (autoDir.length === 0) {
-      return yield* new InvalidAutomation({ message: "autoDir cannot be empty" });
-    }
-    if (!AUTO_DIR_PATTERN.test(autoDir)) {
-      return yield* new InvalidAutomation({
-        message: "autoDir must be a relative folder inside the repository",
-      });
-    }
-    const env: Array<{ key: string; value: string }> = [];
-    const seen = new Set<string>();
-    for (const entry of input.env ?? []) {
-      const key = entry.key.trim();
-      if (key.length === 0) {
-        return yield* new InvalidAutomation({ message: "env variable name cannot be empty" });
-      }
-      if (seen.has(key)) {
-        return yield* new InvalidAutomation({ message: `env variable "${key}" is declared twice` });
-      }
-      seen.add(key);
-      env.push({ key, value: entry.value });
-    }
-
-    const id = yield* mintAutomationId;
-    const millis = yield* Clock.currentTimeMillis;
-    const createdAt = new Date(millis).toISOString();
-    const automation: Automation = { id, name, repo, autoDir, env, createdAt };
+    const fields = yield* validate(fieldsFromInput(input));
+    const now = yield* nowIso;
+    const automation: Automation = {
+      ...fields,
+      id: yield* mintAutomationId,
+      createdAt: now,
+      updatedAt: now,
+    };
     yield* store.insert(automation);
     return automation;
   });
@@ -83,13 +90,24 @@ const make = Effect.gen(function* () {
     return found;
   });
 
+  const patch = Effect.fn("Automations.patch")(function* (
+    id: AutomationId,
+    change: AutomationPatch,
+  ) {
+    const current = yield* get(id);
+    const fields = yield* validate(fieldsWithPatch(current, change));
+    const updated: Automation = { ...current, ...fields, updatedAt: yield* nowIso };
+    yield* store.update(updated);
+    return updated;
+  });
+
   const remove = Effect.fn("Automations.remove")(function* (id: AutomationId) {
-    const found = yield* store.get(id);
-    if (found === undefined) return yield* new AutomationNotFound({ id });
+    yield* get(id);
+    yield* runs.cancelQueued({ automationId: id, finishedAt: yield* nowIso });
     yield* store.remove(id);
   });
 
-  return Automations.of({ create, list, get, remove });
+  return Automations.of({ create, list, get, patch, remove });
 });
 
 export const AutomationsLive = Layer.effect(Automations, make);
