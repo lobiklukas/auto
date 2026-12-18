@@ -1,13 +1,13 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { AutomationStore, type AutomationStoreShape } from "../../../core/stores.ts";
+import { AutomationStore, type AutomationStoreShape } from "../../core/stores.ts";
 import {
   Automation,
   AutomationStorageError,
   EnvVar,
   SecretBinding,
-} from "../../../domain/Automation.ts";
-import { Trigger } from "../../../domain/Trigger.ts";
+} from "../../domain/Automation.ts";
+import { Trigger } from "../../domain/Trigger.ts";
 import { type D1Client, d1Query } from "./query.ts";
 
 export const AUTOMATION_COLUMNS =

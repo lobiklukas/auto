@@ -7,7 +7,7 @@ import {
   RunStore,
   SecretStore,
   type Stores,
-} from "../../../core/stores.ts";
+} from "../../core/stores.ts";
 import { makeD1AutomationStore } from "./automations.ts";
 import { makeD1DeliveryStore } from "./deliveries.ts";
 import { makeD1RunLogStore } from "./runLogs.ts";

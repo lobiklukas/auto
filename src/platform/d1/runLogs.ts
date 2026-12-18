@@ -5,8 +5,8 @@ import {
   type LogChunkRecord,
   RunLogStore,
   type RunLogStoreShape,
-} from "../../../core/stores.ts";
-import { LogStream, RunLogChunk, RunStorageError } from "../../../domain/Run.ts";
+} from "../../core/stores.ts";
+import { LogStream, RunLogChunk, RunStorageError } from "../../domain/Run.ts";
 import { LEASE_HELD } from "./lease.ts";
 import { type D1Client, type D1Query, type D1Statement, d1Query } from "./query.ts";
 

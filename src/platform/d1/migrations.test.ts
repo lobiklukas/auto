@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import { Effect, Layer } from "effect";
-import { AutomationStore, RunLogStore, RunStore } from "../../../core/stores.ts";
-import { AutomationId, RunId } from "../../../domain/Ids.ts";
+import { AutomationStore, RunLogStore, RunStore } from "../../core/stores.ts";
+import { AutomationId, RunId } from "../../domain/Ids.ts";
 import { d1Stores } from "./index.ts";
 import { migrationFiles, migrationSql, sqliteD1 } from "./testing.ts";
 

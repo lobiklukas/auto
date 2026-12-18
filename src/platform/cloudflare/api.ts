@@ -16,7 +16,7 @@ import { coreLive } from "../../core/app.ts";
 import { Background } from "../../core/background.ts";
 import { ServerConfig, serverConfigLayer, warnAboutServerConfig } from "../serverConfig.ts";
 import { Database } from "./database.ts";
-import { d1Stores } from "./d1/index.ts";
+import { d1Stores } from "../d1/index.ts";
 
 /** Background work kept alive by the current request's `waitUntil`. */
 const waitUntilBackground = Layer.effect(

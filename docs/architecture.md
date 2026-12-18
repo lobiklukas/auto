@@ -43,7 +43,7 @@ hosts it. The contract every part implements is [`plans/contract.md`](plans/cont
   attempt, so a re-claimed run fences off its earlier attempt. So a run of a deleted automation is
   never queued or claimed.
   Memory adapters in `src/core/memory/` (automations, runs and logs share one `Ref`), D1 adapters in
-  `src/platform/cloudflare/d1/`. `storeContract` (`src/core/testing.ts`) runs the same cases
+  `src/platform/d1/`. `storeContract` (`src/core/testing.ts`) runs the same cases
   against both; the D1 run uses SQLite (`node:sqlite`) with `migrations/` applied.
 - `Background` (`src/core/background.ts`): `waitUntil` on Workers, inline in tests.
 - Executor seams (`src/executor/`): `ExecutorClient` (HTTP protocol), `Workspaces`, `Runtimes`

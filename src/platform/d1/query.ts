@@ -1,7 +1,7 @@
 /** Shared D1 plumbing: run a statement as an Effect and decode its rows with Schema. */
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { messageOf } from "../../../core/errorMessage.ts";
+import { messageOf } from "../../core/errorMessage.ts";
 
 /**
  * The part of D1's API the stores use. A Workers `D1Database` satisfies it, and

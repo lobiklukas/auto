@@ -7,7 +7,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import type { D1Client, D1Statement } from "./query.ts";
 
-const MIGRATIONS_DIR = new URL("../../../../migrations/", import.meta.url);
+const MIGRATIONS_DIR = new URL("../../../migrations/", import.meta.url);
 
 /** The `.sql` files of `migrations/`, in the order they apply. */
 export const migrationFiles = (): ReadonlyArray<string> =>

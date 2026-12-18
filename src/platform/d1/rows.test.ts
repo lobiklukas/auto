@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import { Effect, Schema } from "effect";
-import { Automation } from "../../../domain/Automation.ts";
-import { Delivery } from "../../../domain/Delivery.ts";
+import { Automation } from "../../domain/Automation.ts";
+import { Delivery } from "../../domain/Delivery.ts";
 import { makeD1AutomationStore } from "./automations.ts";
 import { makeD1DeliveryStore } from "./deliveries.ts";
 import { sqliteD1 } from "./testing.ts";
