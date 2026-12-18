@@ -1,7 +1,7 @@
 /** The root component's Commands: every API call it makes, each answered with an `AppMessage`. */
 import { Effect, Schema } from "effect";
 import { Command } from "effect/ui";
-import { ApiClient } from "@/api";
+import { AutoClient } from "../client/AutoClient.ts";
 import { AutomationInput } from "../domain/Automation.ts";
 import { AutomationId, RunId } from "../domain/Ids.ts";
 import { AppMessage } from "./AppModel.ts";
@@ -14,7 +14,7 @@ export class LoadAutomations extends Command.Service<LoadAutomations>()("auto/Lo
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
-      const client = yield* ApiClient;
+      const client = yield* AutoClient;
       return () =>
         client.listAutomations().pipe(
           Effect.match({
@@ -32,9 +32,9 @@ export class LoadRuns extends Command.Service<LoadRuns>()("auto/LoadRuns", {
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
-      const client = yield* ApiClient;
+      const client = yield* AutoClient;
       return ({ automationId }) =>
-        client.listRuns(automationId ?? undefined).pipe(
+        client.listRuns(automationId === null ? {} : { automationId }).pipe(
           Effect.match({
             onSuccess: (runs) => AppMessage.SucceededLoadRuns({ automationId, runs }),
             onFailure: (error) => AppMessage.FailedLoadRuns({ reason: error.message }),
@@ -50,7 +50,7 @@ export class CreateAutomation extends Command.Service<CreateAutomation>()("auto/
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
-      const client = yield* ApiClient;
+      const client = yield* AutoClient;
       return ({ input }) =>
         client.createAutomation(input).pipe(
           Effect.match({
@@ -68,7 +68,7 @@ export class DeleteAutomation extends Command.Service<DeleteAutomation>()("auto/
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
-      const client = yield* ApiClient;
+      const client = yield* AutoClient;
       return ({ id }) =>
         client.deleteAutomation(id).pipe(
           Effect.match({
@@ -87,9 +87,9 @@ export class TriggerRun extends Command.Service<TriggerRun>()("auto/TriggerRun",
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
-      const client = yield* ApiClient;
+      const client = yield* AutoClient;
       return ({ automationId }) =>
-        client.trigger(automationId, MANUAL_EVENT).pipe(
+        client.trigger(automationId, { body: JSON.stringify(MANUAL_EVENT) }).pipe(
           Effect.match({
             onSuccess: (response) => AppMessage.SucceededTriggerRun({ response }),
             onFailure: (error) => AppMessage.FailedTriggerRun({ reason: error.message }),
@@ -106,7 +106,7 @@ export class LoadRunDetail extends Command.Service<LoadRunDetail>()("auto/LoadRu
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
-      const client = yield* ApiClient;
+      const client = yield* AutoClient;
       return ({ id, after }) =>
         Effect.all([client.getRun(id), client.getRunLogs(id, after)], {
           concurrency: "unbounded",
@@ -126,7 +126,7 @@ export class CancelRun extends Command.Service<CancelRun>()("auto/CancelRun", {
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
-      const client = yield* ApiClient;
+      const client = yield* AutoClient;
       return ({ id }) =>
         client.cancelRun(id).pipe(
           Effect.match({
@@ -144,7 +144,7 @@ export class RetryRun extends Command.Service<RetryRun>()("auto/RetryRun", {
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
-      const client = yield* ApiClient;
+      const client = yield* AutoClient;
       return ({ id }) =>
         client.retryRun(id).pipe(
           Effect.match({

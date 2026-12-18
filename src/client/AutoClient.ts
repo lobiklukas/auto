@@ -1,0 +1,303 @@
+/**
+ * The typed client of the `auto` API, shared by the UI and the CLI. It runs
+ * over `effect/http` `HttpClient`; request bodies are encoded and responses
+ * decoded with the domain Schemas. Every failure is an `AutoClientError`
+ * carrying the API's `{ error, code }` and the HTTP status when the server
+ * answered with an error status.
+ */
+import { Context, Duration, Effect, flow, Layer, type Redacted, Schema, SchemaIssue } from "effect";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import type * as HttpBody from "effect/http/HttpBody";
+import * as HttpClient from "effect/http/HttpClient";
+import type * as HttpClientError from "effect/http/HttpClientError";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import { Automation, AutomationInput, AutomationPatch } from "../domain/Automation.ts";
+import { Delivery, type DeliveryStatus, HookResponse } from "../domain/Delivery.ts";
+import type { AutomationId, DeliveryId, RunId, SecretId } from "../domain/Ids.ts";
+import { Run, RunLogPage, type RunStatus } from "../domain/Run.ts";
+import { Secret, SecretInput, SecretUpdate } from "../domain/Secret.ts";
+import { apiPaths, type ListQueryParams } from "../routes.ts";
+
+export class AutoClientError extends Schema.TaggedError<AutoClientError>()("AutoClientError", {
+  message: Schema.String,
+  /** The error status the server answered; null when it was not reached or answered 2xx. */
+  status: Schema.NullOr(Schema.Int),
+  /**
+   * The `code` of the server's error body (its error tag), or the client's
+   * own: `InvalidRequest` (a body its schema does not encode), `Unreachable`,
+   * `UnexpectedResponse` (a body that does not decode), `Timeout`.
+   */
+  code: Schema.String,
+}) {}
+
+/** The server was not reached, did not answer in time, or answered 5xx: asking again may work. */
+export const isTransient = (error: AutoClientError): boolean =>
+  error.status === null
+    ? error.code === "Unreachable" || error.code === "Timeout"
+    : error.status >= 500;
+
+/** The longest one API call may take. */
+export const REQUEST_TIMEOUT = Duration.seconds(15);
+
+const formatIssue = SchemaIssue.makeFormatterDefault();
+const ErrorBody = Schema.Struct({ error: Schema.String, code: Schema.String });
+const OkResponse = Schema.Struct({ ok: Schema.Boolean });
+const AutomationList = Schema.Array(Automation);
+const SecretList = Schema.Array(Secret);
+const RunList = Schema.Array(Run);
+const DeliveryList = Schema.Array(Delivery);
+
+/** The list filters with the automation's id and the status typed. */
+export type ListQuery<Status> = ListQueryParams & {
+  readonly automationId?: AutomationId | undefined;
+  readonly status?: Status | undefined;
+};
+
+/** What `trigger` posts to a hook: the body is sent byte for byte, so a signature over it stays valid. */
+export type HookPayload = {
+  readonly body: string;
+  readonly headers?: Readonly<Record<string, string>>;
+};
+
+export interface AutoClientService {
+  readonly listAutomations: () => Effect.Effect<ReadonlyArray<Automation>, AutoClientError>;
+  readonly getAutomation: (id: AutomationId) => Effect.Effect<Automation, AutoClientError>;
+  readonly createAutomation: (input: AutomationInput) => Effect.Effect<Automation, AutoClientError>;
+  readonly updateAutomation: (
+    id: AutomationId,
+    patch: AutomationPatch,
+  ) => Effect.Effect<Automation, AutoClientError>;
+  /** Its queued runs are cancelled. */
+  readonly deleteAutomation: (
+    id: AutomationId,
+  ) => Effect.Effect<{ readonly ok: boolean }, AutoClientError>;
+  readonly listSecrets: () => Effect.Effect<ReadonlyArray<Secret>, AutoClientError>;
+  readonly createSecret: (input: SecretInput) => Effect.Effect<Secret, AutoClientError>;
+  readonly updateSecret: (
+    id: SecretId,
+    update: SecretUpdate,
+  ) => Effect.Effect<Secret, AutoClientError>;
+  readonly deleteSecret: (id: SecretId) => Effect.Effect<{ readonly ok: boolean }, AutoClientError>;
+  readonly listRuns: (
+    query?: ListQuery<RunStatus>,
+  ) => Effect.Effect<ReadonlyArray<Run>, AutoClientError>;
+  readonly getRun: (id: RunId) => Effect.Effect<Run, AutoClientError>;
+  /** Log chunks with `seq > after`. */
+  readonly getRunLogs: (id: RunId, after: number) => Effect.Effect<RunLogPage, AutoClientError>;
+  readonly cancelRun: (id: RunId) => Effect.Effect<Run, AutoClientError>;
+  /** A new run with the same event. */
+  readonly retryRun: (id: RunId) => Effect.Effect<Run, AutoClientError>;
+  readonly listDeliveries: (
+    query?: ListQuery<DeliveryStatus>,
+  ) => Effect.Effect<ReadonlyArray<Delivery>, AutoClientError>;
+  readonly getDelivery: (id: DeliveryId) => Effect.Effect<Delivery, AutoClientError>;
+  /** A new delivery evaluated from the stored body, without the trigger's verification. */
+  readonly replayDelivery: (id: DeliveryId) => Effect.Effect<Delivery, AutoClientError>;
+  /** Fires the hook: the delivery it recorded and the run it queued, if any. */
+  readonly trigger: (
+    automationId: AutomationId,
+    payload: HookPayload,
+  ) => Effect.Effect<HookResponse, AutoClientError>;
+}
+
+export type AutoClientOptions = {
+  /** Prepended to every path; "" keeps them relative (the page's origin in a browser). */
+  readonly baseUrl: string;
+  /** Sent as `Authorization: Bearer`. */
+  readonly token?: Redacted.Redacted<string> | undefined;
+};
+
+/** Fails with the API's `{ error, code }` for an error status; with the error's own message otherwise. */
+const failWithAutoClientError = (
+  error: HttpClientError.HttpClientError | HttpBody.HttpBodyError | Schema.SchemaError,
+): Effect.Effect<never, AutoClientError> => {
+  switch (error._tag) {
+    case "SchemaError":
+      return Effect.fail(
+        new AutoClientError({
+          message: `unexpected response: ${error.message}`,
+          status: null,
+          code: "UnexpectedResponse",
+        }),
+      );
+    case "HttpBodyError":
+      return Effect.fail(
+        new AutoClientError({
+          message:
+            error.reason._tag === "SchemaError"
+              ? `invalid request: ${formatIssue(error.reason.issue)}`
+              : "the request is not JSON",
+          status: null,
+          code: "InvalidRequest",
+        }),
+      );
+    case "HttpClientError": {
+      const reason = error.reason;
+      if (reason._tag !== "StatusCodeError") {
+        return Effect.fail(
+          new AutoClientError({ message: error.message, status: null, code: "Unreachable" }),
+        );
+      }
+      const status = reason.response.status;
+      return HttpClientResponse.schemaBodyJson(ErrorBody)(reason.response).pipe(
+        Effect.matchEffect({
+          onFailure: () =>
+            Effect.fail(
+              new AutoClientError({
+                message: `request failed with status ${status}`,
+                status,
+                code: "UnexpectedResponse",
+              }),
+            ),
+          onSuccess: (body) =>
+            Effect.fail(new AutoClientError({ message: body.error, status, code: body.code })),
+        }),
+      );
+    }
+  }
+};
+
+/** `url` without a trailing slash, as paths are appended to it. */
+export const normalizeBaseUrl = (url: string): string => url.replace(/\/$/, "");
+
+/** The client over the `HttpClient` in context. */
+export const makeAutoClient = (options: AutoClientOptions) =>
+  Effect.gen(function* () {
+    const { token } = options;
+    const http = (yield* HttpClient.HttpClient).pipe(
+      HttpClient.mapRequest(
+        flow(
+          HttpClientRequest.prependUrl(normalizeBaseUrl(options.baseUrl)),
+          HttpClientRequest.acceptJson,
+          token === undefined ? (request) => request : HttpClientRequest.bearerToken(token),
+        ),
+      ),
+      HttpClient.filterStatusOk,
+    );
+
+    /**
+     * Sends the request and decodes its 2xx JSON body with `schema`, within
+     * `REQUEST_TIMEOUT` (body read included), so a stalled server never hangs a caller.
+     */
+    const sendEncoded = <A>(
+      request: Effect.Effect<HttpClientRequest.HttpClientRequest, HttpBody.HttpBodyError>,
+      schema: Schema.ConstraintDecoder<A>,
+    ): Effect.Effect<A, AutoClientError> =>
+      request.pipe(
+        Effect.flatMap(http.execute),
+        Effect.flatMap(HttpClientResponse.schemaBodyJson(schema)),
+        Effect.catch(failWithAutoClientError),
+        Effect.timeoutOrElse({
+          duration: REQUEST_TIMEOUT,
+          orElse: () =>
+            Effect.fail(
+              new AutoClientError({
+                message: `no response within ${Duration.format(REQUEST_TIMEOUT)}`,
+                status: null,
+                code: "Timeout",
+              }),
+            ),
+        }),
+      );
+
+    const send = <A>(
+      request: HttpClientRequest.HttpClientRequest,
+      schema: Schema.ConstraintDecoder<A>,
+    ) => sendEncoded(Effect.succeed(request), schema);
+
+    /** `send` with `body` encoded by `bodySchema`; a body it does not encode is never sent. */
+    const sendBody = <S extends Schema.ConstraintCodec<unknown, unknown, never, never>, A>(
+      request: HttpClientRequest.HttpClientRequest,
+      bodySchema: S,
+      body: S["Type"],
+      schema: Schema.ConstraintDecoder<A>,
+    ) => sendEncoded(HttpClientRequest.schemaBodyJson(bodySchema)(request, body), schema);
+
+    return AutoClient.of({
+      listAutomations: Effect.fn("AutoClient.listAutomations")(() =>
+        send(HttpClientRequest.get(apiPaths.automations()), AutomationList),
+      ),
+      getAutomation: Effect.fn("AutoClient.getAutomation")((id) =>
+        send(HttpClientRequest.get(apiPaths.automation(id)), Automation),
+      ),
+      createAutomation: Effect.fn("AutoClient.createAutomation")((input) =>
+        sendBody(
+          HttpClientRequest.post(apiPaths.automations()),
+          AutomationInput,
+          input,
+          Automation,
+        ),
+      ),
+      updateAutomation: Effect.fn("AutoClient.updateAutomation")((id, patch) =>
+        sendBody(
+          HttpClientRequest.patch(apiPaths.automation(id)),
+          AutomationPatch,
+          patch,
+          Automation,
+        ),
+      ),
+      deleteAutomation: Effect.fn("AutoClient.deleteAutomation")((id) =>
+        send(HttpClientRequest.delete(apiPaths.automation(id)), OkResponse),
+      ),
+      listSecrets: Effect.fn("AutoClient.listSecrets")(() =>
+        send(HttpClientRequest.get(apiPaths.secrets()), SecretList),
+      ),
+      createSecret: Effect.fn("AutoClient.createSecret")((input) =>
+        sendBody(HttpClientRequest.post(apiPaths.secrets()), SecretInput, input, Secret),
+      ),
+      updateSecret: Effect.fn("AutoClient.updateSecret")((id, update) =>
+        sendBody(HttpClientRequest.patch(apiPaths.secret(id)), SecretUpdate, update, Secret),
+      ),
+      deleteSecret: Effect.fn("AutoClient.deleteSecret")((id) =>
+        send(HttpClientRequest.delete(apiPaths.secret(id)), OkResponse),
+      ),
+      listRuns: Effect.fn("AutoClient.listRuns")((query = {}) =>
+        send(HttpClientRequest.get(apiPaths.runs(query)), RunList),
+      ),
+      getRun: Effect.fn("AutoClient.getRun")((id) =>
+        send(HttpClientRequest.get(apiPaths.run(id)), Run),
+      ),
+      getRunLogs: Effect.fn("AutoClient.getRunLogs")((id, after) =>
+        send(HttpClientRequest.get(apiPaths.runLogs(id, { after })), RunLogPage),
+      ),
+      cancelRun: Effect.fn("AutoClient.cancelRun")((id) =>
+        send(HttpClientRequest.post(apiPaths.runCancel(id)), Run),
+      ),
+      retryRun: Effect.fn("AutoClient.retryRun")((id) =>
+        send(HttpClientRequest.post(apiPaths.runRetry(id)), Run),
+      ),
+      listDeliveries: Effect.fn("AutoClient.listDeliveries")((query = {}) =>
+        send(HttpClientRequest.get(apiPaths.deliveries(query)), DeliveryList),
+      ),
+      getDelivery: Effect.fn("AutoClient.getDelivery")((id) =>
+        send(HttpClientRequest.get(apiPaths.delivery(id)), Delivery),
+      ),
+      replayDelivery: Effect.fn("AutoClient.replayDelivery")((id) =>
+        send(HttpClientRequest.post(apiPaths.deliveryReplay(id)), Delivery),
+      ),
+      trigger: Effect.fn("AutoClient.trigger")((automationId, payload) =>
+        send(
+          HttpClientRequest.post(apiPaths.hook(automationId)).pipe(
+            HttpClientRequest.setHeaders(payload.headers ?? {}),
+            HttpClientRequest.bodyText(payload.body, "application/json"),
+          ),
+          HookResponse,
+        ),
+      ),
+    });
+  });
+
+export class AutoClient extends Context.Service<AutoClient, AutoClientService>()(
+  "auto/client/AutoClient",
+) {
+  /** Over any `HttpClient`. */
+  static readonly layerNoDeps = (
+    options: AutoClientOptions,
+  ): Layer.Layer<AutoClient, never, HttpClient.HttpClient> =>
+    Layer.effect(AutoClient, makeAutoClient(options));
+
+  /** Over the platform's `fetch`. */
+  static readonly layer = (options: AutoClientOptions): Layer.Layer<AutoClient> =>
+    AutoClient.layerNoDeps(options).pipe(Layer.provide(FetchHttpClient.layer));
+}

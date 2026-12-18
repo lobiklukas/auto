@@ -1,8 +1,8 @@
-/** Decoded domain values for the UI's tests. */
+/** Decoded domain values for the tests of the API's clients (the UI, `AutoClient`). */
 import { Schema } from "effect";
-import { Automation } from "../domain/Automation.ts";
-import { Delivery } from "../domain/Delivery.ts";
-import { Run, RunLogChunk, type RunStatus } from "../domain/Run.ts";
+import { Automation } from "./Automation.ts";
+import { Delivery } from "./Delivery.ts";
+import { Run, RunLogChunk, type RunStatus } from "./Run.ts";
 
 export const automationJson = {
   id: "aut_00000000000000000000000000",

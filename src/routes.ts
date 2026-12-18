@@ -44,6 +44,13 @@ const withQuery = (path: string, query: Record<string, string | number | undefin
   return search === "" ? path : `${path}?${search}`;
 };
 
+/** The filters of the runs and deliveries lists; one left undefined is not sent. */
+export type ListQueryParams = {
+  readonly automationId?: string | undefined;
+  readonly status?: string | undefined;
+  readonly limit?: number | undefined;
+};
+
 /** Path builders for clients (UI, executor, tests, scripts). */
 export const apiPaths = {
   health: () => PATTERNS.health,
@@ -52,15 +59,13 @@ export const apiPaths = {
   automation: (id: string) => `${PATTERNS.automations}/${segment(id)}`,
   secrets: () => PATTERNS.secrets,
   secret: (id: string) => `${PATTERNS.secrets}/${segment(id)}`,
-  runs: (query: { automationId?: string; status?: string; limit?: number } = {}) =>
-    withQuery(PATTERNS.runs, query),
+  runs: (query: ListQueryParams = {}) => withQuery(PATTERNS.runs, query),
   run: (id: string) => `${PATTERNS.runs}/${segment(id)}`,
   runLogs: (id: string, query: { after?: number; limit?: number } = {}) =>
     withQuery(`${PATTERNS.runs}/${segment(id)}/logs`, query),
   runCancel: (id: string) => `${PATTERNS.runs}/${segment(id)}/cancel`,
   runRetry: (id: string) => `${PATTERNS.runs}/${segment(id)}/retry`,
-  deliveries: (query: { automationId?: string; status?: string; limit?: number } = {}) =>
-    withQuery(PATTERNS.deliveries, query),
+  deliveries: (query: ListQueryParams = {}) => withQuery(PATTERNS.deliveries, query),
   delivery: (id: string) => `${PATTERNS.deliveries}/${segment(id)}`,
   deliveryReplay: (id: string) => `${PATTERNS.deliveries}/${segment(id)}/replay`,
   executorClaim: () => PATTERNS.executorClaim,

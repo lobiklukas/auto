@@ -262,7 +262,7 @@ export const AppNoDeps = AppDef.make({
   view: appView,
 });
 
-/** The root with its Commands provided. The entry provides `ApiClient`. */
+/** The root with its Commands provided. The entry provides `AutoClient`. */
 export const App = AppNoDeps.pipe(
   Component.provide(
     Layer.mergeAll(

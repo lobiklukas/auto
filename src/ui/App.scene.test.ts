@@ -15,7 +15,7 @@ import {
   RetryRun,
   TriggerRun,
 } from "./commands.ts";
-import { testAutomation, testDelivery, testLogChunk, testRun } from "./testing.ts";
+import { testAutomation, testDelivery, testLogChunk, testRun } from "../domain/testing.ts";
 
 const automation = testAutomation();
 const createButton = HtmlLocator.role("button", { name: "Create automation" });
