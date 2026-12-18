@@ -8,6 +8,7 @@ import { Effect } from "effect";
 import { Evaluation, type AutomationTrigger } from "./handler.ts";
 
 export const manualTrigger: AutomationTrigger = {
+  source: "manual",
   evaluation: "sync",
   verify: () => Effect.void,
   evaluate: (delivery) =>

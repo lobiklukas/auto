@@ -6,7 +6,12 @@
  */
 import { Context, Data, type Effect } from "effect";
 import type { Automation } from "../../domain/Automation.ts";
-import type { Delivery, HookRejected, TriggerFailed } from "../../domain/Delivery.ts";
+import type {
+  Delivery,
+  DeliverySource,
+  HookRejected,
+  TriggerFailed,
+} from "../../domain/Delivery.ts";
 import type { HttpTrigger, SentryTrigger } from "../../domain/Trigger.ts";
 
 export type HookRequest = {
@@ -48,16 +53,19 @@ export class TriggerHandlers extends Context.Service<TriggerHandlers, TriggerHan
 
 /** An automation's trigger handler with its trigger applied, so a caller need not know the kind. */
 export type AutomationTrigger = {
+  /** The `source` of the deliveries it handles. */
+  readonly source: DeliverySource;
   readonly evaluation: "sync" | "async";
   readonly verify: (request: HookRequest) => Effect.Effect<void, HookRejected | TriggerFailed>;
   readonly evaluate: (delivery: Delivery) => Effect.Effect<Evaluation, TriggerFailed>;
 };
 
-const applied = <T>(
+const applied = <T extends Automation["trigger"]>(
   handler: TriggerHandler<T>,
   automation: Automation,
   trigger: T,
 ): AutomationTrigger => ({
+  source: trigger.kind,
   evaluation: handler.evaluation,
   verify: (request) => handler.verify({ automation, trigger, request }),
   evaluate: (delivery) => handler.evaluate({ automation, trigger, delivery }),

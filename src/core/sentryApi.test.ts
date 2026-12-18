@@ -181,4 +181,36 @@ describe("SentryApi", () => {
       ),
     );
   });
+
+  it.effect(
+    "fails with the status at once when Sentry asks to wait longer than the timeout allows",
+    () =>
+      Effect.gen(function* () {
+        const api = yield* SentryApi;
+        expect((yield* Effect.flip(api.getIssue(request))).message).toBe(
+          "Sentry answered 429 for /issues/7904415565/",
+        );
+      }).pipe(
+        Effect.provide(
+          SentryApiLive.pipe(
+            Layer.provide(
+              Layer.succeed(
+                HttpClient.HttpClient,
+                HttpClient.make((request) =>
+                  Effect.succeed(
+                    HttpClientResponse.fromWeb(
+                      request,
+                      new Response(JSON.stringify({ detail: "slow down" }), {
+                        status: 429,
+                        headers: { "retry-after": "60" },
+                      }),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+  );
 });

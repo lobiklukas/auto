@@ -85,6 +85,7 @@ const eventOf = (response: typeof EventResponse.Type): SentryEventFacts =>
     tags: response.tags.map(({ key, value }) => [key, value]),
     environment: response.environment,
     release: response.release?.version,
+    // An `exception` entry whose data does not decode is read as an `OtherEntry`: skipped, not a failure.
     exceptions: response.entries.flatMap((entry) =>
       "data" in entry ? (entry.data.values ?? []) : [],
     ),
@@ -107,8 +108,14 @@ const describeFailure =
     });
   };
 
-/** Both reads are GETs, so a rate limit (429) or a passing 5xx is tried again, within the timeout. */
-const RETRY_SCHEDULE = Schedule.exponential("200 millis");
+/**
+ * Both reads are GETs, so a rate limit (429) or a passing 5xx is tried again,
+ * within the timeout; a `Retry-After` longer than a few seconds fails at once
+ * with Sentry's status instead of waiting out the timeout.
+ */
+const RETRY_SCHEDULE = Schedule.exponential("200 millis").pipe(
+  Schedule.while(HttpClient.retryAfterAtMost("3 seconds")),
+);
 const RETRIES = 2;
 
 const make = Effect.gen(function* () {

@@ -99,6 +99,27 @@ const closed = (
   reason: string,
 ): HookResponse => ({ delivery: { ...delivery, status, reason }, run: null });
 
+/** A new delivery of the automation, waiting for its trigger's evaluation. */
+const pendingDelivery = Effect.fn("Deliveries.pendingDelivery")(function* (
+  automation: Automation,
+  trigger: AutomationTrigger,
+  input: Pick<Delivery, "headers" | "body" | "dedupeKey">,
+) {
+  const pending: Delivery = {
+    ...input,
+    id: yield* mintDeliveryId,
+    automationId: automation.id,
+    source: trigger.source,
+    status: "pending",
+    reason: null,
+    receivedAt: yield* nowIso,
+    evaluatedAt: null,
+    event: null,
+    runId: null,
+  };
+  return pending;
+});
+
 const make = Effect.gen(function* () {
   const store = yield* DeliveryStore;
   const automations = yield* AutomationStore;
@@ -210,30 +231,33 @@ const make = Effect.gen(function* () {
     return { delivery: pending, run: null };
   });
 
+  /**
+   * How a delivery is evaluated again: a manual one runs again with its key,
+   * any other goes through the automation's current trigger, which works out
+   * the key.
+   */
+  const replayed = (
+    automation: Automation,
+    source: Delivery,
+  ): { readonly trigger: AutomationTrigger; readonly dedupeKey: string | null } =>
+    source.source === "manual"
+      ? { trigger: manualTrigger, dedupeKey: source.dedupeKey }
+      : { trigger: triggerOf(handlers, automation), dedupeKey: null };
+
   const receive = Effect.fn("Deliveries.receive")(function* (input: {
     readonly automationId: AutomationId;
     readonly request: HookRequest;
   }) {
     const automation = yield* findAutomation(input.automationId);
     const trigger = triggerOf(handlers, automation);
-    const receivedAt = yield* nowIso;
-    const base: Delivery = {
-      id: yield* mintDeliveryId,
-      automationId: automation.id,
-      source: automation.trigger.kind,
-      status: "pending",
-      reason: null,
-      receivedAt,
-      evaluatedAt: null,
+    const base = yield* pendingDelivery(automation, trigger, {
       headers: pickHeaders(input.request.headers),
       body: null,
-      event: null,
       dedupeKey: null,
-      runId: null,
-    };
+    });
     const notStored = `body of ${bodySize(input.request.rawBody)} bytes not stored`;
     const reject = (reason: string) =>
-      store.insert({ ...base, status: "rejected", reason, evaluatedAt: receivedAt });
+      store.insert({ ...base, status: "rejected", reason, evaluatedAt: base.receivedAt });
 
     const verified = yield* Effect.result(trigger.verify(input.request));
     if (Result.isFailure(verified)) {
@@ -259,20 +283,12 @@ const make = Effect.gen(function* () {
     input: ManualRunInput,
   ) {
     const automation = yield* findAutomation(automationId);
-    return yield* accept(automation, manualTrigger, {
-      id: yield* mintDeliveryId,
-      automationId: automation.id,
-      source: "manual",
-      status: "pending",
-      reason: null,
-      receivedAt: yield* nowIso,
-      evaluatedAt: null,
+    const pending = yield* pendingDelivery(automation, manualTrigger, {
       headers: {},
       body: input.event,
-      event: null,
       dedupeKey: input.dedupeKey ?? null,
-      runId: null,
     });
+    return yield* accept(automation, manualTrigger, pending);
   });
 
   const list = Effect.fn("Deliveries.list")(function* (input: DeliveryListInput) {
@@ -298,20 +314,12 @@ const make = Effect.gen(function* () {
       });
     }
     const automation = yield* findAutomation(source.automationId);
-    const manual = source.source === "manual";
-    const pending: Delivery = {
-      ...source,
-      id: yield* mintDeliveryId,
-      source: manual ? "manual" : automation.trigger.kind,
-      status: "pending",
-      reason: null,
-      receivedAt: yield* nowIso,
-      evaluatedAt: null,
-      event: null,
-      dedupeKey: manual ? source.dedupeKey : null,
-      runId: null,
-    };
-    const trigger = manual ? manualTrigger : triggerOf(handlers, automation);
+    const { trigger, dedupeKey } = replayed(automation, source);
+    const pending = yield* pendingDelivery(automation, trigger, {
+      headers: source.headers,
+      body: source.body,
+      dedupeKey,
+    });
     const result = yield* accept(automation, trigger, pending);
     return result.delivery;
   });
