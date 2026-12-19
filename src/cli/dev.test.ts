@@ -239,11 +239,18 @@ describe("auto dev", () => {
       yield* fs.writeFileString(relevant, "export {};\n");
 
       // Every ignored write precedes the relevant one, so the first signal must be the relevant
-      // path and no extra signal can have come from the ignored writes.
+      // path. The same write may report more than once (create + modify events on some
+      // platforms), but no signal may come from an ignored path.
       const seen = yield* Queue.take(signals).pipe(Effect.timeoutOption(Duration.seconds(3)));
       if (Option.isNone(seen)) return assert.fail("no watch signal");
       assert.strictEqual(seen.value, relevant);
-      assert.strictEqual(yield* Queue.size(signals), 0);
+      const queued = yield* Queue.takeAll(signals).pipe(Effect.timeoutOption(Duration.millis(1)));
+      if (Option.isSome(queued)) {
+        assert.deepStrictEqual(
+          queued.value.filter((changed) => changed !== relevant),
+          [],
+        );
+      }
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
