@@ -36,7 +36,7 @@ Each feature file has an H1, one paragraph of user-visible behaviour, then exact
 
 ## Features
 
-- [Automations overview](./automations-overview.md): the list, the run strips, the filter, copy webhook, delete.
+- [Overview](./overview.md): run stats, needs attention, recent runs, automation health, sidebar.
 - [Run now and run detail](./run-detail.md): manual runs, live logs, cancel, retry, hook-fired runs.
 - [Automation form](./automation-form.md): create and edit, env vars, secret bindings, http token and Sentry trigger.
 - [Deliveries](./deliveries.md): the hook request log, refused and ignored deliveries, replay.

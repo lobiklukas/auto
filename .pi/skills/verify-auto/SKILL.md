@@ -72,26 +72,30 @@ agent-browser --session $S wait --text "hello-auto"
 agent-browser --session $S snapshot -i            # refs for clicks/fills
 ```
 
-The routes are typed, and both the selection and the filters live in the URL, so deep links work:
+The routes are typed, and filters live in the URL, so deep links work:
 
-| URL                                          | Page                                                                                                               |
-| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `/`                                          | Automations (region "Automations") + Runs (region "Runs", list "Run history", region "Run detail")                 |
-| `/?automation=<aut_id>`                      | runs filtered to one automation (the row's name link toggles it)                                                   |
-| `/?run=<run_id>`                             | run detail selected: logs `pre[aria-label=logs]` (lines are `span.log-line[data-stream]`), `pre[aria-label=event]` |
-| `/automations/new`, `/automations/<id>/edit` | form "Create automation" / "Edit automation"                                                                       |
-| `/deliveries[?automation=&delivery=]`        | list "Delivery history", region "Delivery detail", button "Replay"                                                 |
-| `/secrets`                                   | list "Secret list", form "Create secret"                                                                           |
+| URL                                          | Page                                                                                                                                                                |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/`                                          | Overview: group "Run stats" (`[data-stat]` cells), list "Automations needing attention" (or "All clear"), table "Recent runs", table "Automations health"           |
+| `/automations`                               | table "Automations" (rows `[data-automation-id]`, search "Search automations")                                                                                      |
+| `/automations/<aut_id>`                      | automation detail: h1 name, "Run now: X", "Edit X", the webhook URL + curl, table "Recent runs of X", Configuration / Environment / Secrets                         |
+| `/automations/new`, `/automations/<id>/edit` | form "Create automation" / "Edit automation"                                                                                                                        |
+| `/runs?automation=&status=`                  | table "Runs", combobox "Filter by automation", group "Filter by status"                                                                                             |
+| `/runs/<run_id>`                             | run detail: logs `pre[aria-label=logs]` (lines `span.log-line[data-stream]`), `pre[aria-label=event]`, "Cancel" / "Retry", "Copy run id", "Wrap lines", "Copy logs" |
+| `/deliveries[?automation=&delivery=]`        | list "Delivery history", region "Delivery detail", button "Replay"                                                                                                  |
+| `/secrets`                                   | list "Secret list", form "Create secret"                                                                                                                            |
 
-Stable handles (accessible names) to prefer over refs when you write commands:
+The shell is a sidebar: `nav[aria-label=Main]` (Overview, Automations, Runs, Deliveries, Secrets), list
+"Automation list" (every automation with its status dot), "Log out" in the footer; Cmd/Ctrl+B collapses
+it. The header holds the sidebar toggle and a breadcrumb.
 
-- Row actions: `Run now: <name>` (opens form `Run <name> now` with "Event (JSON)", "Dedupe key" and "Queue run"),
-  `Copy webhook URL of <name>`, `Edit <name>`, `Deliveries of <name>`, `Delete <name>` → `Confirm delete <name>` / `Keep <name>`.
-- Run detail actions: `Retry` or `Cancel`.
-- Status: `[data-status=<status>]`.
-- Row attributes: `[data-run-id=<id>]` on run rows, `[data-automation-id=<id>]` on automation rows,
-  `[data-strip-status]` on run-strip bars, `[data-trigger=http|sentry]` on trigger chips.
-- Feedback: notices are `role=status` ("Run queued.", "Retry queued.", "Deleted X.") and errors are `role=alert`.
+Stable handles (accessible names) to prefer over refs when writing commands:
+
+- Automations table row: `Run now: <name>` (opens a sheet with form `Run <name> now`: "Event (JSON)",
+  "Dedupe key", "Queue run"), `More actions for <name>` → menu items `Copy webhook URL of <name>`,
+  `Edit <name>`, `Deliveries of <name>`, `Delete <name>` → alert dialog `Confirm delete <name>` / `Keep <name>`.
+- Run detail: `Retry` or `Cancel`. Status `[data-status=<status>]`. Run links `[data-run-id=<id>]`; run-strip bars `[data-strip-status]`; trigger chips `[data-trigger=http|sentry]`.
+- Feedback: success is a toast in region "Notifications" (each toast a dialog named by its title: "Run queued", "Retry queued", "Deleted X", "Created X"); errors are inline `role=alert`.
 
 Ids for deep links come from the API:
 
