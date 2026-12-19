@@ -25,7 +25,7 @@ test("binds secrets in the form, then edits the automation into a Sentry trigger
 
   const automations = page.getByRole("region", { name: "Automations" });
   await expect(automations.getByRole("heading", { name: "sentry-fix" })).toBeVisible();
-  await expect(automations.getByText("Trigger (http)")).toBeVisible();
+  await expect(automations.locator('[data-trigger="http"]')).toHaveText("HTTP");
   await automations.getByRole("link", { name: "Edit sentry-fix" }).click();
 
   const edit = page.getByRole("form", { name: "Edit automation" });
@@ -45,7 +45,7 @@ test("binds secrets in the form, then edits the automation into a Sentry trigger
   await edit.getByLabel("Tag 1 values").fill("main, next");
   await edit.getByRole("button", { name: "Save automation" }).click();
 
-  await expect(automations.getByText("Trigger (sentry)")).toBeVisible();
+  await expect(automations.locator('[data-trigger="sentry"]')).toHaveText("Sentry");
   await automations.getByRole("link", { name: "Edit sentry-fix" }).click();
   await expect(edit.getByLabel("Client secret")).toHaveValue("SENTRY_CLIENT_SECRET");
   await expect(edit.getByLabel("Projects")).toHaveValue("pat-*");

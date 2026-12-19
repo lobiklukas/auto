@@ -3,9 +3,9 @@ import type { Html } from "effect/ui/html";
 import { cn, mergeClass } from "@/lib/utils";
 
 export const emptyClass =
-  "gap-4 rounded-xl border border-dashed border-border p-6 flex w-full min-w-0 flex-1 flex-col items-center justify-center text-center text-balance";
+  "flex w-full min-w-0 flex-1 flex-col items-center justify-center gap-4 rounded-lg border border-dashed border-border-strong px-6 py-10 text-center text-balance";
 
-export const emptyHeaderClass = "gap-2 flex max-w-sm flex-col items-center";
+export const emptyHeaderClass = "flex max-w-sm flex-col items-center gap-1.5";
 
 export type EmptyMediaVariant = "default" | "icon";
 
@@ -14,12 +14,13 @@ export const emptyMediaClass =
 
 export const emptyMediaVariants: Record<EmptyMediaVariant, string> = {
   default: "bg-transparent",
-  icon: "bg-muted text-foreground flex size-8 shrink-0 items-center justify-center rounded-lg",
+  icon: "flex size-9 shrink-0 items-center justify-center rounded-md border border-border-strong bg-raised text-muted-foreground [&_svg]:size-4",
 };
 
-export const emptyTitleClass = "text-sm font-medium tracking-tight font-heading";
+export const emptyTitleClass = "font-heading text-sm font-medium text-foreground";
 
-export const emptyDescriptionClass = "text-sm/relaxed text-muted-foreground";
+export const emptyDescriptionClass =
+  "text-[13px] leading-relaxed text-muted-foreground text-pretty";
 
 const part = <M>(h: Html.H<M>, slot: string, base: string) =>
   h.div.attr("data-slot", slot).forward(mergeClass(base));

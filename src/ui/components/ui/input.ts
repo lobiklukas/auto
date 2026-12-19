@@ -4,17 +4,26 @@ import { Input as KitInput } from "effect/ui/kit";
 
 import { mergeClass } from "@/lib/utils";
 
+/** Text inputs and textareas: black well, hairline border, white focus ring. */
 export const inputClass =
-  "dark:bg-input/30 border-input focus-visible:border-ring focus-visible:ring-ring/50 aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive dark:aria-invalid:border-destructive/50 disabled:bg-input/50 dark:disabled:bg-input/80 h-8 rounded-lg border bg-transparent px-2.5 py-1 text-base transition-colors file:h-6 file:text-sm file:font-medium focus-visible:ring-3 aria-invalid:ring-3 md:text-sm aria-disabled:pointer-events-none aria-disabled:cursor-not-allowed aria-disabled:opacity-50 data-disabled:pointer-events-none data-disabled:cursor-not-allowed data-disabled:opacity-50 aria-disabled:bg-input/50 data-disabled:bg-input/50 dark:aria-disabled:bg-input/80 dark:data-disabled:bg-input/80 w-full min-w-0 outline-none file:inline-flex file:border-0 file:bg-transparent file:text-foreground placeholder:text-muted-foreground disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50";
+  "h-9 w-full min-w-0 rounded-md border border-input bg-background px-3 text-sm text-foreground shadow-[inset_0_1px_0_rgb(255_255_255/0.02)] outline-none transition-[border-color,box-shadow] duration-150 placeholder:text-faint hover:border-white/25 focus-visible:border-white/50 focus-visible:ring-2 focus-visible:ring-white/15 focus-visible:outline-none aria-invalid:border-destructive/70 aria-invalid:ring-2 aria-invalid:ring-destructive/20 disabled:cursor-not-allowed disabled:opacity-50 aria-disabled:cursor-not-allowed aria-disabled:opacity-50 data-disabled:cursor-not-allowed data-disabled:opacity-50 file:inline-flex file:h-6 file:border-0 file:bg-transparent file:text-sm file:font-medium file:text-foreground";
 
-export const selectClass = "h-8 rounded-lg border border-border bg-card px-2 text-sm";
+/** A multi-line input (JSON, values): the input's look, mono, taller. */
+export const textareaClass = `${inputClass} h-auto min-h-24 py-2 font-mono text-[13px] leading-5`;
+
+/** Native selects in the input's look, with a drawn chevron. */
+export const selectClass =
+  "h-9 min-w-0 cursor-pointer appearance-none rounded-md border border-input bg-background select-chevron pr-8 pl-3 text-sm text-foreground outline-none transition-[border-color,box-shadow] duration-150 hover:border-white/25 focus-visible:border-white/50 focus-visible:ring-2 focus-visible:ring-white/15 aria-invalid:border-destructive/70 disabled:cursor-not-allowed disabled:opacity-50";
+
+/** Checkboxes and radios: native controls tinted to the foreground (see styles.css). */
+export const checkboxClass = "size-4 shrink-0 cursor-pointer rounded-sm border-input";
 
 export const fieldLabelClass =
-  "gap-2 text-sm leading-none font-medium group-data-[disabled]:opacity-50 flex items-center select-none group-data-[disabled]/field:pointer-events-none group-data-[disabled]/field:cursor-not-allowed group-data-[disabled]/field:opacity-50";
+  "flex items-center gap-2 text-[13px] leading-none font-medium text-foreground select-none group-data-[disabled]/field:pointer-events-none group-data-[disabled]/field:cursor-not-allowed group-data-[disabled]/field:opacity-50";
 
-export const fieldDescriptionClass = "text-sm text-muted-foreground";
+export const fieldDescriptionClass = "text-[13px] text-muted-foreground";
 
-export const fieldWrapperClass = "group/field flex flex-col gap-1.5 w-full";
+export const fieldWrapperClass = "group/field flex w-full flex-col gap-2";
 
 export const fieldDescriptionId = (id: string) => `${id}-description`;
 
@@ -48,7 +57,7 @@ export const fieldControlAttrs = (options: FieldOptions): FieldControlAttrs => (
 });
 
 /** Marks a required field's label with a star for the eye; the control's `aria-required` tells screen readers. */
-export const requiredLabelClass = "after:ml-0.5 after:text-destructive after:content-['*']";
+export const requiredLabelClass = "after:-ml-1 after:text-faint after:content-['*']";
 
 export const FieldFrame = <M, C extends View.Children<M>[number]>(
   h: Html.H<M>,

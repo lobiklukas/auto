@@ -7,7 +7,7 @@ import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { fieldDescriptionId, inputClass } from "@/components/ui/input";
+import { fieldDescriptionId, fieldLabelClass, inputClass } from "@/components/ui/input";
 import { describedBy } from "@/lib/fields";
 import { AutoClient } from "../../../client/AutoClient.ts";
 import { SecretId } from "../../../domain/Ids.ts";
@@ -90,41 +90,50 @@ export const SecretEditorNoDeps = Html.component({
     return h.form
       .attr("aria-label", rotate ? `Rotate ${secret.name}` : `Describe ${secret.name}`)
       .attr("novalidate", "")
-      .class("flex flex-col gap-2 rounded-lg bg-muted/60 p-3")
+      .class("flex flex-col gap-2 rounded-md border border-border-strong bg-raised p-3")
       .on("submit", SecretEditorMessage.SubmittedEdit())
       .children(
         h.label
           .attr("for", inputId)
-          .class("text-sm font-medium")
+          .class(fieldLabelClass)
           .children(rotate ? "New value" : "New description"),
-        rotate
-          ? h.input
-              .id(inputId)
-              .class(inputClass)
-              .attrs({ type: "password", autocomplete: "off", "aria-required": "true", ...invalid })
-              .value(Redacted.value(model.value))
-              .on("input", ({ value }) =>
-                SecretEditorMessage.UpdatedValue({ value: Redacted.make(value) }),
-              )
-          : h.input
-              .id(inputId)
-              .class(inputClass)
-              .attrs(invalid)
-              .value(model.description)
-              .on("input", ({ value }) => SecretEditorMessage.UpdatedDescription({ value })),
+        h.div.class("flex flex-col gap-2 sm:flex-row sm:items-center").children(
+          rotate
+            ? h.input
+                .id(inputId)
+                .class(inputClass, "font-mono sm:flex-1")
+                .attrs({
+                  type: "password",
+                  autocomplete: "off",
+                  "aria-required": "true",
+                  ...invalid,
+                })
+                .value(Redacted.value(model.value))
+                .on("input", ({ value }) =>
+                  SecretEditorMessage.UpdatedValue({ value: Redacted.make(value) }),
+                )
+            : h.input
+                .id(inputId)
+                .class(inputClass, "sm:flex-1")
+                .attrs(invalid)
+                .value(model.description)
+                .on("input", ({ value }) => SecretEditorMessage.UpdatedDescription({ value })),
+          h.div.class("flex shrink-0 gap-2").children(
+            Button(h, { size: "sm", props: { type: "submit", disabled: saving } })
+              .class("h-9")
+              .children(saving ? "Saving…" : rotate ? "Save value" : "Save description"),
+            Button(h, {
+              variant: "ghost",
+              size: "sm",
+              props: { type: "button" },
+              onPress: SecretEditorMessage.ClickedCancel(),
+            })
+              .class("h-9")
+              .children("Cancel"),
+          ),
+        ),
         model.error !== null &&
           Alert(h).attr("id", fieldDescriptionId(inputId)).children(model.error),
-        h.div.class("flex gap-2").children(
-          Button(h, { size: "sm", props: { type: "submit", disabled: saving } }).children(
-            saving ? "Saving…" : rotate ? "Save value" : "Save description",
-          ),
-          Button(h, {
-            variant: "ghost",
-            size: "sm",
-            props: { type: "button" },
-            onPress: SecretEditorMessage.ClickedCancel(),
-          }).children("Cancel"),
-        ),
       );
   },
 });

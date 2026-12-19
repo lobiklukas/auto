@@ -1,12 +1,13 @@
 /** The deliveries page's view: the filter, the list, and the selected delivery's detail. */
 import { Option } from "effect";
 import { AsyncResult } from "effect/reactivity";
-import type { View } from "effect/ui";
 import type { Html } from "effect/ui/html";
 import { Alert, Notice } from "@/components/ui/alert";
-import { Badge, type BadgeVariant } from "@/components/ui/badge";
+import { Fact, factGridClass, Loading, panelClass } from "@/components/layout";
 import { Button } from "@/components/ui/button";
 import { Empty } from "@/components/ui/empty";
+import { Icon } from "@/components/ui/icon";
+import { DeliveryStatusLabel } from "@/components/ui/status";
 import { formatEvent, formatTimestamp } from "@/lib/format";
 import { failureMessage } from "@/lib/results";
 import type { AutoClientError } from "../../../client/AutoClient.ts";
@@ -17,6 +18,7 @@ import {
   AutomationFilter,
   ListDetailSection,
   ListItemLink,
+  listClass,
   nameOfAutomation,
 } from "@/components/ListDetailSection";
 import type { DeliveryDetail } from "../../deliveries/GetDelivery.ts";
@@ -39,42 +41,48 @@ export type DeliveriesData = {
   readonly delivery: AsyncResult.AsyncResult<DeliveryDetail, AutoClientError>;
 };
 
-const statusVariant: Record<DeliveryStatus, BadgeVariant> = {
-  pending: "outline",
-  accepted: "default",
-  ignored: "secondary",
-  rejected: "destructive",
-  failed: "destructive",
+/** A machine value shown verbatim in a row (the source). */
+const sourceChipClass =
+  "inline-flex h-5 shrink-0 items-center rounded-sm border border-border bg-raised px-1.5 font-mono text-[11px] text-muted-foreground";
+
+/** A list row's time: the date and time without the year and zone; the full timestamp is its title. */
+const RowTime = (h: H, iso: string) => {
+  const full = formatTimestamp(iso);
+  return h.time
+    .attr("datetime", iso)
+    .attr("title", full)
+    .class("shrink-0 font-mono text-xs text-muted-foreground tabular-nums")
+    .children(full.replace(/^\d{4}-/, "").replace(/ UTC$/, ""));
 };
 
-const StatusBadge = (h: H, status: DeliveryStatus) =>
-  Badge(h, { variant: statusVariant[status] }).attr("data-status", status).children(status);
-
-const preClass =
-  "max-h-80 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-muted/60 p-3 font-mono text-xs";
-
-const Json = (h: H, label: string, value: unknown) =>
+/** A JSON value in a terminal well: a header strip with its label, then the text. */
+const CodeBlock = (h: H, label: string, value: unknown) =>
   h.div
-    .class("flex flex-col gap-1")
+    .class("flex min-w-0 flex-col overflow-hidden rounded-md border border-border bg-background")
     .children(
-      h.h4.class("text-sm font-medium").children(label),
-      h.pre.attr("aria-label", label).class(preClass).children(formatEvent(value)),
+      h.div
+        .class("flex h-8 items-center gap-2 border-b border-border px-3")
+        .children(
+          Icon(h, "terminal").class("size-3.5 text-faint"),
+          h.h4.class("text-xs font-medium text-muted-foreground").children(label),
+        ),
+      h.pre
+        .attr("aria-label", label)
+        .class(
+          "max-h-80 overflow-auto px-3 py-2.5 font-mono text-[13px] leading-5 whitespace-pre-wrap break-words text-foreground",
+        )
+        .children(formatEvent(value)),
     );
-
-const Fact = (h: H, label: string, value: View.Children<DeliveriesMessage, never>[number]) =>
-  h.div.children(
-    h.dt.class("text-muted-foreground").children(label),
-    h.dd.class("break-all font-mono").children(value),
-  );
 
 const DeliveryList = (h: H, data: DeliveriesData, nameOf: (id: AutomationId) => string) => {
   if (AsyncResult.isInitial(data.deliveries)) {
-    return h.p.class("text-sm text-muted-foreground").children("Loading deliveries…");
+    return Loading(h, "Loading deliveries…");
   }
   const deliveries = AsyncResult.getOrElse(data.deliveries, () => []);
   if (deliveries.length === 0) {
     return Empty(h).children(
       Empty.Header(h).children(
+        Empty.Media(h, { variant: "icon" }).children(Icon(h, "inbox")),
         Empty.Title(h).children("No deliveries yet"),
         Empty.Description(h).children(
           "Every request to an automation's hook shows here, with why it was accepted, ignored or rejected.",
@@ -84,7 +92,7 @@ const DeliveryList = (h: H, data: DeliveriesData, nameOf: (id: AutomationId) => 
   }
   return h.ul
     .attr("aria-label", "Delivery history")
-    .class("flex flex-col gap-2")
+    .class(listClass)
     .children(
       deliveries.map((delivery) =>
         h.li.key(delivery.id).children(
@@ -94,23 +102,29 @@ const DeliveryList = (h: H, data: DeliveriesData, nameOf: (id: AutomationId) => 
             }),
             selected: delivery.id === data.route.search.delivery,
           }).children(
-            h.div
-              .class("flex items-center justify-between gap-2")
-              .children(
-                h.div
-                  .class("flex min-w-0 items-center gap-2")
-                  .children(
-                    StatusBadge(h, delivery.status),
-                    h.span
-                      .class("truncate text-sm font-medium")
-                      .children(nameOf(delivery.automationId)),
-                  ),
+            h.span
+              .class("w-[5.25rem] shrink-0 self-start")
+              .children(DeliveryStatusLabel(h, delivery.status)),
+            h.span.class("flex min-w-0 flex-1 flex-col gap-0.5").children(
+              h.span
+                .class("flex h-6 min-w-0 items-center gap-2")
+                .children(
+                  h.span
+                    .class("truncate text-sm font-medium text-foreground")
+                    .children(nameOf(delivery.automationId)),
+                  h.span.class(sourceChipClass).children(delivery.source),
+                ),
+              delivery.reason !== null &&
                 h.span
-                  .class("shrink-0 font-mono text-xs text-muted-foreground")
-                  .children(formatTimestamp(delivery.receivedAt)),
-              ),
-            delivery.reason !== null &&
-              h.p.class("mt-1 break-words text-xs text-muted-foreground").children(delivery.reason),
+                  .class("truncate text-xs text-muted-foreground")
+                  .attr("title", delivery.reason)
+                  .children(delivery.reason),
+              // On a phone the time goes under the name, which keeps its width.
+              h.span.class("sm:hidden").children(RowTime(h, delivery.receivedAt)),
+            ),
+            h.span
+              .class("hidden h-6 items-center self-start sm:flex")
+              .children(RowTime(h, delivery.receivedAt)),
           ),
         ),
       ),
@@ -121,46 +135,85 @@ const RunLink = (h: H, { delivery, run }: DeliveryDetail) => {
   if (delivery.runId === null) return "—";
   const status = run?.id === delivery.runId ? ` (${run.status})` : "";
   return h.a
-    .class("underline")
+    .class(
+      "underline decoration-border-strong underline-offset-4 transition-colors hover:decoration-foreground focus-visible:rounded-sm focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+    )
     .attr("href", AppRoute.Overview.href({ search: { run: delivery.runId } }))
     .children(`${delivery.runId}${status}`);
+};
+
+/** Why the delivery was ignored, rejected or failed, as the server said it. */
+const ReasonCallout = (h: H, status: DeliveryStatus, reason: string) => {
+  const failed = status === "rejected" || status === "failed";
+  return h.div
+    .class(
+      "flex items-start gap-2 rounded-md border px-3 py-2 text-[13px]",
+      failed
+        ? "border-destructive/25 bg-destructive/[0.06] text-destructive"
+        : "border-border-strong bg-raised text-foreground",
+    )
+    .children(
+      Icon(h, "circleAlert").class(
+        failed ? "mt-0.5 size-3.5 shrink-0" : "mt-0.5 size-3.5 shrink-0 text-muted-foreground",
+      ),
+      h.p
+        .class("min-w-0 break-words")
+        .children(h.span.class("sr-only").children("Reason: "), reason),
+    );
 };
 
 const DeliveryFacts = (h: H, detail: DeliveryDetail, nameOf: (id: AutomationId) => string) => {
   const { delivery } = detail;
   const replaying = h.isRunning(ReplayDelivery);
-  return h.div.class("flex flex-col gap-4").children(
-    h.div.class("flex flex-wrap items-center justify-between gap-2").children(
-      h.p.class("truncate font-mono text-xs text-muted-foreground").children(delivery.id),
-      h.div.class("flex items-center gap-2").children(
-        StatusBadge(h, delivery.status),
+  return [
+    h.div
+      .class("flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3")
+      .children(
+        h.div
+          .class("flex min-w-0 items-center gap-3")
+          .children(
+            h.h3.class("sr-only").children("Delivery detail"),
+            DeliveryStatusLabel(h, delivery.status),
+            h.p.class("truncate font-mono text-[13px] text-foreground").children(delivery.id),
+          ),
         Button(h, {
           variant: "outline",
           size: "sm",
           props: { type: "button", disabled: replaying || delivery.status === "rejected" },
           onPress: DeliveriesMessage.ClickedReplay({ id: delivery.id }),
-        }).children(replaying ? "Replaying…" : "Replay"),
+        }).children(
+          Icon(h, replaying ? "loader" : "rotate").class(
+            replaying ? "size-3.5 animate-spin" : "size-3.5",
+          ),
+          replaying ? "Replaying…" : "Replay",
+        ),
       ),
-    ),
-    delivery.status === "rejected" &&
-      h.p
-        .class("text-xs text-muted-foreground")
-        .children("A rejected delivery kept no body, so it cannot be replayed."),
-    h.dl
-      .class("grid grid-cols-2 gap-x-4 gap-y-2 text-sm")
-      .children(
-        Fact(h, "Automation", nameOf(delivery.automationId)),
+    h.div.class("flex flex-col gap-5 p-4").children(
+      delivery.status === "rejected" &&
+        h.p
+          .class("text-xs text-muted-foreground")
+          .children("A rejected delivery kept no body, so it cannot be replayed."),
+      h.dl.class(factGridClass).children(
+        Fact(h, "Automation", nameOf(delivery.automationId), { mono: false }),
         Fact(h, "Source", delivery.source),
-        Fact(h, "Received", formatTimestamp(delivery.receivedAt)),
-        Fact(h, "Evaluated", formatTimestamp(delivery.evaluatedAt)),
-        Fact(h, "Reason", delivery.reason ?? "—"),
+        // Timestamps and the run take a whole row on a phone rather than truncate.
+        Fact(h, "Received", formatTimestamp(delivery.receivedAt), {
+          className: "col-span-2 sm:col-span-1",
+        }),
+        Fact(h, "Evaluated", formatTimestamp(delivery.evaluatedAt), {
+          className: "col-span-2 sm:col-span-1",
+        }),
+        Fact(h, "Run", RunLink(h, detail), {
+          className: "col-span-2 [&>dd]:whitespace-normal",
+        }),
         Fact(h, "Dedupe key", delivery.dedupeKey ?? "—"),
-        Fact(h, "Run", RunLink(h, detail)),
       ),
-    Json(h, "Headers", delivery.headers),
-    Json(h, "Body", delivery.body),
-    Json(h, "Event", delivery.event),
-  );
+      delivery.reason !== null && ReasonCallout(h, delivery.status, delivery.reason),
+      CodeBlock(h, "Body", delivery.body),
+      CodeBlock(h, "Headers", delivery.headers),
+      CodeBlock(h, "Event", delivery.event),
+    ),
+  ];
 };
 
 /** The selected delivery: loading, why it could not be read or replayed, or its facts and Replay. */
@@ -177,18 +230,28 @@ const DeliveryDetailPanel = (
       ? model.replayError.reason
       : null;
   const error = replayError ?? failureMessage(data.delivery);
+  const errorAlert = error !== null && h.div.class("px-4 pt-4").children(Alert(h).children(error));
+  if (selected !== undefined && Option.isSome(detail)) {
+    const [header, body] = DeliveryFacts(h, detail.value, nameOf);
+    return [header, errorAlert, body];
+  }
   return [
-    h.h3.class("text-base font-medium").children("Delivery detail"),
-    error !== null && Alert(h).children(error),
-    selected === undefined || Option.isNone(detail)
-      ? h.p
-          .class("text-sm text-muted-foreground")
-          .children(
-            selected !== undefined && AsyncResult.isInitial(data.delivery)
-              ? "Loading delivery…"
-              : "Select a delivery to see its request, its event and its run.",
-          )
-      : DeliveryFacts(h, detail.value, nameOf),
+    h.div
+      .class("flex h-14 items-center border-b border-border px-4")
+      .children(h.h3.class("text-[13px] font-medium").children("Delivery detail")),
+    errorAlert,
+    h.div
+      .class("px-4 py-8")
+      .children(
+        selected !== undefined && AsyncResult.isInitial(data.delivery)
+          ? Loading(h, "Loading delivery…")
+          : h.p
+              .class("flex items-center gap-2 text-[13px] text-muted-foreground")
+              .children(
+                Icon(h, "inbox").class("size-4 text-faint"),
+                "Select a delivery to see its request, its event and its run.",
+              ),
+      ),
   ];
 };
 
@@ -199,6 +262,7 @@ export const DeliveriesView = (h: H, model: DeliveriesModel, data: DeliveriesDat
     model.notice !== null && Notice(h).children(model.notice),
     ListDetailSection(h, {
       title: "Deliveries",
+      count: AsyncResult.isSuccess(data.deliveries) ? data.deliveries.value.length : undefined,
       filter: AutomationFilter(h, {
         id: "delivery-filter",
         automations,
@@ -212,7 +276,7 @@ export const DeliveriesView = (h: H, model: DeliveriesModel, data: DeliveriesDat
       detail: [
         h.section
           .attr("aria-label", "Delivery detail")
-          .class("flex flex-col gap-3 rounded-xl border border-border bg-card p-4 shadow-card")
+          .class(panelClass, "flex flex-col overflow-hidden")
           .children(DeliveryDetailPanel(h, model, data, nameOf)),
       ],
     }),

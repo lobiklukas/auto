@@ -7,7 +7,9 @@ import { Option, Schema } from "effect";
 import type { View } from "effect/ui";
 import type { Html } from "effect/ui/html";
 import { Alert } from "@/components/ui/alert";
+import { ruledListClass, ruledRowLinkClass, SectionHeader } from "@/components/layout";
 import { Button } from "@/components/ui/button";
+import { Icon } from "@/components/ui/icon";
 import { selectClass } from "@/components/ui/input";
 import type { Automation } from "../../domain/Automation.ts";
 import { AutomationId } from "../../domain/Ids.ts";
@@ -31,13 +33,10 @@ export const AutomationFilter = <M>(
     readonly onChange: (automationId: AutomationId | null) => M;
   },
 ) => [
-  h.label
-    .attr("for", options.id)
-    .class("text-sm text-muted-foreground")
-    .children("Filter by automation"),
+  h.label.attr("for", options.id).class("sr-only").children("Filter by automation"),
   h.select
     .id(options.id)
-    .class(selectClass)
+    .class(selectClass, "w-52 max-w-full")
     .value(options.selected ?? "")
     .on("change", ({ value }) =>
       options.onChange(Option.getOrNull(Schema.decodeUnknownOption(AutomationId)(value))),
@@ -57,7 +56,7 @@ export const AutomationFilter = <M>(
     ),
 ];
 
-/** A list item: a link that selects it, marked `aria-current` while it is the selection. */
+/** A list item: a ruled row link that selects it, marked `aria-current` while it is the selection. */
 export const ListItemLink = <M>(
   h: Html.H<M>,
   options: { readonly href: string; readonly selected: boolean },
@@ -65,10 +64,10 @@ export const ListItemLink = <M>(
   h.a
     .attr("href", options.href)
     .attr("aria-current", options.selected ? "true" : undefined)
-    .class(
-      "block w-full rounded-xl border p-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
-      options.selected ? "border-primary bg-primary/5" : "border-border bg-card hover:bg-muted/50",
-    );
+    .class(ruledRowLinkClass);
+
+/** The list beside a detail: ruled rows in one border. */
+export const listClass = ruledListClass;
 
 export const ListDetailSection = <
   M,
@@ -79,6 +78,7 @@ export const ListDetailSection = <
   h: Html.H<M>,
   options: {
     readonly title: string;
+    readonly count?: number | undefined;
     readonly filter: F;
     /** A refresh the user started is under way. */
     readonly refreshing: boolean;
@@ -90,25 +90,31 @@ export const ListDetailSection = <
 ) =>
   h.section
     .attr("aria-label", options.title)
-    .class("flex flex-col gap-4")
+    .class("flex flex-col gap-3")
     .children(
-      h.div.class("flex flex-wrap items-center justify-between gap-3").children(
-        h.h2.class("text-lg font-medium").children(options.title),
-        h.div.class("flex items-center gap-2").children(
+      SectionHeader(h, {
+        title: options.title,
+        count: options.count,
+        actions: [
           h.div.class("flex items-center gap-2").children(options.filter),
           Button(h, {
             variant: "outline",
             size: "sm",
             props: { type: "button", disabled: options.refreshing },
             onPress: options.onRefresh,
-          }).children(options.refreshing ? "Refreshing…" : "Refresh"),
-        ),
-      ),
+          })
+            .class("h-9")
+            .children(
+              Icon(h, "refresh").class(options.refreshing ? "size-3.5 animate-spin" : "size-3.5"),
+              options.refreshing ? "Refreshing…" : "Refresh",
+            ),
+        ],
+      }),
       options.listError !== null && Alert(h).children(options.listError),
       h.div
-        .class("grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]")
+        .class("grid items-start gap-4 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]")
         .children(
           h.div.class("min-w-0").children(options.list),
-          h.div.class("min-w-0").children(options.detail),
+          h.div.class("min-w-0 lg:sticky lg:top-20").children(options.detail),
         ),
     );

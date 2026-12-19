@@ -130,6 +130,10 @@ describe("OverviewPage", () => {
         .resolve(Router.PatchSearch, "navigated")
         .props({ route: filtered })
         .loaded("runs", [run])
+        // Filtered, the run strips read every automation's recent runs from their own query.
+        .loaded("recentRuns", [run])
+        .expect(Locator.attr("data-strip-status", "succeeded"))
+        .toExist()
         .expect(HtmlLocator.label("Filter by automation"))
         .toHaveValue(automation.id)
         .expect(runLink(run))

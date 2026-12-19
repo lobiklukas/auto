@@ -7,7 +7,9 @@ import { Command, Component, Head, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { fieldDescriptionId, inputClass } from "@/components/ui/input";
+import { panelClass } from "@/components/layout";
+import { fieldDescriptionId, fieldLabelClass, inputClass } from "@/components/ui/input";
+import { cn } from "@/lib/utils";
 import { AutoClient } from "../../client/AutoClient.ts";
 import { AutomationsTag } from "../automations/ListAutomations.ts";
 import { DeliveriesTag } from "../deliveries/ListDeliveries.ts";
@@ -72,23 +74,30 @@ export const LoginPageNoDeps = Html.component({
     return h.form
       .attr("aria-label", "Log in")
       .attr("novalidate", "")
-      .class(
-        "mx-auto flex w-full max-w-sm flex-col gap-4 rounded-xl border border-border bg-card p-6 shadow-card",
-      )
+      .class(cn(panelClass, "mx-auto mt-[8vh] flex w-full max-w-sm flex-col gap-6 p-6 sm:p-8"))
       .on("submit", LoginMessage.SubmittedLogin())
       .children(
-        h.h2.class("text-lg font-medium").children("Log in"),
-        h.p
-          .class("text-sm text-muted-foreground")
-          .children("The server asks for its admin token (AUTO_ADMIN_TOKEN)."),
-        h.div.class("flex flex-col gap-1.5").children(
-          h.label.attr("for", TOKEN_INPUT).class("text-sm font-medium").children("Admin token"),
+        h.div
+          .class("flex flex-col gap-2")
+          .children(
+            h.h2.class("text-xl font-semibold tracking-[-0.02em]").children("Log in to auto"),
+            h.p
+              .class("text-[13px] text-pretty text-muted-foreground")
+              .children(
+                "The server asks for its admin token (",
+                h.code.class("font-mono text-xs text-foreground").children("AUTO_ADMIN_TOKEN"),
+                ").",
+              ),
+          ),
+        h.div.class("flex flex-col gap-2").children(
+          h.label.attr("for", TOKEN_INPUT).class(fieldLabelClass).children("Admin token"),
           h.input
             .id(TOKEN_INPUT)
-            .class(inputClass)
+            .class(cn(inputClass, "font-mono"))
             .attrs({
               type: "password",
               autocomplete: "current-password",
+              spellcheck: "false",
               "aria-invalid": model.error === null ? undefined : "true",
               "aria-describedby":
                 model.error === null ? undefined : fieldDescriptionId(TOKEN_INPUT),
@@ -96,12 +105,12 @@ export const LoginPageNoDeps = Html.component({
             .value(Redacted.value(model.token))
             .disabled(busy)
             .on("input", ({ value }) => LoginMessage.UpdatedToken({ token: Redacted.make(value) })),
+          model.error !== null &&
+            Alert(h).attr("id", fieldDescriptionId(TOKEN_INPUT)).children(model.error),
         ),
-        model.error !== null &&
-          Alert(h).attr("id", fieldDescriptionId(TOKEN_INPUT)).children(model.error),
-        Button(h, { props: { type: "submit", disabled: busy } }).children(
-          busy ? "Logging in…" : "Log in",
-        ),
+        Button(h, { props: { type: "submit", disabled: busy } })
+          .class("w-full")
+          .children(busy ? "Logging in…" : "Log in"),
       );
   },
 });

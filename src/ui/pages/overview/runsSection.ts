@@ -2,20 +2,23 @@
 import { Option } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import type { Html } from "effect/ui/html";
-import { Alert } from "@/components/ui/alert";
-import { Badge, type BadgeVariant } from "@/components/ui/badge";
+import { Fact, factGridClass, Loading, panelClass } from "@/components/layout";
 import {
   AutomationFilter,
   ListDetailSection,
   ListItemLink,
+  listClass,
   nameOfAutomation,
 } from "@/components/ListDetailSection";
+import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Empty } from "@/components/ui/empty";
+import { Icon } from "@/components/ui/icon";
+import { RunStatusLabel } from "@/components/ui/status";
 import { formatDuration, formatEvent, formatTimestamp } from "@/lib/format";
 import { failureMessage } from "@/lib/results";
 import type { AutomationId } from "../../../domain/Ids.ts";
-import { isFinished, type Run, type RunLogChunk, type RunStatus } from "../../../domain/Run.ts";
+import { isFinished, type Run, type RunLogChunk } from "../../../domain/Run.ts";
 import { AppRoute } from "../../routes.ts";
 import type { FollowedRun } from "../../runs/FollowRun.ts";
 import { RefreshRuns } from "../../runs/ListRuns.ts";
@@ -25,45 +28,18 @@ import { OverviewMessage, type OverviewModel } from "./OverviewModel.ts";
 
 type H = Html.H<OverviewMessage>;
 
-const statusLabel: Record<RunStatus, string> = {
-  queued: "Queued",
-  running: "Running",
-  succeeded: "Succeeded",
-  failed: "Failed",
-  cancelled: "Cancelled",
-  interrupted: "Interrupted",
-};
-
-const statusVariant: Record<RunStatus, BadgeVariant> = {
-  queued: "outline",
-  running: "secondary",
-  succeeded: "default",
-  failed: "destructive",
-  cancelled: "ghost",
-  interrupted: "destructive",
-};
-
-const StatusBadge = (h: H, status: RunStatus) =>
-  Badge(h, { variant: statusVariant[status] })
-    .attr("data-status", status)
-    .children(statusLabel[status]);
-
-const streamClass: Record<RunLogChunk["stream"], string> = {
-  stdout: "",
-  stderr: "text-destructive",
-  system: "text-muted-foreground",
-};
-
-const preClass =
-  "overflow-x-auto whitespace-pre-wrap break-words rounded-lg bg-muted/60 p-3 font-mono text-xs";
+/** A black terminal well with a header strip: the run's logs and its event. */
+const wellClass = "overflow-hidden rounded-md border border-border bg-background";
+const wellHeaderClass =
+  "flex h-9 items-center justify-between gap-3 border-b border-border bg-card px-3";
+const wellTitleClass = "flex items-center gap-2 text-xs font-medium text-muted-foreground";
 
 const RunList = (h: H, data: OverviewData, automationName: (id: AutomationId) => string) => {
-  if (AsyncResult.isInitial(data.runs)) {
-    return h.p.class("text-sm text-muted-foreground").children("Loading runs…");
-  }
+  if (AsyncResult.isInitial(data.runs)) return Loading(h, "Loading runs…");
   const runs = AsyncResult.getOrElse(data.runs, () => []);
   if (runs.length === 0) {
     return Empty(h).children(
+      Empty.Media(h, { variant: "icon" }).children(Icon(h, "terminal")),
       Empty.Header(h).children(
         Empty.Title(h).children("No runs yet"),
         Empty.Description(h).children("Trigger an automation with “Run now” to see a run here."),
@@ -71,7 +47,7 @@ const RunList = (h: H, data: OverviewData, automationName: (id: AutomationId) =>
     );
   }
   return h.ul
-    .class("flex flex-col gap-2")
+    .class(listClass)
     .attr("aria-label", "Run history")
     .children(
       runs.map((run) =>
@@ -81,25 +57,22 @@ const RunList = (h: H, data: OverviewData, automationName: (id: AutomationId) =>
             selected: run.id === data.route.search.run,
           })
             .attr("data-run-id", run.id)
+            .class("grid grid-cols-[6.5rem_minmax(0,1fr)_auto] items-center gap-x-3")
             .children(
+              RunStatusLabel(h, run.status),
               h.div
-                .class("flex items-center justify-between gap-2")
+                .class("flex min-w-0 flex-col gap-0.5")
                 .children(
-                  h.div
-                    .class("flex min-w-0 items-center gap-2")
-                    .children(
-                      StatusBadge(h, run.status),
-                      h.span
-                        .class("truncate text-sm font-medium")
-                        .children(automationName(run.automationId)),
-                    ),
                   h.span
-                    .class("shrink-0 font-mono text-xs text-muted-foreground")
-                    .children(formatDuration(run.startedAt, run.finishedAt)),
+                    .class("truncate text-sm font-medium text-foreground")
+                    .children(automationName(run.automationId)),
+                  h.span
+                    .class("truncate font-mono text-[11px] text-faint tabular-nums")
+                    .children(formatTimestamp(run.queuedAt)),
                 ),
-              h.p
-                .class("mt-1 font-mono text-xs text-muted-foreground")
-                .children(formatTimestamp(run.queuedAt)),
+              h.span
+                .class("shrink-0 font-mono text-xs text-muted-foreground tabular-nums")
+                .children(formatDuration(run.startedAt, run.finishedAt)),
             ),
         ),
       ),
@@ -114,7 +87,7 @@ const RunActions = (h: H, run: Run) => {
       size: "sm",
       props: { type: "button", disabled: retrying },
       onPress: OverviewMessage.ClickedRetryRun({ id: run.id }),
-    }).children(retrying ? "Retrying…" : "Retry");
+    }).children(Icon(h, "rotate").class("size-3.5"), retrying ? "Retrying…" : "Retry");
   }
   const cancelling = h.isRunning(CancelRun) || run.cancelRequested;
   return Button(h, {
@@ -122,36 +95,75 @@ const RunActions = (h: H, run: Run) => {
     size: "sm",
     props: { type: "button", disabled: cancelling },
     onPress: OverviewMessage.ClickedCancelRun({ id: run.id }),
-  }).children(cancelling ? "Cancelling…" : "Cancel");
+  }).children(Icon(h, "square").class("size-3"), cancelling ? "Cancelling…" : "Cancel");
 };
 
-const Fact = (h: H, label: string, value: string, mono = true) =>
-  h.div.children(
-    h.dt.class("text-muted-foreground").children(label),
-    h.dd.class(mono ? "font-mono" : "font-medium").children(value),
-  );
+type LogLine = {
+  readonly key: string;
+  readonly stream: RunLogChunk["stream"];
+  readonly text: string;
+};
 
-const Logs = (h: H, { logs, done }: FollowedRun) =>
-  h.div.class("flex flex-col gap-1").children(
-    h.h4.class("text-sm font-medium").children(done ? "Logs" : "Logs (live)"),
-    h.pre
-      .attr("aria-label", "logs")
-      .attr("aria-live", done ? undefined : "polite")
-      .class(preClass)
+/** One row per line: a chunk's text split at newlines, the trailing newline dropped. */
+const linesOf = (logs: ReadonlyArray<RunLogChunk>): ReadonlyArray<LogLine> =>
+  logs.flatMap((chunk) => {
+    const parts = chunk.text.split("\n");
+    if (parts.length > 1 && parts.at(-1) === "") parts.pop();
+    return parts.map((text, index) => ({
+      key: `log-${chunk.seq}-${index}`,
+      stream: chunk.stream,
+      text,
+    }));
+  });
+
+const Logs = (h: H, { logs, done }: FollowedRun) => {
+  const lines = linesOf(logs);
+  return h.div.class(wellClass).children(
+    h.div
+      .class(wellHeaderClass)
       .children(
-        logs.length === 0
-          ? done
-            ? "(no output)"
-            : "Waiting for output…"
-          : logs.map((chunk) =>
+        h.h4
+          .class(wellTitleClass)
+          .children(Icon(h, "terminal").class("size-3.5"), done ? "Logs" : "Logs (live)"),
+        h.span
+          .class("flex items-center gap-1.5 font-mono text-[11px] text-faint tabular-nums")
+          .children(
+            !done &&
               h.span
-                .key(`log-${chunk.seq}`)
-                .attr("data-stream", chunk.stream)
-                .class(streamClass[chunk.stream])
-                .children(chunk.text),
-            ),
+                .attr("aria-hidden", "true")
+                .class("size-1.5 rounded-full bg-warning animate-pulse-ring"),
+            done ? `${lines.length} ${lines.length === 1 ? "line" : "lines"}` : "streaming",
+          ),
       ),
+    // `flex-col-reverse` keeps the scroll anchored to the newest line while output streams in.
+    h.div.class("flex max-h-[30rem] min-h-24 flex-col-reverse overflow-auto").children(
+      h.pre
+        .attr("aria-label", "logs")
+        .attr("aria-live", done ? undefined : "polite")
+        .class("log-lines py-3 font-mono text-[12.5px] leading-5 text-foreground")
+        .children(
+          lines.length === 0
+            ? h.span
+                .class("block px-4 text-muted-foreground")
+                .children(done ? "(no output)" : "Waiting for output…")
+            : lines.map((line) =>
+                h.span
+                  .key(line.key)
+                  .attr("data-stream", line.stream)
+                  .class("log-line")
+                  .children(line.text === "" ? " " : line.text),
+              ),
+          !done &&
+            lines.length > 0 &&
+            h.span
+              .attr("aria-hidden", "true")
+              .class(
+                "ml-[3.25rem] inline-block h-4 w-2 translate-y-0.5 bg-foreground/70 animate-caret",
+              ),
+        ),
+    ),
   );
+};
 
 const RunDetail = (
   h: H,
@@ -162,56 +174,79 @@ const RunDetail = (
   if (followed === undefined) {
     return h.section
       .attr("aria-label", "Run detail")
-      .class("rounded-xl border border-border bg-card p-4 shadow-card")
+      .class(panelClass, "flex flex-col items-center gap-2 px-6 py-16 text-center")
       .children(
-        h.h3.class("text-base font-medium").children("Run detail"),
+        h.span
+          .class(
+            "mb-2 flex size-9 items-center justify-center rounded-md border border-border-strong bg-raised text-muted-foreground",
+          )
+          .children(Icon(h, "terminal")),
+        h.h3.class("text-sm font-medium").children("Run detail"),
         h.p
-          .class("mt-2 text-sm text-muted-foreground")
+          .class("max-w-xs text-[13px] text-muted-foreground text-pretty")
           .children("Select a run to see its logs, exit code and event."),
       );
   }
   const { run } = followed;
   return h.section
     .attr("aria-label", "Run detail")
-    .class("flex flex-col gap-4 rounded-xl border border-border bg-card p-4 shadow-card")
+    .class(panelClass, "flex flex-col")
     .children(
       h.div
-        .class("flex flex-wrap items-center justify-between gap-2")
+        .class("flex flex-wrap items-start justify-between gap-3 border-b border-border px-5 py-4")
         .children(
           h.div
-            .class("min-w-0")
+            .class("flex min-w-0 flex-col gap-1")
             .children(
-              h.h3.class("truncate text-base font-medium").children("Run detail"),
+              h.h3.class("text-sm font-semibold").children("Run detail"),
               h.p.class("truncate font-mono text-xs text-muted-foreground").children(run.id),
             ),
           h.div
-            .class("flex items-center gap-2")
-            .children(StatusBadge(h, run.status), RunActions(h, run)),
+            .class("flex items-center gap-3")
+            .children(RunStatusLabel(h, run.status), RunActions(h, run)),
         ),
-      h.dl
-        .class("grid grid-cols-2 gap-x-4 gap-y-2 text-sm")
-        .children(
-          Fact(h, "Automation", automationName(run.automationId), false),
-          Fact(h, "Queued", formatTimestamp(run.queuedAt)),
-          Fact(h, "Started", formatTimestamp(run.startedAt)),
-          Fact(h, "Duration", formatDuration(run.startedAt, run.finishedAt)),
-          Fact(h, "Attempt", `${run.attempt} of ${run.maxAttempts}`),
-          Fact(h, "Exit code", run.exitCode === null ? "—" : String(run.exitCode)),
+      h.dl.class(factGridClass, "px-5 py-4").children(
+        Fact(
+          h,
+          "Automation",
+          h.a
+            .attr(
+              "href",
+              AppRoute.Overview.href({ search: { automation: run.automationId, run: run.id } }),
+            )
+            .class("hover:underline")
+            .children(automationName(run.automationId)),
+          { mono: false },
         ),
-      run.error !== null &&
-        h.p
-          .attr("role", "alert")
-          .class(
-            "rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive",
-          )
-          .children(run.error),
-      runError !== null && Alert(h).children(runError),
-      Logs(h, followed),
+        Fact(h, "Attempt", `${run.attempt} of ${run.maxAttempts}`),
+        Fact(h, "Exit code", run.exitCode === null ? "—" : String(run.exitCode)),
+        Fact(h, "Queued", formatTimestamp(run.queuedAt)),
+        Fact(h, "Started", formatTimestamp(run.startedAt)),
+        Fact(h, "Duration", formatDuration(run.startedAt, run.finishedAt)),
+      ),
       h.div
-        .class("flex flex-col gap-1")
+        .class("flex flex-col gap-3 px-5 pb-5")
         .children(
-          h.h4.class("text-sm font-medium").children("Event"),
-          h.pre.attr("aria-label", "event").class(preClass).children(formatEvent(run.event)),
+          run.error !== null &&
+            h.p
+              .attr("role", "alert")
+              .class(
+                "flex items-start gap-2 rounded-md border border-destructive/30 bg-destructive/[0.08] px-3 py-2 font-mono text-[13px] text-destructive",
+              )
+              .children(Icon(h, "circleX").class("mt-0.5 size-3.5 shrink-0"), run.error),
+          runError !== null && Alert(h).children(runError),
+          Logs(h, followed),
+          h.div
+            .class(wellClass)
+            .children(
+              h.div.class(wellHeaderClass).children(h.h4.class(wellTitleClass).children("Event")),
+              h.pre
+                .attr("aria-label", "event")
+                .class(
+                  "max-h-64 overflow-auto px-4 py-3 font-mono text-[12.5px] leading-5 text-muted-foreground",
+                )
+                .children(formatEvent(run.event)),
+            ),
         ),
     );
 };
@@ -226,7 +261,7 @@ const SelectedRun = (
   const selected = data.route.search.run;
   if (selected === undefined) return RunDetail(h, null, undefined, automationName);
   if (AsyncResult.isInitial(data.run)) {
-    return h.p.class("text-sm text-muted-foreground").children("Loading run…");
+    return h.div.class(panelClass, "px-5").children(Loading(h, "Loading run…"));
   }
   const followed = AsyncResult.value(data.run);
   const error = failureMessage(data.run);
@@ -242,8 +277,10 @@ const SelectedRun = (
 export const RunsSection = (h: H, model: OverviewModel, data: OverviewData) => {
   const automations = AsyncResult.getOrElse(data.automations, () => []);
   const automationName = nameOfAutomation(automations);
+  const runs = AsyncResult.getOrElse(data.runs, () => []);
   return ListDetailSection(h, {
     title: "Runs",
+    count: AsyncResult.isSuccess(data.runs) ? runs.length : undefined,
     filter: AutomationFilter(h, {
       id: "run-filter",
       automations,

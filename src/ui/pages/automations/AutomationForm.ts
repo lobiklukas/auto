@@ -7,9 +7,11 @@ import { Effect, Option, Result, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component } from "effect/ui";
 import { Html } from "effect/ui/html";
+import { panelClass } from "@/components/layout";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { failureMessage } from "@/lib/results";
+import { cn } from "@/lib/utils";
 import { AutoClient } from "../../../client/AutoClient.ts";
 import { Automation, AutomationInput } from "../../../domain/Automation.ts";
 import { AutomationId } from "../../../domain/Ids.ts";
@@ -176,22 +178,37 @@ export const AutomationFormNoDeps = Html.component({
     return h.form
       .attr("aria-label", title)
       .attr("novalidate", "")
-      .class("flex flex-col gap-4 rounded-xl border border-border bg-card p-5 shadow-card")
+      .class("flex flex-col gap-6")
       .on("submit", AutomationFormMessage.SubmittedAutomationForm())
       .children(
-        h.h2.class("text-lg font-medium").children(title),
         RunSettings(h, view),
         EnvRows(h, view),
         SecretBindings(h, view),
         TriggerFields(h, view),
-        model.submitError !== null && Alert(h).children(model.submitError),
-        h.div
-          .class("flex items-center gap-3")
-          .children(
-            Button(h, { props: { type: "submit", disabled: saving } }).children(
-              saving ? "Saving…" : editing ? "Save automation" : "Create automation",
+        // The submit bar stays in reach while the sections scroll under it.
+        h.div.class("sticky bottom-0 z-10 -mt-2 bg-background pt-2 pb-4 sm:pb-6").children(
+          h.div
+            .class(
+              cn(
+                panelClass,
+                "flex flex-wrap items-center justify-between gap-x-4 gap-y-3 px-5 py-3 sm:px-6",
+              ),
+            )
+            .children(
+              model.submitError === null
+                ? h.p
+                    .class("min-w-0 text-[13px] text-pretty text-muted-foreground max-sm:sr-only")
+                    .children(
+                      editing
+                        ? "Saving replaces every field. The webhook URL stays the same."
+                        : "Fields marked * are required. The webhook URL appears once it is created.",
+                    )
+                : Alert(h).class("min-w-0").children(model.submitError),
+              Button(h, { props: { type: "submit", disabled: saving } })
+                .class("ml-auto max-sm:w-full")
+                .children(saving ? "Saving…" : editing ? "Save automation" : "Create automation"),
             ),
-          ),
+        ),
       );
   },
 });

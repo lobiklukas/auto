@@ -2,9 +2,11 @@ import type { Html } from "effect/ui/html";
 
 import { mergeClass } from "@/lib/utils";
 
-export const alertClass = "text-sm text-destructive";
+export const alertClass =
+  "flex items-start gap-2 rounded-md border border-destructive/30 bg-destructive/[0.08] px-3 py-2 text-[13px] text-destructive";
 
-export const noticeClass = "rounded-lg border border-border bg-card px-3 py-2 text-sm";
+export const noticeClass =
+  "flex items-start gap-2 rounded-md border border-border-strong bg-raised px-3 py-2 text-[13px] text-foreground";
 
 /** What went wrong, announced at once (`role="alert"`). */
 export const Alert = <M>(h: Html.H<M>) =>

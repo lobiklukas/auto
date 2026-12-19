@@ -8,7 +8,13 @@ import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { fieldDescriptionId, inputClass } from "@/components/ui/input";
+import { Icon } from "@/components/ui/icon";
+import {
+  fieldDescriptionId,
+  fieldLabelClass,
+  inputClass,
+  textareaClass,
+} from "@/components/ui/input";
 import { AutoClient } from "../../../client/AutoClient.ts";
 import { Automation } from "../../../domain/Automation.ts";
 import { DedupeKey, HookResponse, ManualRunInput } from "../../../domain/Delivery.ts";
@@ -104,14 +110,14 @@ export const RunNowFormNoDeps = Html.component({
     return h.form
       .attr("aria-label", `Run ${automation.name} now`)
       .attr("novalidate", "")
-      .class("flex flex-col gap-3 rounded-lg bg-muted/60 p-3")
+      .class("flex flex-col gap-4 rounded-md border border-border-strong bg-raised p-4")
       .on("submit", RunNowFormMessage.SubmittedRunNow())
       .children(
-        h.div.class("flex flex-col gap-1.5").children(
-          h.label.attr("for", eventId).class("text-sm font-medium").children("Event (JSON)"),
+        h.div.class("flex flex-col gap-2").children(
+          h.label.attr("for", eventId).class(fieldLabelClass).children("Event (JSON)"),
           h.textarea
             .id(eventId)
-            .class(`${inputClass} h-24 py-2 font-mono text-xs`)
+            .class(textareaClass)
             .attr("aria-describedby", fieldDescriptionId(eventId))
             .value(model.event)
             .on("input", ({ value }) => RunNowFormMessage.UpdatedEvent({ value })),
@@ -122,11 +128,11 @@ export const RunNowFormNoDeps = Html.component({
               "The run's AUTO_EVENT as is: the trigger's verification and filters are skipped.",
             ),
         ),
-        h.div.class("flex flex-col gap-1.5").children(
-          h.label.attr("for", keyId).class("text-sm font-medium").children("Dedupe key"),
+        h.div.class("flex flex-col gap-2 sm:max-w-sm").children(
+          h.label.attr("for", keyId).class(fieldLabelClass).children("Dedupe key"),
           h.input
             .id(keyId)
-            .class(inputClass)
+            .class(inputClass, "font-mono text-[13px]")
             .attrs({
               placeholder: automation.trigger.kind === "sentry" ? "sentry:<issue id>" : "",
               "aria-describedby": fieldDescriptionId(keyId),
@@ -141,8 +147,9 @@ export const RunNowFormNoDeps = Html.component({
             ),
         ),
         model.error !== null && Alert(h).children(model.error),
-        h.div.class("flex gap-2").children(
+        h.div.class("flex items-center gap-2").children(
           Button(h, { size: "sm", props: { type: "submit", disabled: queueing } }).children(
+            Icon(h, "play").class("size-3"),
             queueing ? "Queueing…" : "Queue run",
           ),
           Button(h, {

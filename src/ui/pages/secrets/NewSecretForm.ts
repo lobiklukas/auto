@@ -8,7 +8,15 @@ import { Command, Component, UiSchema, Validation } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { Input, inputClass, requiredLabelClass } from "@/components/ui/input";
+import { panelClass } from "@/components/layout";
+import { Icon } from "@/components/ui/icon";
+import {
+  fieldLabelClass,
+  fieldWrapperClass,
+  Input,
+  inputClass,
+  requiredLabelClass,
+} from "@/components/ui/input";
 import { Description, describedBy, errorOf } from "@/lib/fields";
 import { AutoClient } from "../../../client/AutoClient.ts";
 import { Secret, SecretInput, SecretName } from "../../../domain/Secret.ts";
@@ -110,52 +118,63 @@ export const NewSecretFormNoDeps = Html.component({
     return h.form
       .attr("aria-label", "Create secret")
       .attr("novalidate", "")
-      .class("flex flex-col gap-3 rounded-xl border border-border bg-card p-5 shadow-card")
+      .class(panelClass, "flex flex-col gap-4 p-5")
       .on("submit", NewSecretFormMessage.SubmittedForm())
       .children(
-        h.h3.class("text-base font-medium").children("Create secret"),
-        Input(h, {
-          id: "secret-name",
-          label: "Name",
-          value: model.form.values.name,
-          invalid: nameError !== null,
-          required: true,
-          hasExternalDescription: nameError !== null,
-          onUpdate: (value) => NewSecretFormMessage.UpdatedField({ field: "name", value }),
-        }).attr("placeholder", "GH_TOKEN"),
-        Description(h, "secret-name", nameError, undefined),
-        h.div.class("flex flex-col gap-1.5").children(
-          h.label
-            .attr("for", "secret-value")
-            .class("text-sm font-medium", requiredLabelClass)
-            .children("Value"),
-          h.input
-            .id("secret-value")
-            .class(inputClass)
-            .attrs({
-              type: "password",
-              autocomplete: "off",
-              "aria-required": "true",
-              ...describedBy("secret-value", valueError),
-            })
-            .value(Redacted.value(model.form.values.value))
-            .on("input", ({ value }) =>
-              NewSecretFormMessage.UpdatedValue({ value: Redacted.make(value) }),
-            ),
+        h.h3.class("text-base font-semibold tracking-[-0.01em]").children("Create secret"),
+        h.div.class("flex flex-col gap-2").children(
+          Input(h, {
+            id: "secret-name",
+            label: "Name",
+            value: model.form.values.name,
+            invalid: nameError !== null,
+            required: true,
+            hasExternalDescription: nameError !== null,
+            onUpdate: (value) => NewSecretFormMessage.UpdatedField({ field: "name", value }),
+          })
+            .class("font-mono")
+            .attr("placeholder", "GH_TOKEN")
+            .attr("autocomplete", "off")
+            .attr("spellcheck", "false"),
+          Description(h, "secret-name", nameError, undefined),
         ),
-        Description(h, "secret-value", valueError, undefined),
+        h.div.class("flex flex-col gap-2").children(
+          h.div.class(fieldWrapperClass).children(
+            h.label
+              .attrs({ for: "secret-value", "data-slot": "label" })
+              .class(fieldLabelClass, requiredLabelClass)
+              .children("Value"),
+            h.input
+              .id("secret-value")
+              .class(inputClass, "font-mono")
+              .attrs({
+                type: "password",
+                autocomplete: "off",
+                "aria-required": "true",
+                ...describedBy("secret-value", valueError),
+              })
+              .value(Redacted.value(model.form.values.value))
+              .on("input", ({ value }) =>
+                NewSecretFormMessage.UpdatedValue({ value: Redacted.make(value) }),
+              ),
+          ),
+          Description(h, "secret-value", valueError, undefined),
+        ),
         Input(h, {
           id: "secret-description",
           label: "Description",
           value: model.form.values.description,
           onUpdate: (value) => NewSecretFormMessage.UpdatedField({ field: "description", value }),
-        }),
+        }).attr("placeholder", "What it is for"),
         model.error !== null && Alert(h).children(model.error),
-        h.div.children(
-          Button(h, { props: { type: "submit", disabled: creating } }).children(
+        Button(h, { props: { type: "submit", disabled: creating } })
+          .class("w-full")
+          .children(
+            Icon(h, creating ? "loader" : "plus").class(
+              creating ? "size-4 animate-spin" : "size-4",
+            ),
             creating ? "Creating…" : "Create secret",
           ),
-        ),
       );
   },
 });

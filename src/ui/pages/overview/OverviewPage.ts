@@ -6,10 +6,12 @@
  */
 import { Layer, Schema } from "effect";
 import { Command, Component, Head, Router } from "effect/ui";
+import { AsyncResult } from "effect/reactivity";
 import { Html } from "effect/ui/html";
 import { REFRESH_BUDGET } from "@/components/ListDetailSection";
 import { Alert, Notice } from "@/components/ui/alert";
 import { Button, buttonClass } from "@/components/ui/button";
+import { Icon } from "@/components/ui/icon";
 import { failureMessage } from "@/lib/results";
 import type { HookResponse } from "../../../domain/Delivery.ts";
 import { ListAutomations, RefreshAutomations } from "../../automations/ListAutomations.ts";
@@ -30,27 +32,51 @@ const queuedNotice = ({ delivery, run }: HookResponse): string => {
 
 const overviewView = (h: Html.H<OverviewMessage>, model: OverviewModel, data: OverviewData) => {
   const automationError = model.automationError ?? failureMessage(data.automations);
-  return h.div.class("flex flex-col gap-8").children(
-    model.notice !== null && Notice(h).children(model.notice),
+  const count = AsyncResult.isSuccess(data.automations) ? data.automations.value.length : undefined;
+  return h.div.class("flex flex-col gap-10").children(
     h.section
       .attr("aria-label", "Automations")
       .class("flex flex-col gap-4")
       .children(
-        h.div.class("flex items-center justify-between gap-3").children(
-          h.h2.class("text-lg font-medium").children("Automations"),
+        h.div.class("flex flex-wrap items-end justify-between gap-x-6 gap-y-4").children(
+          h.div
+            .class("flex min-w-0 flex-col gap-1.5")
+            .children(
+              h.div
+                .class("flex items-baseline gap-2.5")
+                .children(
+                  h.h2.class("text-2xl font-semibold tracking-[-0.02em]").children("Automations"),
+                  count !== undefined &&
+                    h.span
+                      .class("font-mono text-sm text-faint tabular-nums")
+                      .children(String(count)),
+                ),
+              h.p
+                .class("text-sm text-muted-foreground text-pretty")
+                .children(
+                  "Each one turns a webhook into a run of the workflow in its repository's ",
+                  h.code.class("font-mono text-[13px] text-foreground").children(".auto"),
+                  " folder.",
+                ),
+            ),
           h.div.class("flex items-center gap-2").children(
             Button(h, {
               variant: "outline",
-              size: "sm",
+              size: "default",
               props: { type: "button" },
               onPress: OverviewMessage.ClickedRefreshAutomations(),
-            }).children("Refresh"),
+            }).children(Icon(h, "refresh").class("size-3.5"), "Refresh"),
             h.a
-              .class(buttonClass({ size: "sm" }))
+              .class(buttonClass())
               .attr("href", AppRoute.NewAutomation.href())
-              .children("New automation"),
+              .children(Icon(h, "plus"), "New automation"),
           ),
         ),
+        model.notice !== null &&
+          Notice(h).children(
+            Icon(h, "check").class("mt-0.5 size-3.5 shrink-0 text-success"),
+            model.notice,
+          ),
         automationError !== null && Alert(h).children(automationError),
         AutomationList(h, model, data),
       ),
@@ -68,6 +94,12 @@ const OverviewDef = Html.component({
     runs: {
       query: ListRuns,
       args: ({ props }) => ({ automationId: props.route.search.automation ?? null }),
+    },
+    // Every automation's recent runs for the run strips; unfiltered, `runs` already holds them.
+    recentRuns: {
+      query: ListRuns,
+      args: ({ props }) =>
+        props.route.search.automation === undefined ? undefined : { automationId: null },
     },
     run: {
       query: FollowRun,
@@ -155,6 +187,10 @@ export const OverviewPageNoDeps = OverviewDef.make({
       route: h.props.route,
       automations: h.queries.automations,
       runs: h.queries.runs,
+      recentRuns: AsyncResult.getOrElse(
+        h.props.route.search.automation === undefined ? h.queries.runs : h.queries.recentRuns,
+        () => [],
+      ),
       run: h.queries.run,
     }),
 });
