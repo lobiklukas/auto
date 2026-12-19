@@ -75,6 +75,9 @@ export const containerRunArgs = (spec: ContainerSpec): ReadonlyArray<string> => 
   "--security-opt",
   "no-new-privileges",
   "--add-host=host.docker.internal:host-gateway",
+  // A crashing process would otherwise leave a core file in the run's checkout, where it looks like a change.
+  "--ulimit",
+  "core=0",
   ...(spec.resources?.cpus === undefined ? [] : ["--cpus", String(spec.resources.cpus)]),
   ...(spec.resources?.memory === undefined ? [] : ["--memory", spec.resources.memory]),
   ...samePath(spec.workdir),
