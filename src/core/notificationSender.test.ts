@@ -7,7 +7,6 @@ import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { TestClock } from "effect/testing";
 import { NotificationPayload } from "../domain/Notification.ts";
 import {
-  NOTIFICATION_TIMEOUT,
   NotificationSender,
   NotificationSenderLive,
   unavailableNotificationSender,
