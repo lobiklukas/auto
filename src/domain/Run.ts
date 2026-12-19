@@ -25,6 +25,9 @@ export type FinishStatus = typeof FinishStatus.Type;
 export const isFinished = (status: RunStatus): boolean =>
   status !== "queued" && status !== "running";
 
+/** The largest `$AUTO_STATE_DIR/result.json` the executor reads; a bigger one is ignored. */
+export const MAX_RUN_RESULT_BYTES = 32 * 1024;
+
 export const Run = Schema.Struct({
   id: RunId,
   automationId: AutomationId,
@@ -41,6 +44,8 @@ export const Run = Schema.Struct({
   leaseExpiresAt: Schema.NullOr(Timestamp),
   exitCode: Schema.NullOr(Schema.Int),
   error: Schema.NullOr(Schema.String),
+  /** The JSON the workflow wrote to `$AUTO_STATE_DIR/result.json` (secret values masked), or null. */
+  result: Schema.NullOr(Schema.Unknown),
   queuedAt: Timestamp,
   startedAt: Schema.NullOr(Timestamp),
   finishedAt: Schema.NullOr(Timestamp),

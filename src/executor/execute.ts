@@ -25,12 +25,16 @@ import { workflowEnv } from "./env.ts";
 import { type LogShipper, makeLogShipper, maskSecrets } from "./logShipper.ts";
 import { renewRunDirs } from "./retention.ts";
 import { runStateDir } from "./runDirs.ts";
+import { readRunResult } from "./runResult.ts";
 import type { RunSession } from "./runtime/contract.ts";
 import { Runtimes } from "./runtimes.ts";
 import { ExecutorSettings, PORTS_PER_SLOT } from "./settings.ts";
 import { Workspaces } from "./workspace.ts";
 
-const failed = (error: string, exitCode: number | null = null): Outcome => ({
+/** What running the workflow attempts; `executeRun` adds the result read from the state dir. */
+type AttemptOutcome = Omit<Outcome, "result">;
+
+const failed = (error: string, exitCode: number | null = null): AttemptOutcome => ({
   status: "failed",
   exitCode,
   error,
@@ -206,11 +210,17 @@ export const executeRun = Effect.fn("executor.executeRun")(function* (
     yield* Effect.logWarning(`lost the lease of ${run.id}; stopped it without reporting`);
     return;
   }
+  if (result === "cancelled") yield* systemLine(shipper, "cancelled on request");
+  const runResult = yield* readRunResult(stateDir, secrets);
+  if (runResult.notice !== null) yield* systemLine(shipper, runResult.notice);
   const outcome: Outcome =
     result === "cancelled"
-      ? { status: "cancelled", exitCode: null, error: null }
-      : { ...result, error: result.error === null ? null : maskSecrets(result.error, secrets) };
-  if (result === "cancelled") yield* systemLine(shipper, "cancelled on request");
+      ? { status: "cancelled", exitCode: null, error: null, result: runResult.result }
+      : {
+          ...result,
+          error: result.error === null ? null : maskSecrets(result.error, secrets),
+          result: runResult.result,
+        };
   yield* shipper.flush;
   yield* client.finish(run, outcome).pipe(
     // A finish lost to a network blip would rerun the whole workflow after the lease expires.

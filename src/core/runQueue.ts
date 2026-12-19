@@ -94,6 +94,7 @@ const make = Effect.gen(function* () {
       status: "failed",
       exitCode: null,
       error: reason,
+      result: null,
       finishedAt: yield* nowIso,
     });
   });

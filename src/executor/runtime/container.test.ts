@@ -73,7 +73,7 @@ describe("container runtime", () => {
       });
 
       expect(finishes(calls).map((call) => call.outcome)).toEqual([
-        { status: "succeeded", exitCode: 0, error: null },
+        { status: "succeeded", exitCode: 0, error: null, result: null },
       ]);
       expect(shippedText(calls, "stdout")).toBe("ran bun install\nran bun run .auto/workflow.ts\n");
       const lines = commandLines(docker);

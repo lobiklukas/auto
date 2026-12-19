@@ -38,8 +38,12 @@ environment, along with the operator-defined env variables (e.g. `GREETING`), it
 | `AUTO_PORT_BASE`                             | The first of 100 ports no other run on the same worker uses           |
 | `AUTO_URL`                                   | The server's base URL                                                 |
 
-It reports by printing to stdout/stderr and exiting 0 or non-zero. Secret values are masked as `***`
-in the stored logs. No SDK import is required to write or run a workflow.
+It reports by printing to stdout/stderr and exiting 0 or non-zero. To report a structured result, write any
+JSON value (at most 32 KiB) to `$AUTO_STATE_DIR/result.json`; the executor reads it when the attempt ends
+(failed, timed-out and cancelled runs included) and stores it on the run, where the API, `auto run` and the
+run page show it. A missing file is `result: null`; invalid, unreadable or oversized JSON is ignored with a
+`system` log line. Secret values are masked as `***` in the stored logs and in the result. No SDK import is
+required to write or run a workflow.
 `runContext()` from `@auto/sdk` decodes these variables (and the event, with an optional Schema) into
 a typed object for a workflow that wants them.
 
@@ -310,7 +314,8 @@ even when no worker is claiming. To run it on a VM with Docker and automatic TLS
 - **Runtime is declared, never inferred.** `runtime` is required in `auto.config.ts`; the platform never
   guesses a tier from the repository contents.
 - **No SDK required.** The platform contract is a process: event in via env, logs out via stdout/stderr,
-  result via exit code. Durable work keeps its state in `AUTO_STATE_DIR` and resumes on the next attempt.
+  outcome via exit code, and an optional structured result in `$AUTO_STATE_DIR/result.json`. Durable work
+  keeps its state in `AUTO_STATE_DIR` and resumes on the next attempt.
 - **Workers pull.** The server never calls an executor; any number of workers claim runs over HTTP, and a
   run whose worker disappears is requeued when its lease expires.
 - **Every hook request is a delivery.** Accepted, ignored, rejected or failed, it is recorded with the

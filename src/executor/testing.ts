@@ -140,6 +140,7 @@ export const claimedRun = (options: {
     leaseExpiresAt: "2026-01-01T00:01:00.000Z",
     exitCode: null,
     error: null,
+    result: null,
     queuedAt: "2026-01-01T00:00:00.000Z",
     startedAt: "2026-01-01T00:00:00.000Z",
     finishedAt: null,

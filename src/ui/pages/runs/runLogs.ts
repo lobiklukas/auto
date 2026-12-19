@@ -1,11 +1,11 @@
 /**
  * The run's terminal wells: its logs, one numbered row per line (stderr
- * tinted, a caret while live), and its event as JSON.
+ * tinted, a caret while live), and its result and event as JSON.
  */
 import type { Html } from "effect/ui/html";
 import { Button } from "@/components/ui/button";
 import { Toggle } from "@/components/ui/toggle";
-import { formatEvent } from "@/lib/format";
+import { formatJson } from "@/lib/format";
 import { Icon } from "@/lib/icon";
 import { CodeIcon, CopyIcon, TerminalIcon, WrapTextIcon } from "@/lib/icons";
 import { cn } from "@/lib/utils";
@@ -119,9 +119,12 @@ export const LogTerminal = (h: H, { logs, done }: FollowedRun, wrap: boolean) =>
     );
 };
 
-export const EventWell = (h: H, run: Run) =>
+const JsonWell = (
+  h: H,
+  options: { readonly label: string; readonly caption: string; readonly text: string },
+) =>
   h.section
-    .attr("aria-label", "Event")
+    .attr("aria-label", options.label)
     .class(wellClass)
     .children(
       h.div
@@ -129,13 +132,22 @@ export const EventWell = (h: H, run: Run) =>
         .children(
           h.h2
             .class(wellTitleClass)
-            .children(Icon(h, CodeIcon, { class: "size-3.5 text-muted-foreground" }), "Event"),
-          h.span.class("font-mono text-[11px] text-faint").children("AUTO_EVENT"),
+            .children(
+              Icon(h, CodeIcon, { class: "size-3.5 text-muted-foreground" }),
+              options.label,
+            ),
+          h.span.class("font-mono text-[11px] text-faint").children(options.caption),
         ),
       h.pre
-        .attr("aria-label", "event")
+        .attr("aria-label", options.label.toLowerCase())
         .class(
           "max-h-96 overflow-auto px-4 py-3 font-mono text-[12.5px] leading-5 text-muted-foreground",
         )
-        .children(formatEvent(run.event)),
+        .children(options.text),
     );
+
+export const ResultWell = (h: H, run: Run) =>
+  JsonWell(h, { label: "Result", caption: "result.json", text: formatJson(run.result) });
+
+export const EventWell = (h: H, run: Run) =>
+  JsonWell(h, { label: "Event", caption: "AUTO_EVENT", text: formatJson(run.event) });

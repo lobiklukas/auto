@@ -31,7 +31,8 @@ hosts it. The contract every part implements is [`plans/contract.md`](plans/cont
    the secrets and the `AUTO_*` contract: host shells (`process`), or `docker exec` steps in one container
    per attempt (`container`), removed with the run's compose projects when the attempt ends. Output and the finish error are masked; output is shipped in
    batches to `POST /api/executor/runs/:id/logs`; a heartbeat keeps the lease and carries cancel
-   requests; the result goes to `.../finish`.
+   requests; the run's `$AUTO_STATE_DIR/result.json` (masked, up to 32 KiB) is read when the attempt ends
+   and its result goes to `.../finish`.
 6. Under `alchemy dev`, the API Worker runs in workerd with D1 simulated locally, the UI runs on Vite, and
    the worker runs as a `Command.Dev` Bun process pointed at the Website URL. `Cloudflare.Website.EffectUI`
    serves the client and forwards `/api/*` and `/hooks/*` to the API Worker through a service binding.

@@ -18,12 +18,15 @@ import { HELD_UNDER_LEASE } from "./lease.ts";
 import { type D1Client, d1Query, placeholders } from "./query.ts";
 
 const COLUMNS =
-  "id, automation_id AS automationId, delivery_id AS deliveryId, status, event, dedupe_key AS dedupeKey, attempt, max_attempts AS maxAttempts, cancel_requested AS cancelRequested, worker_id AS workerId, lease_expires_at AS leaseExpiresAt, exit_code AS exitCode, error, queued_at AS queuedAt, started_at AS startedAt, finished_at AS finishedAt";
+  "id, automation_id AS automationId, delivery_id AS deliveryId, status, event, dedupe_key AS dedupeKey, attempt, max_attempts AS maxAttempts, cancel_requested AS cancelRequested, worker_id AS workerId, lease_expires_at AS leaseExpiresAt, exit_code AS exitCode, error, result, queued_at AS queuedAt, started_at AS startedAt, finished_at AS finishedAt";
 
-/** A stored run; `event` is JSON text and `cancel_requested` is 0/1. */
+const JsonText = Schema.fromJsonString(Schema.Unknown);
+
+/** A stored run; `event` and `result` are JSON text and `cancel_requested` is 0/1. */
 const RunRow = Schema.Struct({
   ...RunSchema.fields,
-  event: Schema.fromJsonString(Schema.Unknown),
+  event: JsonText,
+  result: JsonText,
   cancelRequested: Schema.BooleanFromBit,
 });
 
@@ -58,7 +61,7 @@ WHERE id IN (SELECT automation_id FROM runs WHERE status = 'running' AND worker_
 const AUTOMATION_EXISTS = "EXISTS (SELECT 1 FROM automations WHERE id = ?)";
 
 const INSERT_COLUMNS =
-  "id, automation_id, delivery_id, status, event, dedupe_key, attempt, max_attempts, cancel_requested, worker_id, lease_expires_at, exit_code, error, queued_at, started_at, finished_at";
+  "id, automation_id, delivery_id, status, event, dedupe_key, attempt, max_attempts, cancel_requested, worker_id, lease_expires_at, exit_code, error, result, queued_at, started_at, finished_at";
 
 const LEASE_ENDED = "status = 'running' AND lease_expires_at < ?1";
 
@@ -88,6 +91,7 @@ export const makeD1RunStore = (raw: D1Client): RunStoreShape => {
       row.leaseExpiresAt,
       row.exitCode,
       row.error,
+      row.result,
       row.queuedAt,
       row.startedAt,
       row.finishedAt,
@@ -97,7 +101,7 @@ export const makeD1RunStore = (raw: D1Client): RunStoreShape => {
   return RunStore.of({
     enqueue: Effect.fn("D1RunStore.enqueue")(function* (run, dedupeStatuses) {
       const columns = yield* values(run);
-      const insert = `INSERT INTO runs (${INSERT_COLUMNS}) SELECT ${placeholders(16)} WHERE ${AUTOMATION_EXISTS}`;
+      const insert = `INSERT INTO runs (${INSERT_COLUMNS}) SELECT ${placeholders(17)} WHERE ${AUTOMATION_EXISTS}`;
       if (run.dedupeKey === null || dedupeStatuses.length === 0) {
         const changes = yield* query.run(raw.prepare(insert).bind(...columns, run.automationId));
         return changes > 0 ? { run, duplicate: false } : undefined;
@@ -165,17 +169,28 @@ export const makeD1RunStore = (raw: D1Client): RunStoreShape => {
       status,
       exitCode,
       error,
+      result,
       finishedAt,
       ...lease
     }) {
+      const encodedResult = yield* query.encode(JsonText, result);
       return yield* decodeFirst(
         yield* query.all(
           raw
             .prepare(
-              `UPDATE runs SET status = ?4, exit_code = ?5, error = ?6, finished_at = ?7, lease_expires_at = NULL
+              `UPDATE runs SET status = ?4, exit_code = ?5, error = ?6, result = ?7, finished_at = ?8, lease_expires_at = NULL
                WHERE ${HELD_UNDER_LEASE} RETURNING ${COLUMNS}`,
             )
-            .bind(lease.id, lease.workerId, lease.attempt, status, exitCode, error, finishedAt),
+            .bind(
+              lease.id,
+              lease.workerId,
+              lease.attempt,
+              status,
+              exitCode,
+              error,
+              encodedResult,
+              finishedAt,
+            ),
         ),
       );
     }),

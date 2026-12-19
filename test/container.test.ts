@@ -128,7 +128,7 @@ describe.skipIf(!dockerAvailable)("container runtime on Docker", () => {
           env: [{ key: "GREETING", value: "hola" }],
         });
         expect(finishes(calls).map((call) => call.outcome)).toEqual([
-          { status: "succeeded", exitCode: 0, error: null },
+          { status: "succeeded", exitCode: 0, error: null, result: null },
         ]);
         expect(shippedText(calls, "stdout")).toContain("hola, docker!\n");
         expect(shippedText(calls, "stdout")).toContain(`run=${runId}`);

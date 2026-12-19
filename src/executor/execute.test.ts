@@ -102,7 +102,7 @@ describe("executeRun", () => {
       // The secret value reaches the process but never the logs.
       expect(env["API_KEY"]).toBe("***");
       expect(finishes(calls).map((call) => call.outcome)).toEqual([
-        { status: "succeeded", exitCode: 0, error: null },
+        { status: "succeeded", exitCode: 0, error: null, result: null },
       ]);
       expect(shippedText(calls, "system")).toContain("run: env");
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
@@ -171,13 +171,13 @@ describe("executeRun", () => {
       const failing = yield* workflowRepo({ run: "echo bad; exit 4" });
       const failed = yield* execute(claimedRun({ repo: failing }));
       expect(finishes(failed).map((call) => call.outcome)).toEqual([
-        { status: "failed", exitCode: 4, error: "workflow exited with code 4" },
+        { status: "failed", exitCode: 4, error: "workflow exited with code 4", result: null },
       ]);
 
       const badSetup = yield* workflowRepo({ setup: "exit 3", run: "echo never" });
       const setupFailed = yield* execute(claimedRun({ repo: badSetup }));
       expect(finishes(setupFailed).map((call) => call.outcome)).toEqual([
-        { status: "failed", exitCode: 3, error: "setup exited with code 3" },
+        { status: "failed", exitCode: 3, error: "setup exited with code 3", result: null },
       ]);
       expect(shippedText(setupFailed, "stdout")).not.toContain("never");
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
@@ -201,7 +201,7 @@ describe("executeRun", () => {
       const [elapsed, calls] = yield* Effect.timed(execute(claimedRun({ repo })));
       expect(Duration.toMillis(elapsed)).toBeLessThan(10_000);
       expect(finishes(calls).map((call) => call.outcome)).toEqual([
-        { status: "failed", exitCode: null, error: "workflow timed out after 500ms" },
+        { status: "failed", exitCode: null, error: "workflow timed out after 500ms", result: null },
       ]);
       const fs = yield* FileSystem.FileSystem;
       const pid = Number((yield* fs.readFileString(`${repo}/pid`)).trim());
@@ -220,7 +220,7 @@ describe("executeRun", () => {
       );
       expect(Duration.toMillis(elapsed)).toBeLessThan(10_000);
       expect(finishes(calls).map((call) => call.outcome)).toEqual([
-        { status: "cancelled", exitCode: null, error: null },
+        { status: "cancelled", exitCode: null, error: null, result: null },
       ]);
       expect(shippedText(calls, "stdout")).toBe("started\n");
       expect(shippedText(calls, "system")).toContain("cancelled on request");
@@ -327,6 +327,50 @@ describe("executeRun", () => {
       expect(later.flatMap((call) => call.chunks)).not.toContainEqual(dropped);
       expect(shippedText(calls, "stdout")).toContain("second\n");
       expect(finishes(calls).map((call) => call.outcome.status)).toEqual(["succeeded"]);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("reports the workflow's result.json in finish, masking secret values", () =>
+    Effect.gen(function* () {
+      const repo = yield* workflowRepo({
+        run: 'printf \'{"ok":true,"token":"%s","items":[1,"two"]}\' "$API_KEY" > "$AUTO_STATE_DIR/result.json"',
+      });
+      const calls = yield* execute(
+        claimedRun({ repo, secrets: [{ env: "API_KEY", value: "k-123" }] }),
+      );
+      const [finish] = finishes(calls);
+      expect(finish?.outcome.result).toEqual({ ok: true, token: "***", items: [1, "two"] });
+      expect(shippedText(calls, "stdout") + shippedText(calls, "stderr")).not.toContain("k-123");
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("ignores an invalid result.json and says why in a system line", () =>
+    Effect.gen(function* () {
+      const repo = yield* workflowRepo({
+        run: 'echo "{not json" > "$AUTO_STATE_DIR/result.json"',
+      });
+      const calls = yield* execute(claimedRun({ repo }));
+      expect(finishes(calls).map((call) => call.outcome)).toEqual([
+        { status: "succeeded", exitCode: 0, error: null, result: null },
+      ]);
+      expect(shippedText(calls, "system")).toContain("ignored result.json: invalid JSON");
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("reports the result of a failed run too", () =>
+    Effect.gen(function* () {
+      const repo = yield* workflowRepo({
+        run: 'printf \'{"reason":"broken"}\' > "$AUTO_STATE_DIR/result.json"; exit 2',
+      });
+      const calls = yield* execute(claimedRun({ repo }));
+      expect(finishes(calls).map((call) => call.outcome)).toEqual([
+        {
+          status: "failed",
+          exitCode: 2,
+          error: "workflow exited with code 2",
+          result: { reason: "broken" },
+        },
+      ]);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 

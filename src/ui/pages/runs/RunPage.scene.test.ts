@@ -83,6 +83,30 @@ describe("RunPage", () => {
     }),
   );
 
+  it.effect("shows the structured result when present and hides the section when null", () =>
+    Effect.gen(function* () {
+      const withResult = testRun({ status: "succeeded", result: { ok: true } });
+      const shown = yield* sceneOf(withResult);
+      shown
+        .loaded("run", followed(withResult))
+        .expect(HtmlLocator.role("heading", { name: "Result" }))
+        .toExist()
+        .expect(Locator.text("result.json"))
+        .toExist()
+        .expect(HtmlLocator.label("result"))
+        .toHaveText(/\{ "ok": true \}/);
+
+      const without = testRun({ status: "succeeded" });
+      const hidden = yield* sceneOf(without);
+      hidden
+        .loaded("run", followed(without))
+        .expect(HtmlLocator.role("heading", { name: "Result" }))
+        .toBeAbsent()
+        .expect(HtmlLocator.label("result"))
+        .toBeAbsent();
+    }),
+  );
+
   it.effect("streams a running run's logs and cancels it", () =>
     Effect.gen(function* () {
       const running = testRun({ status: "running" });

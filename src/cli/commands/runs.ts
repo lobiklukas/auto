@@ -30,6 +30,7 @@ const runText = (run: Run): string =>
     ["worker", orDash(run.workerId)],
     ["exitCode", orDash(run.exitCode)],
     ["error", orDash(run.error)],
+    ...(run.result === null ? [] : [["result", JSON.stringify(run.result) ?? "null"] as const]),
     ["queuedAt", run.queuedAt],
     ["startedAt", orDash(run.startedAt)],
     ["finishedAt", orDash(run.finishedAt)],

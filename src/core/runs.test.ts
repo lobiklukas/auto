@@ -34,6 +34,7 @@ const setup = (dedupe: DedupePolicy) =>
             status,
             exitCode: null,
             error: null,
+            result: null,
           });
         }
       });

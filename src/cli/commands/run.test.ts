@@ -7,6 +7,7 @@ const RunOutput = Schema.Struct({
   status: Schema.String,
   exitCode: Schema.NullOr(Schema.Int),
   error: Schema.NullOr(Schema.String),
+  result: Schema.NullOr(Schema.Unknown),
   stateDir: Schema.String,
 });
 
@@ -25,6 +26,7 @@ describe("auto run", () => {
       ]);
       const outcome = jsonOf(RunOutput, ran);
       assert.deepStrictEqual([ran.exitCode, outcome.status, outcome.exitCode], [0, "succeeded", 0]);
+      assert.isNull(outcome.result);
       assert.include(ran.stderr, 'event: {"name":"auto"}');
       assert.include(ran.stderr, "auto: run: bun run .auto/workflow.ts");
       assert.isTrue(yield* fs.exists(outcome.stateDir));
@@ -62,6 +64,43 @@ describe("auto run", () => {
       const missing = yield* runAuto(["run", repo, "--secret", "NOT_SET"]);
       assert.strictEqual(missing.exitCode, 2);
     }).pipe(Effect.provide(cliTestLayer())),
+  );
+
+  it.live(
+    "reports the workflow's result.json with secrets masked, and never prints the secret",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const repo = yield* tempDirectory("auto-run-result-");
+        yield* fs.makeDirectory(path.join(repo, ".auto"));
+        yield* fs.writeFileString(
+          path.join(repo, ".auto", "auto.config.mjs"),
+          `export default ${JSON.stringify({
+            runtime: "process",
+            run: 'printf \'{"ok":true,"token":"%s","items":[1,"two"]}\' "$API_KEY" > "$AUTO_STATE_DIR/result.json"',
+          })};\n`,
+        );
+        const ran = yield* runAuto(
+          ["run", repo, ...["--secret", "API_KEY"], ...["--state-root", path.join(repo, "state")]],
+          { env: { API_KEY: "s3cr3t-result-value" } },
+        );
+        assert.strictEqual(ran.exitCode, 0);
+        assert.notInclude(ran.stdout + ran.stderr, "s3cr3t-result-value");
+        const outcome = jsonOf(RunOutput, ran);
+        assert.deepStrictEqual(outcome.result, { ok: true, token: "***", items: [1, "two"] });
+
+        const human = yield* runAuto(
+          ["run", repo, ...["--secret", "API_KEY"], ...["--state-root", path.join(repo, "state")]],
+          { env: { API_KEY: "s3cr3t-result-value" }, tty: true },
+        );
+        assert.strictEqual(human.exitCode, 0);
+        assert.match(
+          human.stdout,
+          /^result:\s+\{"ok":true,"token":"\*\*\*","items":\[1,"two"\]\}$/m,
+        );
+        assert.notInclude(human.stdout + human.stderr, "s3cr3t-result-value");
+      }).pipe(Effect.provide(cliTestLayer())),
   );
 
   it.live("runs without a server, but not with a config file it cannot read", () =>

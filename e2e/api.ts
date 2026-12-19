@@ -36,6 +36,7 @@ const fakeExecutorPass = Effect.gen(function* () {
             status: "succeeded",
             exitCode: 0,
             error: null,
+            result: { ok: true },
           }),
         ),
       ),

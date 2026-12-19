@@ -103,6 +103,7 @@ const localClaim = Effect.fn("cli.localClaim")(function* <R>(input: LocalRunInpu
     leaseExpiresAt: null,
     exitCode: null,
     error: null,
+    result: null,
     queuedAt: now,
     startedAt: now,
     finishedAt: null,
