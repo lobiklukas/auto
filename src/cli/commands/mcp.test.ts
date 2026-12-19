@@ -1,8 +1,10 @@
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Result, Schema } from "effect";
 import { AutoClient } from "../../client/AutoClient.ts";
+import { RunQueue } from "../../core/runQueue.ts";
 import { Automation } from "../../domain/Automation.ts";
 import { Delivery, HookResponse } from "../../domain/Delivery.ts";
+import { Notification } from "../../domain/Notification.ts";
 import {
   DEFAULT_RUN_LIST_LIMIT,
   MAX_RUN_LIST_LIMIT,
@@ -75,6 +77,7 @@ const TOOL_NAMES = [
   "deliveries_list",
   "deliveries_get",
   "deliveries_replay",
+  "notifications_list",
   "secrets_list",
 ];
 
@@ -459,6 +462,53 @@ describe("auto mcp", () => {
     }).pipe(Effect.provide(cliTestLayer())),
   );
 
+  it.effect("notifications_list lists a failed run's attempts, filtered and bounded", () =>
+    Effect.gen(function* () {
+      yield* runAuto(["secrets", "set", "SLACK_WEBHOOK"], {
+        stdin: "https://hooks.slack.example/services/T/B/X\n",
+      });
+      const automation = yield* seedAutomation({
+        name: "notify",
+        repo: "examples/hello-auto",
+        notify: { secret: "SLACK_WEBHOOK", on: ["failed"] },
+      });
+      const ran = decodeResponses(
+        yield* runMcp([toolCall(1, "automations_run", { automation: "notify", event: {} })]),
+      );
+      const hook = toolValue(HookResponse, responseAt(ran, 0));
+      const run = hook.run;
+      if (run === null) return assert.fail("no run");
+      const queue = yield* RunQueue;
+      const [claimed] = yield* queue.claim({ workerId: "mcp-test", slots: 1 });
+      if (claimed === undefined) return assert.fail("nothing to claim");
+      yield* queue.finish(claimed.run.id, {
+        workerId: "mcp-test",
+        attempt: claimed.run.attempt,
+        status: "failed",
+        exitCode: 1,
+        error: "boom",
+        result: { ok: false },
+      });
+
+      const responses = decodeResponses(
+        yield* runMcp([
+          toolCall(1, "notifications_list", {
+            automationId: automation.id,
+            runId: run.id,
+            limit: 5,
+          }),
+          toolCall(2, "notifications_list", { limit: 0 }),
+        ]),
+      );
+      const listed = toolValue(Schema.Array(Notification), responseAt(responses, 0));
+      assert.deepStrictEqual(
+        listed.map((each) => [each.automationId, each.runId, each.secret, each.status]),
+        [[automation.id, run.id, "SLACK_WEBHOOK", "failed"]],
+      );
+      assert.strictEqual(errorOf(responseAt(responses, 1)).code, -32602);
+    }).pipe(Effect.provide(cliTestLayer())),
+  );
+
   it.effect("all-optional tools accept omitted or null arguments, and bounds are rejected", () =>
     Effect.gen(function* () {
       const responses = decodeResponses(
@@ -467,12 +517,14 @@ describe("auto mcp", () => {
           toolCall(2, "runs_list", null),
           toolCall(3, "runs_list", { limit: 0 }),
           toolCall(4, "runs_logs", { run: "run_00000000000000000000000000", after: -1 }),
+          toolCall(5, "notifications_list", null),
         ]),
       );
       assert.deepStrictEqual(toolValue(Schema.Array(Secret), responseAt(responses, 0)), []);
       assert.deepStrictEqual(toolValue(Schema.Array(Run), responseAt(responses, 1)), []);
       assert.strictEqual(errorOf(responseAt(responses, 2)).code, -32602);
       assert.strictEqual(errorOf(responseAt(responses, 3)).code, -32602);
+      assert.deepStrictEqual(toolValue(Schema.Array(Notification), responseAt(responses, 4)), []);
     }).pipe(Effect.provide(cliTestLayer())),
   );
 

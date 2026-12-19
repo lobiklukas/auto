@@ -6,18 +6,20 @@ import {
   EnvVar,
   SecretBinding,
 } from "../../domain/Automation.ts";
+import { NotificationRule } from "../../domain/Notification.ts";
 import { Trigger } from "../../domain/Trigger.ts";
 import { type D1Client, d1Query } from "./query.ts";
 
 export const AUTOMATION_COLUMNS =
-  "id, name, repo, ref, auto_dir AS autoDir, env, secrets, trigger, concurrency, max_attempts AS maxAttempts, dedupe, enabled, created_at AS createdAt, updated_at AS updatedAt";
+  "id, name, repo, ref, auto_dir AS autoDir, env, secrets, trigger, notify, concurrency, max_attempts AS maxAttempts, dedupe, enabled, created_at AS createdAt, updated_at AS updatedAt";
 
-/** A stored automation; the arrays and the trigger are JSON, `enabled` is 0/1. */
+/** A stored automation; the arrays, trigger and notify rule are JSON, `enabled` is 0/1. */
 export const AutomationRow = Schema.Struct({
   ...Automation.fields,
   env: Schema.fromJsonString(Schema.Array(EnvVar)),
   secrets: Schema.fromJsonString(Schema.Array(SecretBinding)),
   trigger: Schema.fromJsonString(Trigger),
+  notify: Schema.fromJsonString(Schema.NullOr(NotificationRule)),
   enabled: Schema.BooleanFromBit,
 });
 
@@ -39,6 +41,7 @@ export const makeD1AutomationStore = (raw: D1Client): AutomationStoreShape => {
           row.env,
           row.secrets,
           row.trigger,
+          row.notify,
           row.concurrency,
           row.maxAttempts,
           row.dedupe,
@@ -53,13 +56,13 @@ export const makeD1AutomationStore = (raw: D1Client): AutomationStoreShape => {
   return AutomationStore.of({
     insert: Effect.fn("D1AutomationStore.insert")(function* (automation) {
       yield* write(
-        "INSERT INTO automations (name, repo, ref, auto_dir, env, secrets, trigger, concurrency, max_attempts, dedupe, enabled, created_at, updated_at, id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO automations (name, repo, ref, auto_dir, env, secrets, trigger, notify, concurrency, max_attempts, dedupe, enabled, created_at, updated_at, id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         automation,
       );
     }),
     update: Effect.fn("D1AutomationStore.update")(function* (automation) {
       const changes = yield* write(
-        "UPDATE automations SET name = ?, repo = ?, ref = ?, auto_dir = ?, env = ?, secrets = ?, trigger = ?, concurrency = ?, max_attempts = ?, dedupe = ?, enabled = ?, created_at = ?, updated_at = ? WHERE id = ?",
+        "UPDATE automations SET name = ?, repo = ?, ref = ?, auto_dir = ?, env = ?, secrets = ?, trigger = ?, notify = ?, concurrency = ?, max_attempts = ?, dedupe = ?, enabled = ?, created_at = ?, updated_at = ? WHERE id = ?",
         automation,
       );
       return changes > 0;

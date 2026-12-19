@@ -2,6 +2,7 @@
 import { Schema } from "effect";
 import { UiSchema } from "effect/ui";
 import { Automation } from "../../../domain/Automation.ts";
+import { NotifyOn } from "../../../domain/Notification.ts";
 import type { Secret } from "../../../domain/Secret.ts";
 import { SentryIssueEvent, SentryLevel } from "../../../domain/Trigger.ts";
 import {
@@ -27,6 +28,7 @@ export const AutomationFormMessage = UiSchema.TaggedEnum({
   ClickedRemoveRow: { list: KeyValueList, id: Schema.String },
   ToggledSecret: { secret: Schema.String, selected: Schema.Boolean },
   UpdatedBindingEnv: { secret: Schema.String, value: Schema.String },
+  ToggledNotifyOn: { outcome: NotifyOn, selected: Schema.Boolean },
   ToggledOn: { event: SentryIssueEvent, selected: Schema.Boolean },
   ToggledListFilter: { filter: SentryListFilter, set: Schema.Boolean },
   ToggledLevel: { level: SentryLevel, selected: Schema.Boolean },

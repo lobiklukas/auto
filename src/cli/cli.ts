@@ -10,6 +10,7 @@ import { dev } from "./commands/dev.ts";
 import { init } from "./commands/init.ts";
 import { login } from "./commands/login.ts";
 import { mcp } from "./commands/mcp.ts";
+import { notifications } from "./commands/notifications.ts";
 import { run } from "./commands/run.ts";
 import { runs } from "./commands/runs.ts";
 import { secrets } from "./commands/secrets.ts";
@@ -35,6 +36,7 @@ const autoCommand = Command.make("auto").pipe(
     secrets,
     trigger,
     deliveries,
+    notifications,
     runs,
     mcp,
   ]),

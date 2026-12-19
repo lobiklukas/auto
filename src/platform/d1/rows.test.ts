@@ -15,6 +15,7 @@ const automation = Schema.decodeUnknownSync(Automation)({
   env: [{ key: "MODE", value: "full" }],
   secrets: [{ secret: "API_KEY", env: "KEY" }],
   trigger: { kind: "http", tokenSecret: "HOOK_TOKEN" },
+  notify: { secret: "SLACK_WEBHOOK", on: ["failed"] },
   concurrency: 2,
   maxAttempts: 3,
   dedupe: "active",
@@ -45,14 +46,19 @@ describe("D1 rows", () => {
       const store = makeD1AutomationStore(client);
       yield* store.insert(automation);
       expect(yield* store.get(automation.id)).toEqual(automation);
-      expect(db.prepare("SELECT env, trigger, enabled FROM automations").get()).toEqual({
+      expect(db.prepare("SELECT env, trigger, notify, enabled FROM automations").get()).toEqual({
         env: JSON.stringify(automation.env),
         trigger: JSON.stringify(automation.trigger),
+        notify: JSON.stringify(automation.notify),
         enabled: 0,
       });
 
-      const enabled = { ...automation, enabled: true, env: [] };
+      const enabled = { ...automation, enabled: true, env: [], notify: null };
       yield* store.update(enabled);
+      expect(db.prepare("SELECT notify, enabled FROM automations").get()).toEqual({
+        notify: "null",
+        enabled: 1,
+      });
       expect(yield* store.list()).toEqual([enabled]);
     }),
   );

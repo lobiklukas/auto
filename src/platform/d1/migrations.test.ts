@@ -1,8 +1,9 @@
 import { NodeServices } from "@effect/platform-node";
 import { describe, expect, it } from "@effect/vitest";
 import { Effect, Layer } from "effect";
-import { AutomationStore, RunLogStore, RunStore } from "../../core/stores.ts";
-import { AutomationId, RunId } from "../../domain/Ids.ts";
+import { AutomationStore, NotificationStore, RunLogStore, RunStore } from "../../core/stores.ts";
+import { AutomationId, NotificationId, RunId } from "../../domain/Ids.ts";
+import type { Notification } from "../../domain/Notification.ts";
 import { d1Stores } from "./index.ts";
 import { applyMigrations, openMigratedSqlite, readMigrations } from "./migrations.ts";
 import { openSqlite, sqliteD1Client } from "./sqlite.ts";
@@ -57,6 +58,7 @@ const expectUpgradedRows = Effect.gen(function* () {
     env: [{ key: "GREETING", value: "hola" }],
     secrets: [],
     trigger: { kind: "http" },
+    notify: null,
     concurrency: 1,
     maxAttempts: 3,
     dedupe: "active",
@@ -93,6 +95,20 @@ const expectUpgradedRows = Effect.gen(function* () {
   expect(
     yield* runs.claim({ workerId: "w", slots: 5, now: FINISHED, leaseExpiresAt: FINISHED }),
   ).toEqual([]);
+
+  const notifications = yield* NotificationStore;
+  expect(yield* notifications.list({ limit: 10 })).toEqual([]);
+  const notification: Notification = {
+    id: NotificationId.make(`ntf_${"1".repeat(26)}`),
+    automationId: AUTOMATION,
+    runId: SUCCEEDED,
+    secret: "SLACK_WEBHOOK",
+    status: "failed",
+    reason: "webhook URL is not http(s)",
+    attemptedAt: FINISHED,
+  };
+  yield* notifications.record(notification);
+  expect(yield* notifications.list({ runId: SUCCEEDED, limit: 10 })).toEqual([notification]);
 });
 
 describe("SQLite migrations at boot", () => {
@@ -100,7 +116,12 @@ describe("SQLite migrations at boot", () => {
     Effect.gen(function* () {
       const filename = yield* temporaryDatabasePath;
       const names = (yield* readMigrations()).map((migration) => migration.name);
-      expect(names).toEqual(["0001_init.sql", "0002_v1.sql", "0003_run_result.sql"]);
+      expect(names).toEqual([
+        "0001_init.sql",
+        "0002_v1.sql",
+        "0003_run_result.sql",
+        "0004_notifications.sql",
+      ]);
 
       const first = yield* Effect.scoped(openMigratedSqlite(filename));
       expect(first.applied).toEqual(names);
@@ -124,7 +145,7 @@ describe("SQLite migrations at boot", () => {
       const filename = yield* temporaryDatabasePath;
       yield* bootAt0001(filename);
       const { db, applied } = yield* openMigratedSqlite(filename);
-      expect(applied).toEqual(["0002_v1.sql", "0003_run_result.sql"]);
+      expect(applied).toEqual(["0002_v1.sql", "0003_run_result.sql", "0004_notifications.sql"]);
       yield* expectUpgradedRows.pipe(
         Effect.provide(Layer.suspend(() => d1Stores(sqliteD1Client(db)))),
       );

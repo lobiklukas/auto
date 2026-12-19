@@ -8,6 +8,7 @@ import { Layer } from "effect";
 import { automationRoutes } from "./http/automations.ts";
 import { deliveryRoutes } from "./http/deliveries.ts";
 import { executorRoutes } from "./http/executor.ts";
+import { notificationRoutes } from "./http/notifications.ts";
 import { errorJson } from "./http/respond.ts";
 import { runRoutes } from "./http/runs.ts";
 import { secretRoutes } from "./http/secrets.ts";
@@ -21,6 +22,7 @@ export const apiRoutes = Layer.mergeAll(
   secretRoutes,
   runRoutes,
   deliveryRoutes,
+  notificationRoutes,
   executorRoutes,
   notFound,
 );

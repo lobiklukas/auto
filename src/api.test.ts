@@ -9,6 +9,7 @@ import {
   LogsResponse,
   MAX_LOG_CHUNK_CHARS,
 } from "./domain/Executor.ts";
+import { Notification } from "./domain/Notification.ts";
 import { Run, RunLogPage } from "./domain/Run.ts";
 import { Secret } from "./domain/Secret.ts";
 import { ErrorBody } from "./http/respond.ts";
@@ -425,6 +426,102 @@ describe("auto API", () => {
         }));
         expect(revealed).toEqual([{ env: "GH_TOKEN", value }]);
       }).pipe(Effect.provide(withAuth({ admin: ADMIN, executor: EXECUTOR }))),
+  );
+
+  it.effect("notifies on a failed run and lists the notification attempts", () =>
+    Effect.gen(function* () {
+      const fetch = yield* inProcessApi;
+      yield* expectJson(fetch, "POST", "/api/secrets", 201, Secret, {
+        ...admin,
+        body: { name: "SLACK_WEBHOOK", value: "https://hooks.slack.example/services/T/B/X" },
+      });
+      const automation = yield* expectJson(fetch, "POST", "/api/automations", 201, Automation, {
+        ...admin,
+        body: {
+          name: "notify",
+          repo: "examples/hello-auto",
+          notify: { secret: "SLACK_WEBHOOK" },
+        },
+      });
+      expect(automation.notify).toEqual({
+        secret: "SLACK_WEBHOOK",
+        on: ["failed", "interrupted"],
+      });
+      yield* expectJson(fetch, "GET", "/api/notifications", 200, Schema.Array(Notification), admin);
+
+      const hooked = yield* expectJson(
+        fetch,
+        "POST",
+        `/hooks/${automation.id}`,
+        202,
+        HookResponse,
+        { body: { name: "auto" } },
+      );
+      const run = hooked.run;
+      if (run === null) return expect.unreachable();
+      yield* expectJson(fetch, "POST", "/api/executor/claim", 200, ClaimResponse, {
+        ...executor,
+        body: { workerId: "w1", slots: 1 },
+      });
+      const finished = yield* expectJson(
+        fetch,
+        "POST",
+        `/api/executor/runs/${run.id}/finish`,
+        200,
+        Run,
+        {
+          ...executor,
+          body: {
+            workerId: "w1",
+            attempt: 1,
+            status: "failed",
+            exitCode: 2,
+            error: "boom",
+            result: { ok: false },
+          },
+        },
+      );
+      expect(finished.status).toBe("failed");
+
+      const listed = yield* expectJson(
+        fetch,
+        "GET",
+        `/api/notifications?automationId=${automation.id}&runId=${run.id}`,
+        200,
+        Schema.Array(Notification),
+        admin,
+      );
+      expect(listed).toHaveLength(1);
+      expect(listed[0]).toMatchObject({
+        automationId: automation.id,
+        runId: run.id,
+        secret: "SLACK_WEBHOOK",
+        status: "failed",
+        reason: "no notification sender in this environment",
+      });
+      expect(
+        yield* expectJson(
+          fetch,
+          "GET",
+          "/api/notifications?limit=1",
+          200,
+          Schema.Array(Notification),
+          admin,
+        ),
+      ).toEqual([listed[0]]);
+      for (const query of ["limit=0", "limit=501", "automationId=nope", "runId=nope"]) {
+        yield* expectJson(fetch, "GET", `/api/notifications?${query}`, 400, ErrorBody, admin);
+      }
+      const patched = yield* expectJson(
+        fetch,
+        "PATCH",
+        `/api/automations/${automation.id}`,
+        200,
+        Automation,
+        { ...admin, body: { notify: null } },
+      );
+      expect(patched.notify).toBeNull();
+    }).pipe(Effect.provide(withAuth({ admin: ADMIN, executor: EXECUTOR }))),
   );
 
   it.effect("lists, gets and replays deliveries; a rejected one cannot be replayed", () =>

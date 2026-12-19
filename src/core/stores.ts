@@ -15,6 +15,7 @@ import {
   SecretId,
   Timestamp,
 } from "../domain/Ids.ts";
+import type { Notification, NotificationStorageError } from "../domain/Notification.ts";
 import type {
   FinishStatus,
   LogStream,
@@ -242,5 +243,29 @@ export class DeliveryStore extends Context.Service<DeliveryStore, DeliveryStoreS
   "auto/DeliveryStore",
 ) {}
 
+export type NotificationFilter = {
+  readonly automationId?: AutomationId | undefined;
+  readonly runId?: RunId | undefined;
+  readonly limit: number;
+};
+
+export type NotificationStoreShape = {
+  readonly record: (notification: Notification) => Effect.Effect<void, NotificationStorageError>;
+  /** Newest first. */
+  readonly list: (
+    filter: NotificationFilter,
+  ) => Effect.Effect<ReadonlyArray<Notification>, NotificationStorageError>;
+};
+
+export class NotificationStore extends Context.Service<NotificationStore, NotificationStoreShape>()(
+  "auto/NotificationStore",
+) {}
+
 /** Every store a platform provides. */
-export type Stores = AutomationStore | SecretStore | RunStore | RunLogStore | DeliveryStore;
+export type Stores =
+  | AutomationStore
+  | SecretStore
+  | RunStore
+  | RunLogStore
+  | DeliveryStore
+  | NotificationStore;

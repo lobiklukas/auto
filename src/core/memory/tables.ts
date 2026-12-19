@@ -1,5 +1,6 @@
 import { Context, Layer, Ref } from "effect";
 import type { Automation } from "../../domain/Automation.ts";
+import type { Notification } from "../../domain/Notification.ts";
 import type { Run, RunLogChunk } from "../../domain/Run.ts";
 import type { LeaseInput, LogChunkRecord } from "../stores.ts";
 
@@ -13,6 +14,7 @@ export type Tables = {
   readonly automations: ReadonlyMap<string, Automation>;
   readonly runs: ReadonlyMap<string, Run>;
   readonly logs: ReadonlyMap<string, ReadonlyArray<RunLogChunk>>;
+  readonly notifications: ReadonlyMap<string, Notification>;
 };
 
 export class MemoryTables extends Context.Service<MemoryTables, Ref.Ref<Tables>>()(
@@ -21,7 +23,12 @@ export class MemoryTables extends Context.Service<MemoryTables, Ref.Ref<Tables>>
   /** Empty tables, fresh each time the layer is built. */
   static readonly layer: Layer.Layer<MemoryTables> = Layer.effect(
     MemoryTables,
-    Ref.make<Tables>({ automations: new Map(), runs: new Map(), logs: new Map() }),
+    Ref.make<Tables>({
+      automations: new Map(),
+      runs: new Map(),
+      logs: new Map(),
+      notifications: new Map(),
+    }),
   );
 }
 

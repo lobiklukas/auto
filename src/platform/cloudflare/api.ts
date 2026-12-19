@@ -10,6 +10,7 @@ import * as HttpRouter from "effect/http/HttpRouter";
 import { apiRoutes } from "../../api.ts";
 import { coreLive } from "../../core/app.ts";
 import { Background } from "../../core/background.ts";
+import { fetchNotificationSender } from "../../core/notificationSender.ts";
 import { fetchSentryApi } from "../../core/sentryApi.ts";
 import { ServerConfig, serverConfigLayer, warnAboutServerConfig } from "../serverConfig.ts";
 import { Database } from "./database.ts";
@@ -43,7 +44,13 @@ export default class Api extends Cloudflare.Worker<Api>()(
     const stores = Layer.unwrap(d1.raw.pipe(Effect.map(d1Stores)));
     const services = coreLive.pipe(
       Layer.provideMerge(
-        Layer.mergeAll(stores, serverConfigLayer(config), waitUntilBackground, fetchSentryApi),
+        Layer.mergeAll(
+          stores,
+          serverConfigLayer(config),
+          waitUntilBackground,
+          fetchSentryApi,
+          fetchNotificationSender,
+        ),
       ),
     );
     // The D1 binding and `waitUntil` can only be reached from a request, so the services are

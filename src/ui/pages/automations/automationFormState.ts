@@ -26,6 +26,7 @@ import {
   MaxAttempts,
   RepoLocation,
 } from "../../../domain/Automation.ts";
+import { DEFAULT_NOTIFY_ON, NotifyOn } from "../../../domain/Notification.ts";
 import {
   MinEvents,
   SentryBaseUrl,
@@ -53,6 +54,7 @@ export const FormField = Schema.Literals([
   "dedupe",
   "trigger",
   "tokenSecret",
+  "notifySecret",
   "clientSecret",
   "authToken",
   "baseUrl",
@@ -100,6 +102,7 @@ export const AutomationValidation = Validation.make({
   dedupe: { rules: [Rule.oneOf(DedupePolicy.literals)] },
   trigger: { rules: [Rule.oneOf(TriggerKind.literals)] },
   tokenSecret: { rules: [] },
+  notifySecret: { rules: [] },
   clientSecret: {
     required: (values: TriggerChoice) => isSentry(values) && "Choose the client secret",
   },
@@ -149,6 +152,7 @@ export const FormRows = Schema.Struct({
   enabled: Schema.Boolean,
   env: Schema.Array(KeyValueRow),
   bindings: Schema.Array(BindingRow),
+  notifyOn: Schema.Array(NotifyOn),
   on: Schema.Array(SentryIssueEvent),
   /** The list filters that are set; the others match everything. */
   setFilters: Schema.Array(SentryListFilter),
@@ -170,6 +174,7 @@ const emptyValues: AutomationFormValues = {
   dedupe: DEFAULT_DEDUPE,
   trigger: "http",
   tokenSecret: "",
+  notifySecret: "",
   clientSecret: "",
   authToken: "",
   baseUrl: "",
@@ -184,6 +189,7 @@ export const emptyRows = (): FormRows => ({
   enabled: true,
   env: [],
   bindings: [],
+  notifyOn: [...DEFAULT_NOTIFY_ON],
   on: ["created"],
   setFilters: [],
   levels: [],
@@ -220,6 +226,7 @@ export const formOf = (
       dedupe: automation.dedupe,
       trigger: trigger.kind,
       tokenSecret: trigger.kind === "http" ? (trigger.tokenSecret ?? "") : "",
+      notifySecret: automation.notify?.secret ?? "",
       clientSecret: trigger.kind === "sentry" ? trigger.clientSecret : "",
       authToken: trigger.kind === "sentry" ? trigger.authToken : "",
       baseUrl: trigger.kind === "sentry" ? (trigger.baseUrl ?? "") : "",
@@ -237,6 +244,7 @@ export const formOf = (
         secret: binding.secret,
         env: binding.env ?? "",
       })),
+      notifyOn: automation.notify?.on ?? [...DEFAULT_NOTIFY_ON],
       on: filters?.on ?? ["created"],
       setFilters: SentryListFilter.literals.filter((filter) => filters?.[filter] !== undefined),
       levels: filters?.levels ?? [],
@@ -354,6 +362,7 @@ export const automationInputOf = (
     trigger: isSentry(values)
       ? sentryTriggerOf(values, rows)
       : { kind: "http", ...(values.tokenSecret === "" ? {} : { tokenSecret: values.tokenSecret }) },
+    notify: values.notifySecret === "" ? null : { secret: values.notifySecret, on: rows.notifyOn },
     concurrency: typedNumber(values.concurrency),
     maxAttempts: typedNumber(values.maxAttempts),
     dedupe: values.dedupe,

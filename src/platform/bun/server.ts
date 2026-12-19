@@ -19,6 +19,7 @@ import { apiRoutes } from "../../api.ts";
 import { coreLive } from "../../core/app.ts";
 import { scopedBackground } from "../../core/background.ts";
 import { expireLeasesPeriodically } from "../../core/leaseExpiry.ts";
+import { fetchNotificationSender } from "../../core/notificationSender.ts";
 import { fetchSentryApi } from "../../core/sentryApi.ts";
 import { isApiRequestPath, PATTERNS } from "../../routes.ts";
 import { d1Stores } from "../d1/index.ts";
@@ -27,7 +28,7 @@ import { type SqliteOpenFailed, sqliteD1Client } from "../d1/sqlite.ts";
 import { serverConfigLayer, warnAboutServerConfig } from "../serverConfig.ts";
 import type { SelfHostedConfig } from "./config.ts";
 
-/** How long a stopping server lets background work (async trigger evaluation) finish. */
+/** How long a stopping server lets background work (async trigger evaluation, notifications) finish. */
 const BACKGROUND_DRAIN = "10 seconds";
 
 export type SelfHostedOptions = {
@@ -61,6 +62,7 @@ export const selfHostedServices = (config: SelfHostedConfig) =>
         serverConfigLayer(config.server),
         scopedBackground(BACKGROUND_DRAIN),
         fetchSentryApi,
+        fetchNotificationSender,
       ),
     ),
     Layer.provideMerge(Layer.unwrap(openStores(config.dbPath))),

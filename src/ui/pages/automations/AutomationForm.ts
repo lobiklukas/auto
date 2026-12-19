@@ -31,6 +31,7 @@ import {
   AutomationFormModel,
 } from "./AutomationFormModel.ts";
 import { EnvRows, RunSettings } from "./formFields.ts";
+import { NotifyFields } from "./notifyFields.ts";
 import { SecretBindings } from "./secretFields.ts";
 import { TriggerFields } from "./triggerFields.ts";
 
@@ -133,6 +134,10 @@ export const AutomationFormNoDeps = Html.component({
           ),
         }),
       }),
+    ToggledNotifyOn: ($, { outcome, selected }) =>
+      $.evolve({
+        rows: (rows) => ({ ...rows, notifyOn: toggled(rows.notifyOn, outcome, selected) }),
+      }),
     ToggledOn: ($, { event, selected }) =>
       $.evolve({ rows: (rows) => ({ ...rows, on: toggled(rows.on, event, selected) }) }),
     ToggledListFilter: ($, { filter, set }) =>
@@ -186,6 +191,7 @@ export const AutomationFormNoDeps = Html.component({
         EnvRows(h, view),
         SecretBindings(h, view),
         TriggerFields(h, view),
+        NotifyFields(h, view),
         // The submit bar stays in reach while the sections scroll under it.
         h.div.class("sticky bottom-0 z-10 -mt-2 bg-background pt-2 pb-4 sm:pb-6").children(
           h.div

@@ -2,12 +2,14 @@
 import { Layer } from "effect";
 import type { Infrastructure } from "../app.ts";
 import { inlineBackground } from "../background.ts";
+import { type NotificationSender, unavailableNotificationSender } from "../notificationSender.ts";
 import { DEFAULT_LEASE_MS, RunQueueConfig } from "../runQueue.ts";
 import { type SecretCipher, unconfiguredSecretCipher } from "../secretCipher.ts";
 import { type SentryApi, unavailableSentryApi } from "../sentryApi.ts";
 import type { Stores } from "../stores.ts";
 import { memoryAutomationStore } from "./automations.ts";
 import { memoryDeliveryStore } from "./deliveries.ts";
+import { memoryNotificationStore } from "./notifications.ts";
 import { memoryRunLogStore } from "./runLogs.ts";
 import { memoryRunStore } from "./runs.ts";
 import { memorySecretStore } from "./secrets.ts";
@@ -20,17 +22,20 @@ export const memoryStores: Layer.Layer<Stores> = Layer.mergeAll(
   memoryRunLogStore,
   memorySecretStore,
   memoryDeliveryStore,
+  memoryNotificationStore,
 ).pipe(Layer.provide(MemoryTables.layer));
 
 /**
- * Memory stores, inline background work, the given cipher (no key by default)
- * and the given Sentry API (none by default: every call fails).
+ * Memory stores, inline background work, the given cipher (no key by default),
+ * the given Sentry API (none by default: every call fails) and the given
+ * notification sender (none by default: every send fails).
  */
 export const memoryInfrastructure = (
   options: {
     readonly cipher?: Layer.Layer<SecretCipher>;
     readonly leaseMs?: number;
     readonly sentryApi?: Layer.Layer<SentryApi>;
+    readonly notificationSender?: Layer.Layer<NotificationSender>;
   } = {},
 ): Layer.Layer<Infrastructure> =>
   Layer.mergeAll(
@@ -39,4 +44,5 @@ export const memoryInfrastructure = (
     inlineBackground,
     RunQueueConfig.layer(options.leaseMs ?? DEFAULT_LEASE_MS),
     options.sentryApi ?? unavailableSentryApi,
+    options.notificationSender ?? unavailableNotificationSender,
   );

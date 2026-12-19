@@ -146,6 +146,16 @@ describe("AutomationPage", () => {
     }),
   );
 
+  it.effect("shows its notification rule in the configuration", () =>
+    Effect.gen(function* () {
+      const notified = testAutomation({
+        notify: { secret: "SLACK_WEBHOOK", on: ["failed", "interrupted"] },
+      });
+      const s = yield* loadedScene(notified);
+      s.expect(Locator.text("SLACK_WEBHOOK on failed, interrupted")).toExist();
+    }),
+  );
+
   it.effect("shows an empty state with a way back when the automation is gone", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(AutomationPageNoDeps, { id: automation.id });

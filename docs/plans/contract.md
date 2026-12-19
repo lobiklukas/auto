@@ -11,10 +11,11 @@ timestamps are ISO UTC strings (`Timestamp`); JSON field names are camelCase; SQ
 
 | Id           | Prefix |
 | ------------ | ------ |
-| AutomationId | `aut_` |
-| RunId        | `run_` |
-| SecretId     | `sec_` |
-| DeliveryId   | `dlv_` |
+| AutomationId   | `aut_` |
+| RunId          | `run_` |
+| SecretId       | `sec_` |
+| DeliveryId     | `dlv_` |
+| NotificationId | `ntf_` |
 
 ## Secret (`src/domain/Secret.ts`)
 
@@ -105,13 +106,14 @@ Automation = {
   id, name, repo, ref: string | null,                   // ref: branch/sha to check out (null = default branch)
   autoDir, env: EnvVar[], secrets: SecretBinding[],
   trigger: Trigger,
+  notify: NotificationRule | null,                      // webhook for failed/interrupted runs; null = off
   concurrency: number,                                  // max running runs of this automation (default 1, 1..32)
   maxAttempts: number,                                  // executor restarts a lost run up to this many attempts (default 3, 1..10)
   dedupe: "none" | "active" | "active-or-succeeded",    // default "active"; see Runs
   enabled: boolean,                                     // a disabled automation records deliveries as ignored
   createdAt, updatedAt,
 }
-AutomationInput = { name, repo, ref?, autoDir?, env?, secrets?, trigger?, concurrency?, maxAttempts?, dedupe?, enabled? }
+AutomationInput = { name, repo, ref?, autoDir?, env?, secrets?, trigger?, notify?, concurrency?, maxAttempts?, dedupe?, enabled? }
 AutomationPatch = Partial<AutomationInput>              // PATCH semantics; arrays replace
 ```
 
@@ -120,8 +122,9 @@ so a body that breaks one is `400 InvalidRequest` and the UI form checks the sam
 `name` is 1..120 chars, `repo` is non-empty, `autoDir` is relative without `..`, env names (plain and binding) match
 the env name pattern, and a blank `ref` is null.
 
-Validation across fields is `InvalidAutomation` (400): binding to an unknown secret name; two bindings to the same
-env name; a secret env name equal to a plain env key; a plain env key declared twice.
+Validation across fields is `InvalidAutomation` (400): binding to an unknown secret name (a secret binding, a
+trigger secret, or `notify.secret`); two bindings to the same env name; a secret env name equal to a plain env key;
+a plain env key declared twice.
 
 ## Delivery (`src/domain/Delivery.ts`)
 
@@ -140,6 +143,40 @@ Delivery = { id, automationId, source: "http" | "sentry" | "manual", status, rea
              body: unknown, event: unknown | null,    // event = the normalized event handed to the run
              dedupeKey: string | null, runId: RunId | null }
 ```
+
+## Notification (`src/domain/Notification.ts`)
+
+An automation can name one secret holding a webhook URL (e.g. a Slack incoming webhook); the server POSTs a JSON
+notification when a run of that automation ends `failed` or `interrupted`.
+
+```ts
+NotifyOn = "failed" | "interrupted"
+NotificationRule = { secret: SecretName, on: NotifyOn[] }   // non-empty; on defaults to ["failed", "interrupted"]
+NotificationStatus = "sent" | "failed"
+Notification = { id: NotificationId, automationId, runId, secret, status, reason: string | null, attemptedAt }
+
+NotificationPayload = {                                   // the POSTed body
+  text: string,                                           // "auto: <name> <status> — <run id>: <error | result summary>"
+  automation: { id, name },
+  run: { id, status, exitCode, error, result, attempt, finishedAt },  // result is the run's structured result
+}
+```
+
+- Every failed or interrupted run settled by the server notifies, including a run that fails at claim (a
+  missing or unreadable bound secret): `RunQueue.finish`, a failed claim and `RunQueue.expireLeases` hand the run
+  to `Notifier` through `Background`; `succeeded` and `cancelled` runs never notify.
+- The `Notifier` loads the automation and skips a missing one, `notify: null`, or a status its `on` does not list.
+  It reveals `notify.secret` (marking it used when a send is attempted) and requires an http(s) URL; a missing
+  secret, an invalid URL or a sender failure records a `failed` notification with the reason (e.g. `secret no
+  longer exists: NAME`, `webhook URL is not http(s)`, the webhook's status), a sent one `sent`. `notifyRun` never
+  fails.
+- Delivery is at-least-once: a POST is retried on a transport error or a 5xx, so a webhook may receive the same
+  notification twice, while the attempt is recorded `sent` once any try succeeds. Sender failure reasons carry
+  only the status or reason tag, never the webhook URL.
+- `text` is Slack-compatible (Slack shows `text` and ignores the extra fields); the payload carries no secret
+  values and not the run's whole event. `run.result` is the workflow's structured result, already secret-masked.
+- Stored as `notifications(id, automation_id, run_id, secret, status, reason, attempted_at)` (migration
+  `0004_notifications.sql`, which also adds `automations.notify` as JSON text, `'null'` = off).
 
 ## Run (`src/domain/Run.ts`)
 
@@ -297,6 +334,8 @@ GET    /api/deliveries?automationId=&status=&limit=    → Delivery[]   (newest 
 GET    /api/deliveries/:id                             → Delivery
 POST   /api/deliveries/:id/replay                      → Delivery (a new delivery evaluated from the stored body; skips signature)
 
+GET    /api/notifications?automationId=&runId=&limit=  → Notification[] (newest first, limit 1..500, default 50)
+
 POST   /hooks/:automationId                            (public; verified by the automation's trigger)
        → 202 { delivery: Delivery, run: Run | null }   (http: evaluated synchronously, run set)
        → 202 { delivery, run: null }                    (sentry: evaluated asynchronously; delivery pending)
@@ -328,14 +367,19 @@ decode (including a field rule or a limit out of range) is `400` with code `Inva
 
 ## Core services (portable: `src/core/`)
 
-- `Automations`, `Secrets`, `Runs`, `Deliveries`, `RunQueue` (claim/heartbeat/logs/finish/expire).
+- `Automations`, `Secrets`, `Runs`, `Deliveries`, `RunQueue` (claim/heartbeat/logs/finish/expire), `Notifier` (POST
+  the run notification on every settled `failed`/`interrupted` run, recording every attempt), `Notifications` (list
+  the attempts).
 - Stores: `AutomationStore`, `SecretStore`, `RunStore` (+ `claim` and `expireLeases` as store operations, because they
-  must be atomic), `RunLogStore`, `DeliveryStore`. Memory adapters for tests; one SQL adapter in
+  must be atomic), `RunLogStore`, `DeliveryStore`, `NotificationStore`. Memory adapters for tests; one SQL adapter in
   `src/platform/d1/` over D1 (Workers) or a SQLite file through `node:sqlite` (self-hosted Bun).
 - `SecretCipher` (encrypt/decrypt) and `Background` (run an effect after the response: `waitUntil` on Workers, a fiber
   in the server's scope on Bun, inline in tests). The platform provides them.
 - `SentryApi` (read an issue and its latest event): one implementation over `HttpClient` (`fetch` on both hosts),
   provided with the infrastructure so tests can stand in for Sentry.
+- `NotificationSender` (POST a JSON notification to a webhook URL, 10 s, transient retries; at-least-once, safe
+  reasons without the URL): one implementation over `HttpClient` (`fetch` on both hosts), provided with the
+  infrastructure so tests can stand in for the webhook.
 
 ## Workflow config (`@auto/sdk`)
 

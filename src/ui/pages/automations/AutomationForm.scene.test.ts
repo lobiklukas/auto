@@ -36,6 +36,15 @@ const createScene = HtmlScene.make(AutomationFormNoDeps, { automation: null }).p
   Effect.map((s) => s.loaded("secrets", secrets)),
 );
 
+const webhookSecrets = [
+  ...secrets,
+  testSecret({ id: "sec_00000000000000000000000004", name: "SLACK_WEBHOOK", description: "Slack" }),
+];
+
+const webhookScene = HtmlScene.make(AutomationFormNoDeps, { automation: null }).pipe(
+  Effect.map((s) => s.loaded("secrets", webhookSecrets)),
+);
+
 const base = {
   name: "Deploy docs",
   repo: "https://example.com/docs.git",
@@ -44,6 +53,7 @@ const base = {
   env: [],
   secrets: [],
   trigger: { kind: "http" },
+  notify: null,
   concurrency: 1,
   maxAttempts: 3,
   dedupe: "active",
@@ -112,6 +122,91 @@ describe("AutomationForm", () => {
               concurrency: 2,
               dedupe: "none",
               enabled: false,
+            },
+          }),
+        )
+        .resolve(
+          SaveAutomation,
+          AutomationFormMessage.SucceededSaveAutomation({ automation: stored }),
+        )
+        .emitted(AutomationFormEvents.Saved({ automation: stored }));
+    }),
+  );
+
+  it.effect("creates an automation with a webhook notification rule", () =>
+    Effect.gen(function* () {
+      const s = yield* webhookScene;
+      s.type(label("Name"), "Deploy docs")
+        .type(label("Repository"), "https://example.com/docs.git")
+        .change(label("Webhook secret"), "SLACK_WEBHOOK")
+        .expect(checkbox("Failed"))
+        .toBeChecked()
+        .expect(checkbox("Interrupted"))
+        .toBeChecked()
+        .childEmit(CheckboxPrimitive, "notify-on-interrupted", toggled(false))
+        .expect(checkbox("Interrupted"))
+        .toBeChecked(false)
+        .click(createButton)
+        .expectExact(
+          SaveAutomation.make({
+            id: null,
+            input: {
+              ...base,
+              name: "Deploy docs",
+              repo: "https://example.com/docs.git",
+              notify: { secret: "SLACK_WEBHOOK", on: ["failed"] },
+            },
+          }),
+        )
+        .resolve(
+          SaveAutomation,
+          AutomationFormMessage.SucceededSaveAutomation({ automation: stored }),
+        )
+        .emitted(AutomationFormEvents.Saved({ automation: stored }));
+    }),
+  );
+
+  it.effect("refuses a notification rule with no outcomes selected", () =>
+    Effect.gen(function* () {
+      const s = yield* webhookScene;
+      s.type(label("Name"), "Deploy docs")
+        .type(label("Repository"), "https://example.com/docs.git")
+        .change(label("Webhook secret"), "SLACK_WEBHOOK")
+        .childEmit(CheckboxPrimitive, "notify-on-failed", toggled(false))
+        .childEmit(CheckboxPrimitive, "notify-on-interrupted", toggled(false))
+        .click(createButton)
+        .expect(HtmlLocator.role("alert"))
+        .toHaveText(/notify on must list at least one outcome/)
+        .expectNone();
+    }),
+  );
+
+  it.effect("fills in a notify rule and clears it when no secret is chosen", () =>
+    Effect.gen(function* () {
+      const automation = testAutomation({
+        notify: { secret: "SLACK_WEBHOOK", on: ["failed", "interrupted"] },
+      });
+      const s = yield* HtmlScene.make(AutomationFormNoDeps, { automation });
+      s.loaded("secrets", webhookSecrets)
+        .expect(label("Webhook secret"))
+        .toHaveValue("SLACK_WEBHOOK")
+        .expect(checkbox("Failed"))
+        .toBeChecked()
+        .expect(checkbox("Interrupted"))
+        .toBeChecked()
+        .change(label("Webhook secret"), "")
+        .expect(checkbox("Failed"))
+        .toBeAbsent()
+        .click(HtmlLocator.role("button", { name: "Save automation" }))
+        .expectExact(
+          SaveAutomation.make({
+            id: automation.id,
+            input: {
+              ...base,
+              name: automation.name,
+              repo: automation.repo,
+              env: [{ key: "NODE_ENV", value: "production" }],
+              notify: null,
             },
           }),
         )

@@ -21,6 +21,7 @@ export const PATTERNS = {
   deliveries: `${API_PREFIX}/deliveries`,
   delivery: `${API_PREFIX}/deliveries/:id`,
   deliveryReplay: `${API_PREFIX}/deliveries/:id/replay`,
+  notifications: `${API_PREFIX}/notifications`,
   executorClaim: `${API_PREFIX}/executor/claim`,
   executorHeartbeat: `${API_PREFIX}/executor/runs/:id/heartbeat`,
   executorLogs: `${API_PREFIX}/executor/runs/:id/logs`,
@@ -52,6 +53,13 @@ export type ListQueryParams = {
   readonly limit?: number | undefined;
 };
 
+/** The filters of the notifications list; one left undefined is not sent. */
+export type NotificationQueryParams = {
+  readonly automationId?: string | undefined;
+  readonly runId?: string | undefined;
+  readonly limit?: number | undefined;
+};
+
 /** Path builders for clients (UI, executor, tests, scripts). */
 export const apiPaths = {
   health: () => PATTERNS.health,
@@ -70,6 +78,7 @@ export const apiPaths = {
   deliveries: (query: ListQueryParams = {}) => withQuery(PATTERNS.deliveries, query),
   delivery: (id: string) => `${PATTERNS.deliveries}/${segment(id)}`,
   deliveryReplay: (id: string) => `${PATTERNS.deliveries}/${segment(id)}/replay`,
+  notifications: (query: NotificationQueryParams = {}) => withQuery(PATTERNS.notifications, query),
   executorClaim: () => PATTERNS.executorClaim,
   executorHeartbeat: (id: string) => `${API_PREFIX}/executor/runs/${segment(id)}/heartbeat`,
   executorLogs: (id: string) => `${API_PREFIX}/executor/runs/${segment(id)}/logs`,

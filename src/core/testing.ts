@@ -7,16 +7,19 @@ import { Effect, Layer, Redacted } from "effect";
 import * as Base64 from "effect/encoding/Base64";
 import type { Automation } from "../domain/Automation.ts";
 import { MAX_LOG_CHUNKS_PER_REQUEST } from "../domain/Executor.ts";
-import { AutomationId, RunId, SecretId } from "../domain/Ids.ts";
+import { AutomationId, NotificationId, RunId, SecretId } from "../domain/Ids.ts";
+import type { Notification } from "../domain/Notification.ts";
 import type { Run } from "../domain/Run.ts";
 import { coreLive } from "./app.ts";
 import { memoryInfrastructure } from "./memory/index.ts";
+import type { NotificationSender } from "./notificationSender.ts";
 import { webCryptoSecretCipher } from "./secretCipher.ts";
 import type { SentryApi } from "./sentryApi.ts";
 import {
   AutomationStore,
   LOST_AFTER_DELETE,
   LOST_WHILE_CANCELLING,
+  NotificationStore,
   RunLogStore,
   RunStore,
   SecretStore,
@@ -27,7 +30,11 @@ export const TEST_SECRET_KEY = Base64.encode(new Uint8Array(32).fill(7));
 
 /** Core services plus the stores, so tests can look underneath them. */
 export const testCore = (
-  options: { readonly leaseMs?: number; readonly sentryApi?: Layer.Layer<SentryApi> } = {},
+  options: {
+    readonly leaseMs?: number;
+    readonly sentryApi?: Layer.Layer<SentryApi>;
+    readonly notificationSender?: Layer.Layer<NotificationSender>;
+  } = {},
 ) =>
   coreLive.pipe(
     Layer.provideMerge(
@@ -51,6 +58,7 @@ const testAutomation = (n: number, overrides: Partial<Automation> = {}): Automat
   env: [],
   secrets: [],
   trigger: { kind: "http" },
+  notify: null,
   concurrency: 1,
   maxAttempts: 3,
   dedupe: "active",
@@ -87,6 +95,23 @@ const testRun = (
 });
 
 const ids = (runs: ReadonlyArray<Run>): ReadonlyArray<string> => runs.map((run) => run.id);
+
+const testNotification = (
+  n: number,
+  automation: Automation,
+  runId: RunId,
+  second: number,
+  overrides: Partial<Notification> = {},
+): Notification => ({
+  id: NotificationId.make(`ntf_${idBody(n)}`),
+  automationId: automation.id,
+  runId,
+  secret: "SLACK_WEBHOOK",
+  status: "sent",
+  reason: null,
+  attemptedAt: at(second),
+  ...overrides,
+});
 
 /**
  * The behavior every store adapter must have (the queue: runs, with the
@@ -497,6 +522,31 @@ export const storeContract = (name: string, stores: Layer.Layer<Stores>): void =
         ]);
         expect(ids(yield* store.list({ status: "queued", limit: 1 }))).toEqual([runs[2]?.id]);
         expect(ids(yield* store.list({ status: "running", limit: 10 }))).toEqual([runs[0]?.id]);
+      }).pipe(Effect.provide(stores)),
+    );
+  });
+
+  describe(`${name} NotificationStore contract`, () => {
+    it.effect("records notifications and lists newest first, filtered and limited", () =>
+      Effect.gen(function* () {
+        const store = yield* NotificationStore;
+        const a = testAutomation(1);
+        const b = testAutomation(2);
+        const run1 = RunId.make(`run_${idBody(1)}`);
+        const run2 = RunId.make(`run_${idBody(2)}`);
+        const first = testNotification(1, a, run1, 1);
+        const second = testNotification(2, a, run2, 2, {
+          status: "failed",
+          reason: "notification webhook answered 500",
+        });
+        const third = testNotification(3, b, run1, 3);
+        for (const notification of [first, second, third]) yield* store.record(notification);
+
+        expect(yield* store.list({ limit: 10 })).toEqual([third, second, first]);
+        expect(yield* store.list({ automationId: a.id, limit: 10 })).toEqual([second, first]);
+        expect(yield* store.list({ runId: run1, limit: 10 })).toEqual([third, first]);
+        expect(yield* store.list({ automationId: a.id, runId: run2, limit: 10 })).toEqual([second]);
+        expect(yield* store.list({ limit: 1 })).toEqual([third]);
       }).pipe(Effect.provide(stores)),
     );
   });
