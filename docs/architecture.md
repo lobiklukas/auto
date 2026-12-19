@@ -6,7 +6,8 @@ hosts it. The contract every part implements is [`plans/contract.md`](plans/cont
 ## Flow
 
 1. The UI (`src/ui`, Effect UI: one page per route in `src/ui/pages/`, the login page while the API
-   answers 401) and the `auto` CLI (`src/cli`) call the portable HTTP API
+   answers 401) and the `auto` CLI (`src/cli`; `auto mcp` serves the same API as an MCP server over
+   stdio) call the portable HTTP API
    (`src/api.ts` → `src/http/*`) through one typed client, `AutoClient` (`src/client`): automations,
    secrets, runs, logs, deliveries, cancel, retry, manual runs, and the hook. The UI reads through
    `Query` services (`src/ui/{automations,secrets,runs,deliveries}/`, one per read, tagged so a write

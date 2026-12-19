@@ -9,6 +9,7 @@ import { deliveries } from "./commands/deliveries.ts";
 import { dev } from "./commands/dev.ts";
 import { init } from "./commands/init.ts";
 import { login } from "./commands/login.ts";
+import { mcp } from "./commands/mcp.ts";
 import { run } from "./commands/run.ts";
 import { runs } from "./commands/runs.ts";
 import { secrets } from "./commands/secrets.ts";
@@ -17,6 +18,7 @@ import { validate } from "./commands/validate.ts";
 import { ExitCode, type Failure, failureOf } from "./failures.ts";
 import { JsonFlag, jsonOutput, writeStderr } from "./output.ts";
 import { ProfileFlag } from "./profiles.ts";
+import { CLI_VERSION } from "./version.ts";
 
 const autoCommand = Command.make("auto").pipe(
   Command.withDescription(
@@ -34,6 +36,7 @@ const autoCommand = Command.make("auto").pipe(
     trigger,
     deliveries,
     runs,
+    mcp,
   ]),
   Command.withGlobalFlags([JsonFlag, ProfileFlag]),
 );
@@ -89,7 +92,7 @@ const presenter = Effect.gen(function* () {
  */
 export const runCli = Effect.gen(function* () {
   const present = yield* presenter;
-  return yield* Command.run(autoCommand, { version: "0.1.0" }).pipe(
+  return yield* Command.run(autoCommand, { version: CLI_VERSION }).pipe(
     Effect.as<ExitCode>(ExitCode.ok),
     Effect.provideService(CliOutput.Presenter, present),
   );

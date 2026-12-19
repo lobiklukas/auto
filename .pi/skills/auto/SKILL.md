@@ -98,6 +98,18 @@ on stdout (one JSON object per line when not a terminal).
 The run's `AUTO_EVENT` is `{ source: "sentry", issueId, shortId, project, url, environment, release, tags,
 title, culprit, level }`.
 
+## MCP
+
+`auto mcp` serves the same API as a Model Context Protocol server over stdio, with the same login (or
+`AUTO_URL`/`AUTO_TOKEN`). Point an MCP client at
+`{"mcpServers":{"auto":{"command":"auto","args":["mcp"]}}}`. Its tools are `automations_list`,
+`automations_get` (id or name), `automations_run` (id or name, optional `event` and `dedupeKey`),
+`runs_list`, `runs_get` (with the run's `result`), `runs_logs`, `runs_cancel`, `runs_retry`,
+`deliveries_list`, `deliveries_get`, `deliveries_replay` and `secrets_list` (metadata only). An unknown
+tool or arguments that do not decode is a JSON-RPC `-32602` error; a tool call that fails against the
+API returns `isError: true` with `{ error, code }` text. Requests are answered in order, so a slow call
+delays a following request; the server keeps serving.
+
 ## When a step fails
 
 - The run failed (`runs wait` → 1): `auto runs logs <run>`; lines from the executor itself have

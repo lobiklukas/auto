@@ -200,6 +200,7 @@ exit code means the same in every command:
 | `deliveries list [--automation] [--status] [--limit]\|get <id>\|replay <id>` | What came in to the hooks, and why it was accepted, ignored or rejected    |
 | `runs list [--automation] [--status] [--limit]\|get\|cancel\|retry <id>`     |                                                                            |
 | `runs logs <id> [-f] [--after <seq>]` / `runs wait <id>`                     | Follow logs until the run ends / wait and exit with its outcome            |
+| `mcp`                                                                        | Serves the API as an MCP server over stdio (for coding agents)             |
 
 `login --token -` reads the admin token from stdin, which keeps it out of shell history and `ps`; without
 `--token` it uses `AUTO_TOKEN`, else asks on a terminal. `AUTO_URL` replaces the saved profile (and
@@ -222,6 +223,29 @@ An automation spec is an `AutomationInput` whose `secrets` may be bare names:
 Fields the spec leaves out get their defaults, so a spec describes the whole automation. The agent loop
 (init → validate → run → secrets set → automations apply → trigger → runs wait/logs) is in
 [`.pi/skills/auto/SKILL.md`](.pi/skills/auto/SKILL.md).
+
+### MCP server
+
+`auto mcp` serves the same API as a Model Context Protocol server over stdio, for coding agents (Claude
+Code, Codex, pi). It uses the same login (or `AUTO_URL`/`AUTO_TOKEN`), reads newline-delimited JSON-RPC
+2.0 from stdin, writes one compact JSON message per line to stdout (diagnostics go to stderr), and ends
+at stdin EOF. An MCP client config:
+
+```json
+{
+  "mcpServers": {
+    "auto": { "command": "auto", "args": ["mcp"] }
+  }
+}
+```
+
+Its tools: `automations_list`, `automations_get` (by id or name), `automations_run` (by id or name, with
+optional `event` and `dedupeKey`), `runs_list`, `runs_get` (including the run's `result`), `runs_logs`,
+`runs_cancel`, `runs_retry`, `deliveries_list`, `deliveries_get`, `deliveries_replay`, and
+`secrets_list` (metadata only). Unknown tools and arguments that do not decode are JSON-RPC `-32602`
+errors; a tool call that fails against the API returns `isError: true` with `{ error, code }` text and
+the server keeps serving. Requests are answered in order, so a slow tool call delays the next request
+(including a following `ping`).
 
 ## Layout
 
