@@ -1,6 +1,9 @@
-import { cn } from "cn";
+import { type ClassValue, clsx } from "clsx";
+import { twMerge } from "tailwind-merge";
 
-export { cn };
+export function cn(...inputs: ReadonlyArray<ClassValue>) {
+  return twMerge(clsx(inputs));
+}
 
 /**
  * A `forward` hook that puts `base` under the classes the caller chains:

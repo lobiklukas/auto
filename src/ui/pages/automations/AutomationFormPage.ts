@@ -1,13 +1,16 @@
 /**
  * The page of the automation form: a new automation, or the one to edit once
- * it is read. Saving goes back to the automations.
+ * it is read. Saving toasts it and goes to the automation's page.
  */
 import { Option, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component, Head, Router, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
-import { Alert } from "@/components/ui/alert";
+import { ErrorAlert } from "@/components/feedback";
+import { Loading, PageHeader } from "@/components/layout";
+import { toast, ToastProvider } from "@/components/ui/sonner";
 import { failureMessage } from "@/lib/results";
+import { Automation } from "../../../domain/Automation.ts";
 import { AutomationId } from "../../../domain/Ids.ts";
 import { GetAutomation } from "../../automations/GetAutomation.ts";
 import { AppRoute } from "../../routes.ts";
@@ -15,7 +18,9 @@ import { AutomationForm } from "./AutomationForm.ts";
 
 const AppNavigation = Router.navigable(AppRoute);
 
-export const AutomationFormPageMessage = UiSchema.TaggedEnum({ SavedAutomationForm: {} });
+export const AutomationFormPageMessage = UiSchema.TaggedEnum({
+  SavedAutomationForm: { automation: Automation },
+});
 
 /** The page as defined, requiring its query. Tests resolve it by hand. */
 export const AutomationFormPageNoDeps = Html.component({
@@ -33,35 +38,46 @@ export const AutomationFormPageNoDeps = Html.component({
 }).make({
   init: () => null,
   update: {
-    SavedAutomationForm: ($) => $.run(AppNavigation.Overview.push().pipe(Command.asNoop)),
+    SavedAutomationForm: ($, { automation }) =>
+      $.send(
+        ToastProvider,
+        toast.success({
+          id: `saved-${automation.id}`,
+          title: `${$.props.automationId === null ? "Created" : "Saved"} ${automation.name}`,
+        }),
+      ).run(AppNavigation.Automation.push({ params: { id: automation.id } }).pipe(Command.asNoop)),
   },
   head: ($) => [Head.title($.props.automationId === null ? "New automation" : "Edit automation")],
   view: (h) => {
-    const onEmit = { Saved: () => AutomationFormPageMessage.SavedAutomationForm() };
+    const onEmit = {
+      Saved: ({ automation }: { readonly automation: Automation }) =>
+        AutomationFormPageMessage.SavedAutomationForm({ automation }),
+    };
     const id = h.props.automationId;
-    if (id === null) {
-      return AutomationForm(h, { key: "new", props: { automation: null }, onEmit });
-    }
-    const loaded = AsyncResult.value(h.queries.automation);
-    // Keyed by the automation's version: a refetch that finds it unchanged keeps what is
-    // being typed, and a newer one (a stale cached copy, then the server's) starts over.
-    if (Option.isSome(loaded)) {
-      const automation = loaded.value;
-      return AutomationForm(h, {
-        key: `${automation.id}@${automation.updatedAt}`,
-        props: { automation },
-        onEmit,
-      });
-    }
-    const error = failureMessage(h.queries.automation);
-    return h.section
-      .class("flex flex-col gap-2")
-      .children(
-        h.h2.class("text-lg font-medium").children("Edit automation"),
-        error === null
-          ? h.p.class("text-sm text-muted-foreground").children("Loading automation…")
-          : Alert(h).children(error),
-      );
+    const loaded = id === null ? Option.none() : AsyncResult.value(h.queries.automation);
+    const error = id === null ? null : failureMessage(h.queries.automation);
+    return h.div.class("flex w-full max-w-3xl flex-col").children(
+      PageHeader(h, {
+        title: id === null ? "New automation" : "Edit automation",
+        description:
+          id === null
+            ? "Point a workflow at a repository, then choose its environment, secrets and trigger."
+            : "Change where the workflow runs from, its environment, its secrets and its trigger.",
+      }),
+      id === null
+        ? AutomationForm(h, { key: "new", props: { automation: null }, onEmit })
+        : // Keyed by the automation's version: a refetch that finds it unchanged keeps what is
+          // being typed, and a newer one (a stale cached copy, then the server's) starts over.
+          Option.isSome(loaded)
+          ? AutomationForm(h, {
+              key: `${loaded.value.id}@${loaded.value.updatedAt}`,
+              props: { automation: loaded.value },
+              onEmit,
+            })
+          : error === null
+            ? Loading(h, "Loading automation…")
+            : ErrorAlert(h).children(error),
+    );
   },
 });
 

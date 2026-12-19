@@ -1,6 +1,12 @@
 import { describe, it } from "@effect/vitest";
 import { Effect } from "effect";
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
+import {
+  Checkbox as CheckboxPrimitive,
+  CheckboxEvents,
+  RadioGroup,
+  RadioGroupEvents,
+} from "effect/ui/kit";
 import { Locator } from "effect/ui/testing";
 import type { AutomationInput } from "../../../domain/Automation.ts";
 import { testAutomation, testSecret } from "../../../domain/testing.ts";
@@ -16,6 +22,14 @@ const secrets = [
 const createButton = HtmlLocator.role("button", { name: "Create automation" });
 const label = HtmlLocator.label;
 const checkbox = (name: string | RegExp) => HtmlLocator.role("checkbox", { name });
+/**
+ * A kit checkbox is a headless child: a Scene renders its button but does not
+ * run its `update`, so a toggle is the child's `Toggled`, found by its key (the
+ * checkbox's id).
+ */
+const toggled = (checked: boolean) => CheckboxEvents.Toggled({ checked });
+/** What the API answers a save with. */
+const stored = testAutomation({ name: "Deploy docs" });
 
 /** A create form past its secrets load. */
 const createScene = HtmlScene.make(AutomationFormNoDeps, { automation: null }).pipe(
@@ -69,11 +83,19 @@ describe("AutomationForm", () => {
         .type(HtmlLocator.role("textbox", { name: "Variable 1 value" }), "docs")
         .expect(Locator.text("GitHub"))
         .toExist()
-        .change(checkbox("GH_TOKEN"), { checked: true })
+        .expect(checkbox("GH_TOKEN"))
+        .toHaveAttribute("aria-checked", "false")
+        .childEmit(CheckboxPrimitive, "secret-GH_TOKEN", toggled(true))
+        .expect(checkbox("GH_TOKEN"))
+        .toBeChecked()
         .type(HtmlLocator.role("textbox", { name: "Env name for GH_TOKEN" }), "GITHUB_TOKEN")
-        .change(checkbox("SENTRY_AUTH_TOKEN"), { checked: true })
+        .childEmit(CheckboxPrimitive, "secret-SENTRY_AUTH_TOKEN", toggled(true))
         .change(label("Token secret"), "GH_TOKEN")
-        .change(checkbox(/^Enabled/), { checked: false })
+        .expect(HtmlLocator.role("switch", { name: /^Enabled/ }))
+        .toHaveAttribute("aria-checked", "true")
+        .click(HtmlLocator.role("switch", { name: /^Enabled/ }))
+        .expect(HtmlLocator.role("switch", { name: /^Enabled/ }))
+        .toHaveAttribute("aria-checked", "false")
         .click(createButton)
         .expectExact(
           SaveAutomation.make({
@@ -93,8 +115,11 @@ describe("AutomationForm", () => {
             },
           }),
         )
-        .resolve(SaveAutomation, AutomationFormMessage.SucceededSaveAutomation())
-        .emitted(AutomationFormEvents.Saved());
+        .resolve(
+          SaveAutomation,
+          AutomationFormMessage.SucceededSaveAutomation({ automation: stored }),
+        )
+        .emitted(AutomationFormEvents.Saved({ automation: stored }));
     }),
   );
 
@@ -105,7 +130,7 @@ describe("AutomationForm", () => {
       const s = yield* createScene;
       s.type(label("Name"), "n")
         .type(label("Repository"), "r")
-        .change(checkbox("GH_TOKEN"), { checked: true })
+        .childEmit(CheckboxPrimitive, "secret-GH_TOKEN", toggled(true))
         .type(envName, "1BAD")
         .click(HtmlLocator.role("button", { name: "Add variable" }))
         .type(HtmlLocator.role("textbox", { name: "Variable 1 value" }), "orphan")
@@ -140,8 +165,11 @@ describe("AutomationForm", () => {
             },
           }),
         )
-        .resolve(SaveAutomation, AutomationFormMessage.SucceededSaveAutomation())
-        .emitted(AutomationFormEvents.Saved());
+        .resolve(
+          SaveAutomation,
+          AutomationFormMessage.SucceededSaveAutomation({ automation: stored }),
+        )
+        .emitted(AutomationFormEvents.Saved({ automation: stored }));
     }),
   );
 
@@ -164,7 +192,13 @@ describe("AutomationForm", () => {
       const s = yield* createScene;
       s.type(label("Name"), "Deploy docs")
         .type(label("Repository"), "https://example.com/docs.git")
-        .change(HtmlLocator.role("radio", { name: "Sentry issue webhooks" }), { checked: true })
+        .expect(HtmlLocator.role("radio", { name: "HTTP (any JSON body)" }))
+        .toHaveAttribute("aria-checked", "true")
+        .expect(HtmlLocator.role("radio", { name: "Sentry issue webhooks" }))
+        .toHaveAttribute("aria-checked", "false")
+        .childEmit(RadioGroup, RadioGroupEvents.Picked({ value: "sentry" }))
+        .expect(HtmlLocator.role("radio", { name: "Sentry issue webhooks" }))
+        .toHaveAttribute("aria-checked", "true")
         .click(createButton)
         .expect(Locator.text("Choose the client secret"))
         .toExist()
@@ -174,15 +208,25 @@ describe("AutomationForm", () => {
         .change(label("Client secret"), "SENTRY_CLIENT_SECRET")
         .change(label("API token"), "SENTRY_AUTH_TOKEN")
         .type(label("Sentry URL"), "https://de.sentry.io")
-        .change(checkbox("Regressions (issue unresolved)"), { checked: true })
-        .change(checkbox("Any project"), { checked: false })
+        .expect(checkbox("Regressions (issue unresolved)"))
+        .toBeChecked(false)
+        .childEmit(CheckboxPrimitive, "sentry-on-regression", toggled(true))
+        .expect(checkbox("Any project"))
+        .toBeChecked()
+        .childEmit(CheckboxPrimitive, "sentry-any-projects", toggled(false))
         .type(label("Projects"), "pat-*, simo")
-        .change(checkbox("Any environment"), { checked: false })
+        .childEmit(CheckboxPrimitive, "sentry-any-environments", toggled(false))
         .type(label("Environments"), "ci-v2")
-        .change(checkbox("Any level"), { checked: false })
-        .change(checkbox("error"), { checked: true })
-        .change(checkbox("fatal"), { checked: true })
-        .change(checkbox("Unhandled errors only"), { checked: true })
+        .expect(checkbox("Any level"))
+        .toBeChecked()
+        .childEmit(CheckboxPrimitive, "sentry-any-levels", toggled(false))
+        .expect(checkbox("error"))
+        .toBeChecked(false)
+        .childEmit(CheckboxPrimitive, "sentry-level-error", toggled(true))
+        .childEmit(CheckboxPrimitive, "sentry-level-fatal", toggled(true))
+        .expect(checkbox("Unhandled errors only"))
+        .toBeChecked(false)
+        .childEmit(CheckboxPrimitive, "sentry-unhandled-only", toggled(true))
         .type(label("Minimum events"), "2")
         .click(HtmlLocator.role("button", { name: "Add tag filter" }))
         .type(HtmlLocator.role("textbox", { name: "Tag 1 name" }), "branch")
@@ -268,8 +312,11 @@ describe("AutomationForm", () => {
             },
           }),
         )
-        .resolve(SaveAutomation, AutomationFormMessage.SucceededSaveAutomation())
-        .emitted(AutomationFormEvents.Saved());
+        .resolve(
+          SaveAutomation,
+          AutomationFormMessage.SucceededSaveAutomation({ automation: stored }),
+        )
+        .emitted(AutomationFormEvents.Saved({ automation: stored }));
     }),
   );
 });

@@ -1,19 +1,22 @@
 import { expect, test } from "@playwright/test";
 import { serveApi } from "./api.ts";
-import { collectErrors, expectAccessible } from "./support.ts";
+import { collectErrors, createAutomation, expectAccessible, expectToast } from "./support.ts";
 
 test("boots without page errors, and every page passes axe", async ({ page }) => {
   await serveApi(page);
   const errors = collectErrors(page);
   await page.goto("./");
-  await expect(page.getByRole("heading", { level: 1, name: "auto" })).toBeVisible();
-  await expect(page.getByRole("region", { name: "Automations" })).toBeVisible();
-  await expect(page.getByRole("region", { name: "Runs" })).toBeVisible();
-  await expect(page.getByText("No automations yet")).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Overview" })).toBeVisible();
+  await expect(page.getByRole("group", { name: "Run stats" })).toBeVisible();
+  await expect(page.getByText("All clear")).toBeVisible();
   await expectAccessible(page);
 
   const nav = page.getByRole("navigation", { name: "Main" });
-  await page.getByRole("link", { name: "New automation" }).click();
+  await nav.getByRole("link", { name: "Automations" }).click();
+  await expect(page.getByText("No automations yet")).toBeVisible();
+  await expectAccessible(page);
+
+  await page.getByRole("link", { name: "New automation" }).first().click();
   await expect(page.getByRole("form", { name: "Create automation" })).toBeVisible();
   await expect(page).toHaveTitle("New automation · auto");
   await expectAccessible(page);
@@ -21,12 +24,15 @@ test("boots without page errors, and every page passes axe", async ({ page }) =>
   await expect(page.getByRole("group", { name: "Sentry filters" })).toBeVisible();
   await expectAccessible(page);
 
+  await nav.getByRole("link", { name: "Runs" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Runs" })).toBeVisible();
+  await expectAccessible(page);
+
   await nav.getByRole("link", { name: "Secrets" }).click();
   await expect(page.getByText("No secrets yet")).toBeVisible();
   await expectAccessible(page);
 
   await nav.getByRole("link", { name: "Deliveries" }).click();
-  await expect(page.getByRole("region", { name: "Delivery detail" })).toBeVisible();
   await expect(page.getByText("No deliveries yet")).toBeVisible();
   await expectAccessible(page);
 
@@ -35,7 +41,9 @@ test("boots without page errors, and every page passes axe", async ({ page }) =>
   expect(errors).toEqual([]);
 });
 
-test("creates an automation, queues a run, follows its logs, and retries it", async ({ page }) => {
+test("creates an automation, queues a run, follows its logs, retries it, and deletes it", async ({
+  page,
+}) => {
   await serveApi(page);
   await page.goto("./automations/new");
   const form = page.getByRole("form", { name: "Create automation" });
@@ -43,41 +51,47 @@ test("creates an automation, queues a run, follows its logs, and retries it", as
   await expect(form.getByText("Name is required")).toBeVisible();
   await expect(form.getByText("Repository is required")).toBeVisible();
 
-  await form.getByLabel("Name").fill("hello");
-  await form.getByLabel("Repository").fill("examples/hello-auto");
-  await form.getByRole("button", { name: "Add variable" }).click();
-  await form.getByLabel("Variable 1 key").fill("GREETING");
-  await form.getByLabel("Variable 1 value").fill("hola");
-  await form.getByRole("button", { name: "Create automation" }).click();
+  const id = await createAutomation(page, "hello", async (form) => {
+    await form.getByRole("button", { name: "Add variable" }).click();
+    await form.getByLabel("Variable 1 key").fill("GREETING");
+    await form.getByLabel("Variable 1 value").fill("hola");
+  });
+  await expect(page.getByText(`/hooks/${id}`).first()).toBeVisible();
+  await expect(page.getByText("GREETING")).toBeVisible();
+  // The sidebar lists it at once.
+  await expect(
+    page.getByRole("list", { name: "Automation list" }).getByRole("link", { name: "hello" }),
+  ).toHaveAttribute("href", `/automations/${id}`);
+  await expectAccessible(page);
 
-  const automations = page.getByRole("region", { name: "Automations" });
-  await expect(automations.getByRole("heading", { name: "hello" })).toBeVisible();
-  await expect(automations.getByText("POST /hooks/")).toBeVisible();
-  await expect(automations.getByText("GREETING")).toBeVisible();
+  await page.getByRole("button", { name: "Copy webhook URL" }).first().click();
+  await expectToast(page, `/hooks/${id}`);
 
-  await automations.getByRole("button", { name: "Copy webhook URL of hello" }).click();
-  await expect(page.getByRole("status")).toContainText("http://127.0.0.1:4319/hooks/aut_");
-
-  await automations.getByRole("button", { name: "Run now: hello" }).click();
-  const runNow = automations.getByRole("form", { name: "Run hello now" });
+  await page.getByRole("button", { name: "Run now: hello" }).click();
+  const runNow = page.getByRole("form", { name: "Run hello now" });
   await expect(runNow.getByLabel("Event (JSON)")).toHaveValue("{}");
   await expectAccessible(page);
   await runNow.getByRole("button", { name: "Queue run" }).click();
-  await expect(page.getByRole("status")).toHaveText("Run queued.");
-  await expect(page).toHaveURL(/\?run=run_/);
-  const detail = page.getByRole("region", { name: "Run detail" });
-  await expect(detail.getByLabel("logs")).toContainText("run run_");
-  await expect(detail.locator('[data-status="succeeded"]')).toBeVisible();
+  await expectToast(page, "Run queued");
+  await expect(page).toHaveURL(/\/runs\/run_\w+$/);
+  const first = page.url();
+  await expect(page.getByLabel("logs", { exact: true })).toContainText("run run_");
+  await expect(page.locator('main [data-status="succeeded"]').first()).toBeVisible();
+  await expectAccessible(page);
 
-  await detail.getByRole("button", { name: "Retry" }).click();
-  await expect(page.getByRole("status")).toHaveText("Retry queued.");
-  await expect(detail.locator('[data-status="succeeded"]')).toBeVisible();
-  await expect(page.getByRole("list", { name: "Run history" }).getByRole("listitem")).toHaveCount(
-    2,
-  );
+  await page.getByRole("button", { name: "Retry" }).click();
+  await expectToast(page, "Retry queued");
+  await expect(page).not.toHaveURL(first);
+  await expect(page.locator('main [data-status="succeeded"]').first()).toBeVisible();
+  await page.goto(`./runs?automation=${id}`);
+  await expect(page.getByRole("table", { name: "Runs" }).locator("[data-run-id]")).toHaveCount(2);
 
-  await automations.getByRole("button", { name: "Delete hello" }).click();
-  await automations.getByRole("button", { name: "Confirm delete hello" }).click();
-  await expect(page.getByRole("status")).toHaveText("Deleted hello.");
-  await expect(automations.getByText("No automations yet")).toBeVisible();
+  await page.goto("./automations");
+  await page.getByRole("button", { name: "More actions for hello" }).click();
+  await page.getByRole("menuitem", { name: "Delete hello" }).click();
+  await expect(page.getByRole("alertdialog")).toContainText("Delete hello?");
+  await expectAccessible(page);
+  await page.getByRole("button", { name: "Confirm delete hello" }).click();
+  await expectToast(page, "Deleted hello");
+  await expect(page.getByText("No automations yet")).toBeVisible();
 });

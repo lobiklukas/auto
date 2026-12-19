@@ -1,5 +1,5 @@
-import "@fontsource-variable/inter";
-import "@fontsource/ibm-plex-mono";
+import "@fontsource-variable/geist";
+import "@fontsource-variable/geist-mono";
 import "./styles.css";
 
 import { DevTools } from "@effect/ui-devtools";

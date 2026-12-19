@@ -1,13 +1,14 @@
 /**
  * The automation form: creates an automation, or edits one (every field is
  * sent, as the form shows the whole automation): its workflow and run policy,
- * env, secret bindings and trigger. It emits `Saved` once the API took it.
+ * env, secret bindings and trigger. It emits `Saved`, with the automation the
+ * API stored, once the API took it.
  */
 import { Effect, Option, Result, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component } from "effect/ui";
 import { Html } from "effect/ui/html";
-import { Alert } from "@/components/ui/alert";
+import { ErrorAlert } from "@/components/feedback";
 import { Button } from "@/components/ui/button";
 import { failureMessage } from "@/lib/results";
 import { AutoClient } from "../../../client/AutoClient.ts";
@@ -49,7 +50,8 @@ export class SaveAutomation extends Command.Service<SaveAutomation>()(
       return ({ id, input }) =>
         (id === null ? client.createAutomation(input) : client.updateAutomation(id, input)).pipe(
           Effect.match({
-            onSuccess: () => AutomationFormMessage.SucceededSaveAutomation(),
+            onSuccess: (automation) =>
+              AutomationFormMessage.SucceededSaveAutomation({ automation }),
             onFailure: (error) =>
               AutomationFormMessage.FailedSaveAutomation({ reason: error.message }),
           }),
@@ -157,7 +159,8 @@ export const AutomationFormNoDeps = Html.component({
               }),
       });
     },
-    SucceededSaveAutomation: ($) => $.emit(AutomationFormEvents.Saved()),
+    SucceededSaveAutomation: ($, { automation }) =>
+      $.emit(AutomationFormEvents.Saved({ automation })),
     FailedSaveAutomation: ($, { reason }) => $.evolve({ submitError: reason }),
   },
   view: (h, model) => {
@@ -176,22 +179,34 @@ export const AutomationFormNoDeps = Html.component({
     return h.form
       .attr("aria-label", title)
       .attr("novalidate", "")
-      .class("flex flex-col gap-4 rounded-xl border border-border bg-card p-5 shadow-card")
+      .class("flex flex-col gap-6")
       .on("submit", AutomationFormMessage.SubmittedAutomationForm())
       .children(
-        h.h2.class("text-lg font-medium").children(title),
         RunSettings(h, view),
         EnvRows(h, view),
         SecretBindings(h, view),
         TriggerFields(h, view),
-        model.submitError !== null && Alert(h).children(model.submitError),
-        h.div
-          .class("flex items-center gap-3")
-          .children(
-            Button(h, { props: { type: "submit", disabled: saving } }).children(
-              saving ? "Saving…" : editing ? "Save automation" : "Create automation",
+        // The submit bar stays in reach while the sections scroll under it.
+        h.div.class("sticky bottom-0 z-10 -mt-2 bg-background pt-2 pb-4 sm:pb-6").children(
+          h.div
+            .class(
+              "flex flex-wrap items-center justify-between gap-x-4 gap-y-3 rounded-lg border border-border bg-card px-5 py-3 sm:px-6",
+            )
+            .children(
+              model.submitError === null
+                ? h.p
+                    .class("min-w-0 text-[13px] text-pretty text-muted-foreground max-sm:sr-only")
+                    .children(
+                      editing
+                        ? "Saving replaces every field. The webhook URL stays the same."
+                        : "Fields marked * are required. The webhook URL appears once it is created.",
+                    )
+                : ErrorAlert(h, "min-w-0 flex-1").children(model.submitError),
+              Button(h, { props: { type: "submit", disabled: saving } })
+                .class("ml-auto max-sm:w-full")
+                .children(saving ? "Saving…" : editing ? "Save automation" : "Create automation"),
             ),
-          ),
+        ),
       );
   },
 });

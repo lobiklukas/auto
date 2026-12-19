@@ -4,14 +4,16 @@
  * the trigger's secret selects. Values are never shown; only names and
  * descriptions are.
  */
-import { describedBy, Description } from "@/lib/fields";
-import { Alert } from "@/components/ui/alert";
-import { inputClass } from "@/components/ui/input";
+import { ErrorAlert } from "@/components/feedback";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
+import { describedBy } from "@/lib/fields";
+import { cn } from "@/lib/utils";
 import type { Secret } from "../../../domain/Secret.ts";
 import { AppRoute } from "../../routes.ts";
 import { bindingInputId } from "./automationFormState.ts";
 import { AutomationFormMessage, type FormView } from "./AutomationFormModel.ts";
-import { type Choice, Group, type H } from "./formFields.ts";
+import { type Choice, FieldHint, type H, Section } from "./formFields.ts";
 
 export type SecretChoice = {
   readonly name: string;
@@ -59,76 +61,101 @@ export const SecretBindings = (h: H, view: FormView) => {
     view.secrets,
     bindings.map((binding) => binding.secret),
   );
-  return Group(
+  return Section(
     h,
-    "Secrets",
-    view.secretsError !== null && Alert(h).children(view.secretsError),
+    {
+      id: "automation-secrets",
+      title: "Secrets",
+      description:
+        "Each checked secret is set in the run's environment, under its own name unless you give another.",
+    },
+    view.secretsError !== null && ErrorAlert(h).children(view.secretsError),
     choices.length === 0
       ? h.p
-          .class("text-sm text-muted-foreground")
+          .class("text-[13px] text-muted-foreground")
           .children(
             "No secrets yet. Create them on the ",
-            h.a.class("underline").attr("href", AppRoute.Secrets.href()).children("Secrets page"),
+            h.a
+              .class("text-foreground underline underline-offset-4")
+              .attr("href", AppRoute.Secrets.href())
+              .children("Secrets page"),
             ".",
           )
-      : h.ul.class("flex flex-col gap-2").children(
-          choices.map((choice) => {
-            const binding = bindings.find((row) => row.secret === choice.name);
-            const checkboxId = `secret-${choice.name}`;
-            const envId = bindingInputId(choice.name);
-            const envError = view.rowErrors.get(envId) ?? null;
-            const hasDescription = choice.description !== "";
-            return h.li
-              .key(choice.name)
-              .class("grid items-start gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]")
-              .children(
-                h.div.class("flex min-w-0 items-start gap-2").children(
-                  h.input
-                    .id(checkboxId)
-                    .attr("type", "checkbox")
-                    .class("mt-0.5 size-4 accent-primary")
-                    .attr(
-                      "aria-describedby",
-                      hasDescription ? `${checkboxId}-description` : undefined,
-                    )
-                    .checked(binding !== undefined)
-                    .on("change", ({ checked }) =>
-                      AutomationFormMessage.ToggledSecret({
-                        secret: choice.name,
-                        selected: checked,
-                      }),
+      : h.ul
+          .class("divide-y divide-border overflow-hidden rounded-md border border-border")
+          .children(
+            choices.map((choice) => {
+              const binding = bindings.find((row) => row.secret === choice.name);
+              const checkboxId = `secret-${choice.name}`;
+              const envId = bindingInputId(choice.name);
+              const envError = view.rowErrors.get(envId) ?? null;
+              const hasDescription = choice.description !== "";
+              return h.li
+                .key(choice.name)
+                .class(
+                  "grid min-h-12 items-center gap-x-4 gap-y-2 px-4 py-2.5 sm:grid-cols-[minmax(0,1fr)_minmax(0,15rem)]",
+                )
+                .children(
+                  h.div.class("flex min-w-0 items-start gap-3").children(
+                    Checkbox(h, {
+                      key: checkboxId,
+                      class: "mt-0.5",
+                      props: { checked: binding !== undefined, id: checkboxId },
+                      attrs: {
+                        "aria-describedby": hasDescription
+                          ? `${checkboxId}-description`
+                          : undefined,
+                      },
+                      onEmit: {
+                        Toggled: ({ checked }) =>
+                          AutomationFormMessage.ToggledSecret({
+                            secret: choice.name,
+                            selected: checked,
+                          }),
+                      },
+                    }),
+                    h.div.class("flex min-w-0 flex-col gap-0.5").children(
+                      h.label
+                        .attr("for", checkboxId)
+                        .class("cursor-pointer truncate font-mono text-[13px] text-foreground")
+                        .children(choice.name),
+                      hasDescription &&
+                        h.p
+                          .id(`${checkboxId}-description`)
+                          .class(
+                            cn(
+                              "text-[13px]",
+                              choice.missing ? "text-destructive" : "text-muted-foreground",
+                            ),
+                          )
+                          .children(choice.description),
                     ),
-                  h.div.class("min-w-0 text-sm").children(
-                    h.label.attr("for", checkboxId).class("font-mono").children(choice.name),
-                    hasDescription &&
-                      h.p
-                        .id(`${checkboxId}-description`)
-                        .class(
-                          choice.missing
-                            ? "text-xs text-destructive"
-                            : "text-xs text-muted-foreground",
-                        )
-                        .children(choice.description),
                   ),
-                ),
-                binding !== undefined &&
-                  h.div.class("flex flex-col gap-1").children(
-                    h.input
-                      .id(envId)
-                      .class(inputClass)
-                      .attrs({
-                        "aria-label": `Env name for ${choice.name}`,
-                        placeholder: choice.name,
-                        ...describedBy(envId, envError),
-                      })
-                      .value(binding.env)
-                      .on("input", ({ value }) =>
-                        AutomationFormMessage.UpdatedBindingEnv({ secret: choice.name, value }),
+                  binding !== undefined &&
+                    h.div.class("flex min-w-0 flex-col gap-1 max-sm:pl-7").children(
+                      h.div.class("flex min-w-0 items-center gap-2").children(
+                        h.span
+                          .attr("aria-hidden", "true")
+                          .class("shrink-0 font-mono text-xs text-muted-foreground")
+                          .children("as"),
+                        Input(h, {
+                          props: { value: binding.env },
+                          onUpdate: ({ value }) =>
+                            AutomationFormMessage.UpdatedBindingEnv({ secret: choice.name, value }),
+                          class: "h-8 font-mono text-[13px] md:text-[13px]",
+                        }).attrs({
+                          id: envId,
+                          "aria-label": `Env name for ${choice.name}`,
+                          placeholder: choice.name,
+                          spellcheck: "false",
+                          autocomplete: "off",
+                          ...describedBy(envId, envError),
+                        }),
                       ),
-                    Description(h, envId, envError, undefined),
-                  ),
-              );
-          }),
-        ),
+                      FieldHint(h, envId, envError, undefined),
+                    ),
+                );
+            }),
+          ),
   );
 };
