@@ -3,9 +3,10 @@
  * run. Tagged on `kind`; secrets are referenced by name.
  */
 import { Effect, Schema } from "effect";
+import { ScheduleTrigger } from "./Schedule.ts";
 import { SecretName } from "./Secret.ts";
 
-export const TriggerKind = Schema.Literals(["http", "sentry"]);
+export const TriggerKind = Schema.Literals(["http", "sentry", "schedule"]);
 export type TriggerKind = typeof TriggerKind.Type;
 
 /** The header an `http` hook's token may come in, instead of `?token=`. */
@@ -87,7 +88,7 @@ export const SentryEvent = Schema.Struct({
 });
 export type SentryEvent = typeof SentryEvent.Type;
 
-export const Trigger = Schema.Union([HttpTrigger, SentryTrigger]);
+export const Trigger = Schema.Union([HttpTrigger, SentryTrigger, ScheduleTrigger]);
 export type Trigger = typeof Trigger.Type;
 
 export const DEFAULT_TRIGGER: Trigger = { kind: "http" };
@@ -99,5 +100,7 @@ export const triggerSecretNames = (trigger: Trigger): ReadonlyArray<SecretName> 
       return trigger.tokenSecret === undefined ? [] : [trigger.tokenSecret];
     case "sentry":
       return [trigger.clientSecret, trigger.authToken];
+    case "schedule":
+      return [];
   }
 };

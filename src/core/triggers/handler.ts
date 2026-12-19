@@ -12,6 +12,7 @@ import type {
   HookRejected,
   TriggerFailed,
 } from "../../domain/Delivery.ts";
+import type { ScheduleTrigger } from "../../domain/Schedule.ts";
 import type { HttpTrigger, SentryTrigger } from "../../domain/Trigger.ts";
 
 export type HookRequest = {
@@ -45,6 +46,7 @@ export type TriggerHandler<T> = {
 export type TriggerHandlersShape = {
   readonly http: TriggerHandler<HttpTrigger>;
   readonly sentry: TriggerHandler<SentryTrigger>;
+  readonly schedule: TriggerHandler<ScheduleTrigger>;
 };
 
 export class TriggerHandlers extends Context.Service<TriggerHandlers, TriggerHandlersShape>()(
@@ -60,7 +62,8 @@ export type AutomationTrigger = {
   readonly evaluate: (delivery: Delivery) => Effect.Effect<Evaluation, TriggerFailed>;
 };
 
-const applied = <T extends Automation["trigger"]>(
+/** A trigger handler with this automation and trigger applied. */
+export const appliedTrigger = <T extends Automation["trigger"]>(
   handler: TriggerHandler<T>,
   automation: Automation,
   trigger: T,
@@ -79,8 +82,10 @@ export const triggerOf = (
   const trigger = automation.trigger;
   switch (trigger.kind) {
     case "http":
-      return applied(handlers.http, automation, trigger);
+      return appliedTrigger(handlers.http, automation, trigger);
     case "sentry":
-      return applied(handlers.sentry, automation, trigger);
+      return appliedTrigger(handlers.sentry, automation, trigger);
+    case "schedule":
+      return appliedTrigger(handlers.schedule, automation, trigger);
   }
 };

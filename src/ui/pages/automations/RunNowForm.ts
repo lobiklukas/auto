@@ -57,6 +57,12 @@ export class RunAutomation extends Command.Service<RunAutomation>()("auto/RunAut
 
 const JsonText = Schema.fromJsonString(Schema.Unknown);
 
+const DEDUPE_PLACEHOLDER = {
+  http: "",
+  sentry: "sentry:<issue id>",
+  schedule: "schedule:<scheduledFor>",
+} as const satisfies Record<Automation["trigger"]["kind"], string>;
+
 /** The manual run the form describes, or what is wrong with it. */
 export const manualRunOf = (
   eventText: string,
@@ -142,7 +148,7 @@ export const RunNowFormNoDeps = Html.component({
               id: keyId,
               spellcheck: "false",
               autocomplete: "off",
-              placeholder: automation.trigger.kind === "sentry" ? "sentry:<issue id>" : "",
+              placeholder: DEDUPE_PLACEHOLDER[automation.trigger.kind],
               "aria-describedby": fieldDescriptionId(keyId),
             }),
             FieldDescription(h)

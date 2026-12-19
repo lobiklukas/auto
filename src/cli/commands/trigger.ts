@@ -55,6 +55,10 @@ export const hookHeaders = Effect.fn("cli.hookHeaders")(function* (
     }
     case "sentry":
       return yield* sentryHeaders(secret, body);
+    case "schedule":
+      return yield* new InvalidInput({
+        message: `${automation.name} runs on a schedule, not a hook; drop --secret-env`,
+      });
   }
 });
 

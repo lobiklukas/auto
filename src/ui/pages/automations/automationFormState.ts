@@ -6,7 +6,7 @@
  * (bindings against existing secrets, env name clashes) comes back as its
  * error. `formOf` then `automationInputOf` gives back the same automation.
  */
-import { Option, Result, Schema } from "effect";
+import { DateTime, Option, Result, Schema } from "effect";
 import { Validation } from "effect/ui";
 import {
   AutoDir,
@@ -27,6 +27,7 @@ import {
   RepoLocation,
 } from "../../../domain/Automation.ts";
 import { DEFAULT_NOTIFY_ON, NotifyOn } from "../../../domain/Notification.ts";
+import { CronExpression, parseCron, scheduleFires, Timezone } from "../../../domain/Schedule.ts";
 import {
   MinEvents,
   SentryBaseUrl,
@@ -61,18 +62,24 @@ export const FormField = Schema.Literals([
   "projects",
   "environments",
   "minEvents",
+  "cron",
+  "timezone",
 ]);
 export type FormField = typeof FormField.Type;
 
 type TriggerChoice = { readonly trigger: string };
 
 const isSentry = (values: TriggerChoice): boolean => values.trigger === "sentry";
+const isSchedule = (values: TriggerChoice): boolean => values.trigger === "schedule";
 
-/** A rule of a Sentry field, which an http trigger leaves alone. */
-const whenSentry = ([holds, message]: Validation.Rule<string>): Validation.Rule<
-  string,
-  TriggerChoice
-> => [(value, values) => !isSentry(values) || holds(value, values), message];
+/** A rule of a trigger kind's field, which the other trigger kinds leave alone. */
+const whenTrigger = (
+  kind: string,
+  [holds, message]: Validation.Rule<string>,
+): Validation.Rule<string, TriggerChoice> => [
+  (value, values) => values.trigger !== kind || holds(value, values),
+  message,
+];
 
 export const AutomationValidation = Validation.make({
   name: {
@@ -109,13 +116,35 @@ export const AutomationValidation = Validation.make({
   authToken: { required: (values: TriggerChoice) => isSentry(values) && "Choose the API token" },
   baseUrl: {
     rules: [
-      whenSentry(Rule.fromSchema(SentryBaseUrl, "Use an http(s) URL, e.g. https://sentry.io")),
+      whenTrigger(
+        "sentry",
+        Rule.fromSchema(SentryBaseUrl, "Use an http(s) URL, e.g. https://sentry.io"),
+      ),
     ],
   },
   projects: { rules: [] },
   environments: { rules: [] },
   minEvents: {
-    rules: [whenSentry(Rule.fromSchema(MinEventsText, "Use a whole number of 1 or more"))],
+    rules: [
+      whenTrigger("sentry", Rule.fromSchema(MinEventsText, "Use a whole number of 1 or more")),
+    ],
+  },
+  cron: {
+    required: (values: TriggerChoice) => isSchedule(values) && "Cron expression is required",
+    rules: [
+      whenTrigger(
+        "schedule",
+        Rule.fromSchema(CronExpression, "Use a cron expression, e.g. 0 3 * * *"),
+      ),
+    ],
+  },
+  timezone: {
+    rules: [
+      whenTrigger(
+        "schedule",
+        Rule.fromSchema(Timezone, "Use an IANA timezone, e.g. UTC or Europe/Berlin"),
+      ),
+    ],
   },
 } satisfies Record<FormField, unknown>);
 
@@ -181,6 +210,8 @@ const emptyValues: AutomationFormValues = {
   projects: "",
   environments: "",
   minEvents: "",
+  cron: "",
+  timezone: "",
 };
 
 export const emptyForm = (): AutomationFormState => AutomationValidation.init(emptyValues);
@@ -233,6 +264,8 @@ export const formOf = (
       projects: joined(filters?.projects),
       environments: joined(filters?.environments),
       minEvents: filters?.minEvents === undefined ? "" : String(filters.minEvents),
+      cron: trigger.kind === "schedule" ? trigger.cron : "",
+      timezone: trigger.kind === "schedule" ? (trigger.timezone ?? "") : "",
     }),
     rows: {
       enabled: automation.enabled,
@@ -257,6 +290,17 @@ export const formOf = (
     },
   };
 };
+
+/** The next `count` fire times of the schedule the fields describe, or why it is invalid. */
+export const schedulePreview = (
+  values: Pick<AutomationFormValues, "cron" | "timezone">,
+  from: DateTime.DateTime.Input,
+  count = 3,
+): Result.Result<ReadonlyArray<string>, string> =>
+  Result.match(parseCron(values.cron, values.timezone), {
+    onFailure: (message) => Result.fail(`Invalid schedule: ${message}`),
+    onSuccess: (cron) => Result.succeed(scheduleFires(cron, from, count)),
+  });
 
 /** Comma- or newline-separated entries, trimmed, blanks dropped. */
 export const splitList = (text: string): ReadonlyArray<string> =>
@@ -315,6 +359,12 @@ export const rowErrors = (values: AutomationFormValues, rows: FormRows): RowErro
 /** A number typed in a text field: its `Validation` rule checked that it decodes. */
 const typedNumber = (text: string): number => Number(text.trim());
 
+const scheduleTriggerOf = (values: AutomationFormValues) => ({
+  kind: "schedule" as const,
+  cron: values.cron,
+  ...(values.timezone.trim() === "" ? {} : { timezone: values.timezone }),
+});
+
 const sentryTriggerOf = (
   values: AutomationFormValues,
   rows: FormRows,
@@ -361,7 +411,12 @@ export const automationInputOf = (
     ),
     trigger: isSentry(values)
       ? sentryTriggerOf(values, rows)
-      : { kind: "http", ...(values.tokenSecret === "" ? {} : { tokenSecret: values.tokenSecret }) },
+      : isSchedule(values)
+        ? scheduleTriggerOf(values)
+        : {
+            kind: "http",
+            ...(values.tokenSecret === "" ? {} : { tokenSecret: values.tokenSecret }),
+          },
     notify: values.notifySecret === "" ? null : { secret: values.notifySecret, on: rows.notifyOn },
     concurrency: typedNumber(values.concurrency),
     maxAttempts: typedNumber(values.maxAttempts),

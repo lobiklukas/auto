@@ -48,7 +48,9 @@ export const memoryAutomationStore: Layer.Layer<AutomationStore, never, MemoryTa
                 runs.set(run.id, cancelled);
               }
             }
-            return [true, { ...current, automations, runs }];
+            const schedule = new Map(current.schedule);
+            schedule.delete(id);
+            return [true, { ...current, automations, runs, schedule }];
           }),
       });
     }),

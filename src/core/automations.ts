@@ -12,6 +12,7 @@ import {
   InvalidAutomation,
 } from "../domain/Automation.ts";
 import type { AutomationId } from "../domain/Ids.ts";
+import { DEFAULT_SCHEDULE_TIMEZONE, type ScheduleStorageError } from "../domain/Schedule.ts";
 import type { SecretStorageError } from "../domain/Secret.ts";
 import {
   type AutomationFields,
@@ -21,7 +22,7 @@ import {
 } from "./automationRules.ts";
 import { mintAutomationId } from "./ids.ts";
 import { automationSecretNames } from "./secrets.ts";
-import { AutomationStore, SecretStore } from "./stores.ts";
+import { AutomationStore, ScheduleStore, SecretStore } from "./stores.ts";
 import { nowIso } from "./time.ts";
 
 type WriteError = InvalidAutomation | AutomationStorageError | SecretStorageError;
@@ -35,7 +36,7 @@ export type AutomationsShape = {
   readonly patch: (
     id: AutomationId,
     patch: AutomationPatch,
-  ) => Effect.Effect<Automation, AutomationNotFound | WriteError>;
+  ) => Effect.Effect<Automation, AutomationNotFound | WriteError | ScheduleStorageError>;
   /** Removes the automation and cancels its queued runs; running ones finish. */
   readonly remove: (
     id: AutomationId,
@@ -46,9 +47,19 @@ export class Automations extends Context.Service<Automations, AutomationsShape>(
   "auto/Automations",
 ) {}
 
+/** A schedule edit (including switching to a schedule) must not fire a slot before the edit. */
+const scheduleChanged = (current: Automation["trigger"], next: Automation["trigger"]): boolean =>
+  next.kind === "schedule" &&
+  !(
+    current.kind === "schedule" &&
+    current.cron === next.cron &&
+    (current.timezone ?? DEFAULT_SCHEDULE_TIMEZONE) === (next.timezone ?? DEFAULT_SCHEDULE_TIMEZONE)
+  );
+
 const make = Effect.gen(function* () {
   const store = yield* AutomationStore;
   const secrets = yield* SecretStore;
+  const schedules = yield* ScheduleStore;
 
   const validate = Effect.fn("Automations.validate")(function* (fields: AutomationFields) {
     const checked = validateFields(fields);
@@ -94,7 +105,11 @@ const make = Effect.gen(function* () {
   ) {
     const current = yield* get(id);
     const fields = yield* validate(fieldsWithPatch(current, change));
-    const updated: Automation = { ...current, ...fields, updatedAt: yield* nowIso };
+    const now = yield* nowIso;
+    if (scheduleChanged(current.trigger, fields.trigger)) {
+      yield* schedules.claimSlot({ automationId: id, slot: now });
+    }
+    const updated: Automation = { ...current, ...fields, updatedAt: now };
     // A delete can land between the read and the write.
     const found = yield* store.update(updated);
     if (!found) return yield* new AutomationNotFound({ id });

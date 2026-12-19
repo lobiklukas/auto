@@ -1,15 +1,17 @@
 import { describe, expect, it } from "@effect/vitest";
-import { Result } from "effect";
+import { Option, Result } from "effect";
 import type { Automation } from "../../../domain/Automation.ts";
 import { testAutomation } from "../../../domain/testing.ts";
 import type { SentryFilters } from "../../../domain/Trigger.ts";
 import {
+  AutomationValidation,
   automationInputOf,
   emptyForm,
   emptyRows,
   type FormRows,
   formOf,
   rowErrors,
+  schedulePreview,
   splitList,
 } from "./automationFormState.ts";
 
@@ -49,6 +51,10 @@ describe("automationFormState", () => {
       // Set but empty: each matches nothing, and must not come back as "any".
       sentryAutomation({ projects: [], environments: [], levels: [], tags: { branch: [] } }),
       sentryAutomation({ on: [] }),
+      testAutomation({
+        trigger: { kind: "schedule", cron: "0 3 * * *", timezone: "Europe/Berlin" },
+      }),
+      testAutomation({ trigger: { kind: "schedule", cron: "15 4 * * 1" } }),
     ];
     for (const automation of automations) {
       expect(roundTrip(automation)).toEqual(Result.succeed(fieldsOf(automation)));
@@ -74,6 +80,66 @@ describe("automationFormState", () => {
     if (noOutcomes._tag === "Failure") {
       expect(noOutcomes.failure).toMatch(/^notify on must list at least one outcome/);
     }
+  });
+
+  it("round-trips a schedule trigger and clears its fields when another kind is chosen", () => {
+    const scheduled = testAutomation({
+      trigger: { kind: "schedule", cron: "0 3 * * *", timezone: "Europe/Berlin" },
+    });
+    const { form, rows } = formOf(scheduled);
+    expect([form.values.cron, form.values.timezone]).toEqual(["0 3 * * *", "Europe/Berlin"]);
+    expect(automationInputOf({ ...form.values, trigger: "http" }, rows)).toEqual(
+      Result.succeed({ ...fieldsOf(scheduled), trigger: { kind: "http" } }),
+    );
+    const blankTimezone = automationInputOf({ ...form.values, timezone: "  " }, rows);
+    expect(blankTimezone).toEqual(
+      Result.succeed({
+        ...fieldsOf(scheduled),
+        trigger: { kind: "schedule", cron: "0 3 * * *" },
+      }),
+    );
+  });
+
+  it("validates cron and timezone only while the schedule trigger is selected", () => {
+    const schedule = { ...emptyForm().values, name: "n", repo: "r", trigger: "schedule" };
+    const missing = AutomationValidation.validate(
+      AutomationValidation.submit(AutomationValidation.init(schedule)),
+    );
+    expect(missing.fields.cron).toMatchObject({
+      _tag: "Invalid",
+      errors: ["Cron expression is required"],
+    });
+    const invalid = AutomationValidation.validate(
+      AutomationValidation.submit(
+        AutomationValidation.init({ ...schedule, cron: "bad", timezone: "Nope/Nope" }),
+      ),
+    );
+    expect(invalid.fields.cron).toMatchObject({ _tag: "Invalid" });
+    expect(invalid.fields.timezone).toMatchObject({ _tag: "Invalid" });
+
+    const http = AutomationValidation.validate(
+      AutomationValidation.init({
+        ...schedule,
+        trigger: "http",
+        cron: "bad",
+        timezone: "Nope/Nope",
+      }),
+    );
+    expect(Option.isSome(http.value)).toBe(true);
+  });
+
+  it("previews the next fires of the schedule fields, or why they are invalid", () => {
+    const from = "2026-01-01T00:00:00.000Z";
+    expect(schedulePreview({ cron: "0 3 * * *", timezone: "" }, from, 3)).toEqual(
+      Result.succeed([
+        "2026-01-01T03:00:00.000Z",
+        "2026-01-02T03:00:00.000Z",
+        "2026-01-03T03:00:00.000Z",
+      ]),
+    );
+    expect(schedulePreview({ cron: "bad", timezone: "" }, from)).toEqual(
+      Result.fail("Invalid schedule: Invalid number of segments in cron expression"),
+    );
   });
 
   it("leaves a list filter out until it is set, whatever its text holds", () => {

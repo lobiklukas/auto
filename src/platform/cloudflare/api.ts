@@ -11,6 +11,7 @@ import { apiRoutes } from "../../api.ts";
 import { coreLive } from "../../core/app.ts";
 import { Background } from "../../core/background.ts";
 import { fetchNotificationSender } from "../../core/notificationSender.ts";
+import { Scheduler } from "../../core/scheduler.ts";
 import { fetchSentryApi } from "../../core/sentryApi.ts";
 import { ServerConfig, serverConfigLayer, warnAboutServerConfig } from "../serverConfig.ts";
 import { Database } from "./database.ts";
@@ -62,8 +63,25 @@ export default class Api extends Cloudflare.Worker<Api>()(
       Exit.isSuccess(exit) ? Duration.infinity : Duration.zero,
     );
     const handler = yield* HttpRouter.toHttpEffect(apiRoutes);
+    // Cloudflare Cron Triggers fire every minute; each tick claims at most one
+    // due slot per automation. Failures are logged, never retried by Cloudflare.
+    yield* Cloudflare.Workers.cron("* * * * *", () =>
+      built.pipe(
+        Effect.flatMap((context) =>
+          Effect.flatMap(Scheduler, (scheduler) => scheduler.tick()).pipe(
+            Effect.provideContext(context),
+            Effect.catchCause((cause) => Effect.logError("scheduled tick failed", cause)),
+          ),
+        ),
+        Effect.asVoid,
+      ),
+    );
     return {
       fetch: built.pipe(Effect.flatMap((context) => handler.pipe(Effect.provideContext(context)))),
     };
-  }).pipe(Effect.provide(Cloudflare.D1.QueryDatabaseBinding)),
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(Cloudflare.D1.QueryDatabaseBinding, Cloudflare.Workers.CronEventSourceLive),
+    ),
+  ),
 ) {}

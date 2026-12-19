@@ -14,6 +14,7 @@ import { NotifierLive } from "./notifier.ts";
 import type { NotificationSender } from "./notificationSender.ts";
 import { type RunQueueConfig, RunQueueLive } from "./runQueue.ts";
 import { RunsLive } from "./runs.ts";
+import { SchedulerLive } from "./scheduler.ts";
 import type { SentryApi } from "./sentryApi.ts";
 import type { SecretCipher } from "./secretCipher.ts";
 import { SecretsLive } from "./secrets.ts";
@@ -30,11 +31,13 @@ export type Infrastructure =
 
 const withRuns = RunsLive.pipe(Layer.provideMerge(Layer.mergeAll(AutomationsLive, SecretsLive)));
 
-/** Automations, Secrets, Runs, RunQueue, Deliveries, Notifier and Notifications over any infrastructure. */
-export const coreLive = Layer.mergeAll(
+const baseCore = Layer.mergeAll(
   RunQueueLive.pipe(Layer.provideMerge(NotifierLive)),
   DeliveriesLive,
   NotificationsLive,
 ).pipe(Layer.provide(TriggerHandlersLive), Layer.provideMerge(withRuns));
+
+/** Automations, Secrets, Runs, RunQueue, Deliveries, Notifier, Notifications and Scheduler over any infrastructure. */
+export const coreLive = SchedulerLive.pipe(Layer.provideMerge(baseCore));
 
 export type CoreServices = Layer.Success<typeof coreLive>;

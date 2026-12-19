@@ -11,6 +11,7 @@ import { AutomationStore, DeliveryStore } from "./stores.ts";
 import { testCore } from "./testing.ts";
 import { Evaluation, type HookRequest, TriggerHandlers } from "./triggers/handler.ts";
 import { TriggerHandlersLive } from "./triggers/index.ts";
+import { makeScheduleTriggerHandler } from "./triggers/schedule.ts";
 import { makeSentryTriggerHandler } from "./triggers/sentry.ts";
 
 const request = (overrides: Partial<HookRequest> = {}): HookRequest => ({
@@ -42,6 +43,7 @@ const deletingDeliveries = Layer.fresh(DeliveriesLive).pipe(
                 ),
           },
           sentry: yield* makeSentryTriggerHandler,
+          schedule: yield* makeScheduleTriggerHandler,
         });
       }),
     ),
@@ -159,6 +161,28 @@ describe("Deliveries", () => {
       const byHeader = yield* receive(request({ headers: { "x-auto-token": "letmein" } }));
       expect(byHeader.run).not.toBeNull();
       expect((yield* secrets.get(secret.id)).lastUsedAt).not.toBeNull();
+    }).pipe(Effect.provide(testCore())),
+  );
+
+  it.effect("refuses a hook for a schedule automation and records it rejected", () =>
+    Effect.gen(function* () {
+      const { automation, deliveries, receive } = yield* setup({
+        trigger: { kind: "schedule", cron: "0 3 * * *" },
+      });
+      const error = yield* Effect.flip(receive());
+      expect(error).toMatchObject({
+        _tag: "HookRejected",
+        message: "this automation runs on a schedule, not a hook",
+      });
+      const [rejected] = yield* deliveries.list({ automationId: automation.id, limit: 5 });
+      expect(rejected).toMatchObject({
+        source: "schedule",
+        status: "rejected",
+        body: null,
+        runId: null,
+      });
+      expect(rejected?.reason).toContain("this automation runs on a schedule, not a hook");
+      expect(yield* (yield* Runs).list({})).toEqual([]);
     }).pipe(Effect.provide(testCore())),
   );
 

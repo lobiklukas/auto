@@ -2,7 +2,7 @@
  * The self-hosted server: the portable routes from `src/api.ts` for `/api/*`
  * and `/hooks/*`, the built UI (with the SPA fallback) for every other path,
  * the D1 stores over a SQLite file migrated at boot, background work as
- * fibers in the server's scope, and a lease-expiry timer. It needs an
+ * fibers in the server's scope, a lease-expiry timer and the schedule ticker. It needs an
  * `HttpServer` and its platform services: Bun's in `main.ts`, Node's in tests.
  */
 import { Effect, FileSystem, Layer, Option, Path, PlatformError } from "effect";
@@ -20,6 +20,7 @@ import { coreLive } from "../../core/app.ts";
 import { scopedBackground } from "../../core/background.ts";
 import { expireLeasesPeriodically } from "../../core/leaseExpiry.ts";
 import { fetchNotificationSender } from "../../core/notificationSender.ts";
+import { runScheduleTicker } from "../../core/scheduler.ts";
 import { fetchSentryApi } from "../../core/sentryApi.ts";
 import { isApiRequestPath, PATTERNS } from "../../routes.ts";
 import { d1Stores } from "../d1/index.ts";
@@ -139,8 +140,9 @@ export const selfHostedServer = (
     ),
   ).pipe(HttpServer.withLogAddress);
   const leaseExpiry = Layer.effectDiscard(Effect.forkScoped(expireLeasesPeriodically));
+  const scheduleTicker = Layer.effectDiscard(Effect.forkScoped(runScheduleTicker));
   const warnings = Layer.effectDiscard(warnAboutServerConfig(config.server));
-  return Layer.mergeAll(http, leaseExpiry, warnings).pipe(
+  return Layer.mergeAll(http, leaseExpiry, scheduleTicker, warnings).pipe(
     Layer.provide(selfHostedServices(config)),
   );
 };

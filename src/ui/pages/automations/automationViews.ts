@@ -36,6 +36,7 @@ import { Icon } from "@/lib/icon";
 import {
   BinIcon,
   BoltIcon,
+  ClockIcon,
   CopyIcon,
   InboxIcon,
   LockIcon,
@@ -50,29 +51,35 @@ import type { Run } from "../../../domain/Run.ts";
 import { AppRoute } from "../../routes.ts";
 import { RunNowForm } from "./RunNowForm.ts";
 
-/** "HTTP", "HTTP · token" or "Sentry". */
-export const triggerLabel = (automation: Automation): string =>
-  automation.trigger.kind === "sentry"
-    ? "Sentry"
-    : automation.trigger.tokenSecret === undefined
-      ? "HTTP"
-      : "HTTP · token";
+/** "HTTP", "HTTP · token", "Sentry" or "Schedule". */
+export const triggerLabel = (automation: Automation): string => {
+  const { trigger } = automation;
+  switch (trigger.kind) {
+    case "sentry":
+      return "Sentry";
+    case "schedule":
+      return "Schedule";
+    case "http":
+      return trigger.tokenSecret === undefined ? "HTTP" : "HTTP · token";
+  }
+};
+
+const triggerIcon = (trigger: Automation["trigger"]) => {
+  switch (trigger.kind) {
+    case "sentry":
+      return BoltIcon;
+    case "schedule":
+      return ClockIcon;
+    case "http":
+      return trigger.tokenSecret === undefined ? WebhookIcon : LockIcon;
+  }
+};
 
 /** The trigger as a chip, with `data-trigger` holding its kind. */
 export const TriggerBadge = <M>(h: Html.H<M>, automation: Automation) =>
   Badge(h, { variant: "outline", class: "gap-1 rounded-md font-normal text-muted-foreground" })
     .attr("data-trigger", automation.trigger.kind)
-    .children(
-      Icon(
-        h,
-        automation.trigger.kind === "sentry"
-          ? BoltIcon
-          : automation.trigger.tokenSecret === undefined
-            ? WebhookIcon
-            : LockIcon,
-      ),
-      triggerLabel(automation),
-    );
+    .children(Icon(h, triggerIcon(automation.trigger)), triggerLabel(automation));
 
 export const DisabledBadge = <M>(h: Html.H<M>) =>
   Badge(h, { variant: "secondary", class: "rounded-md font-normal text-muted-foreground" })
@@ -129,7 +136,10 @@ export const AutomationActionsMenu = <M>(
 ) => {
   const { automation, messages } = options;
   const edit = options.edit !== false;
-  const items = edit ? menuItems : menuItems.filter((item) => item.value !== "edit");
+  const hasHook = automation.trigger.kind !== "schedule";
+  const items = menuItems.filter(
+    (item) => (edit || item.value !== "edit") && (hasHook || item.value !== "copy-hook-url"),
+  );
   return DropdownMenu(h, {
     key: automation.id,
     props: { open: options.open, items, align: "end", sideOffset: 4 },
@@ -156,9 +166,10 @@ export const AutomationActionsMenu = <M>(
           .attrs({ "aria-label": `More actions for ${automation.name}`, title: "More actions" })
           .children(Icon(h, MoreHorizontalIcon)),
         DropdownMenuContent(h, menu, { class: "w-52" }).children(
-          DropdownMenuItem(h, menu, { value: "copy-hook-url" })
-            .attr("aria-label", `Copy webhook URL of ${automation.name}`)
-            .children(Icon(h, CopyIcon), "Copy webhook URL"),
+          hasHook &&
+            DropdownMenuItem(h, menu, { value: "copy-hook-url" })
+              .attr("aria-label", `Copy webhook URL of ${automation.name}`)
+              .children(Icon(h, CopyIcon), "Copy webhook URL"),
           edit &&
             DropdownMenuLinkItem(h, menu, { value: "edit" })
               .attrs({

@@ -24,14 +24,16 @@ import {
   type ManualRunInput,
   TriggerFailed,
 } from "../domain/Delivery.ts";
-import type { AutomationId, DeliveryId } from "../domain/Ids.ts";
+import type { AutomationId, DeliveryId, Timestamp } from "../domain/Ids.ts";
 import type { RunStorageError } from "../domain/Run.ts";
+import { type ScheduleTrigger, scheduleEvent } from "../domain/Schedule.ts";
 import { Background } from "./background.ts";
 import { mintDeliveryId } from "./ids.ts";
 import { Runs } from "./runs.ts";
 import { AutomationStore, DeliveryStore } from "./stores.ts";
 import { nowIso } from "./time.ts";
 import {
+  appliedTrigger,
   type AutomationTrigger,
   Evaluation,
   type HookRequest,
@@ -62,6 +64,16 @@ export type DeliveriesShape = {
     automationId: AutomationId,
     input: ManualRunInput,
   ) => Effect.Effect<HookResponse, AutomationNotFound | StorageError>;
+  /**
+   * Records a due schedule slot as a `schedule` delivery and queues its run,
+   * with the slot's `ScheduleEvent` and dedupe key `schedule:<scheduledFor>`.
+   * A disabled automation's delivery is recorded `ignored`.
+   */
+  readonly recordScheduled: (input: {
+    readonly automation: Automation;
+    readonly trigger: ScheduleTrigger;
+    readonly scheduledFor: Timestamp;
+  }) => Effect.Effect<HookResponse, DeliveryStorageError | RunStorageError>;
   readonly list: (
     input: DeliveryListInput,
   ) => Effect.Effect<ReadonlyArray<Delivery>, DeliveryStorageError>;
@@ -291,6 +303,21 @@ const make = Effect.gen(function* () {
     return yield* accept(automation, manualTrigger, pending);
   });
 
+  const recordScheduled = Effect.fn("Deliveries.recordScheduled")(function* (input: {
+    readonly automation: Automation;
+    readonly trigger: ScheduleTrigger;
+    readonly scheduledFor: Timestamp;
+  }) {
+    const trigger = appliedTrigger(handlers.schedule, input.automation, input.trigger);
+    const event = scheduleEvent(input.trigger, input.scheduledFor);
+    const pending = yield* pendingDelivery(input.automation, trigger, {
+      headers: {},
+      body: event,
+      dedupeKey: `schedule:${input.scheduledFor}`,
+    });
+    return yield* accept(input.automation, trigger, pending);
+  });
+
   const list = Effect.fn("Deliveries.list")(function* (input: DeliveryListInput) {
     return yield* store.list({
       automationId: input.automationId,
@@ -324,7 +351,7 @@ const make = Effect.gen(function* () {
     return result.delivery;
   });
 
-  return Deliveries.of({ receive, runManually, list, get, replay });
+  return Deliveries.of({ receive, runManually, recordScheduled, list, get, replay });
 });
 
 export const DeliveriesLive = Layer.effect(Deliveries, make);

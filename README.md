@@ -206,6 +206,33 @@ To set it up (the CLI way is in [`.pi/skills/auto/SKILL.md`](.pi/skills/auto/SKI
 The run's `AUTO_EVENT` is `{ source: "sentry", issueId, shortId, project, url, environment, release,
 tags, title, culprit, level }`.
 
+## Schedule trigger
+
+An automation with a `schedule` trigger runs on a cron schedule. Its trigger is
+`{ kind: "schedule", cron: "0 3 * * *", timezone?: "Europe/Berlin" }`: `cron` is a 5-field
+(minute hour day month weekday) or 6-field (with seconds) cron expression, and `timezone` is an optional IANA
+timezone (default `UTC`). The UI's **New automation** form has a **Schedule (cron)** tile with both fields and a
+live **Next runs** preview of the next three fire times; an invalid expression or timezone shows the parser's
+message instead. `auto automations get` prints the trigger as `schedule (<cron>, <timezone>)`.
+
+- **One slot per tick.** Every 15 seconds on the self-hosted server (and every minute from a Cloudflare Cron
+  Trigger; or `POST /api/schedule/tick` by hand) the scheduler claims each automation's latest due slot at or
+  before now. A server that was down catches up with one late run for the latest missed slot, never a storm.
+  Slots at or before the automation's `createdAt` (or the last edit of its schedule trigger) are skipped, so a
+  new or edited automation does not fire for a moment before it existed.
+- **Atomic claim.** The latest claimed slot is kept in `schedule_state`; a slot is claimed with one
+  compare-and-advance statement, so two tickers never double-fire. A crash between claiming and recording the
+  delivery loses that slot (at-most-once, never retried).
+- **Deliveries and events.** Each claimed slot records a `schedule` delivery (`body`/`event` the
+  `ScheduleEvent`, dedupe key `schedule:<scheduledFor>`) and queues a run through the automation's `dedupe`
+  policy. A disabled automation records an `ignored` delivery (`automation is disabled`), no run, and still
+  advances its slot. The run's `AUTO_EVENT` is
+  `{ source: "schedule", scheduledFor, cron, timezone }` (`scheduledFor` is the slot, ISO UTC).
+- **Hooks and replay.** `POST /hooks/:id` on a schedule automation is `401 HookRejected` (recorded `rejected`);
+  `auto trigger` therefore fails for it. Use `auto automations run` or the UI's **Run now** to test the workflow,
+  and `auto deliveries replay <dlv_…>` (or the Deliveries page) to run a stored schedule delivery again with its
+  stored event, without claiming a slot.
+
 ## The `auto` CLI
 
 `src/cli/` is a command-line client of the same API (for coding agents and people), plus a local runner
@@ -230,24 +257,24 @@ exit code means the same in every command:
 | 5    | The run was cancelled or interrupted                                                  |
 | 6    | The server could not be reached, did not answer in 15 s, or its answer did not decode |
 
-| Command                                                                      | Does                                                                       |
-| ---------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
-| `login --url <server> [--token -]`                                           | Checks the token, saves the profile in `~/.config/auto/config.json` (0600) |
-| `init <dir> [--auto-dir .auto] [--template http\|sentry-fix]`                | Scaffolds `auto.config.ts`, `workflow.ts`, `event.json`, `automation.json` |
-| `validate <dir> [--auto-dir]`                                                | Loads and decodes `auto.config` with the executor's loader                 |
-| `run <dir> [--auto-dir] [--event <file\|->] [--env K=V]… [--secret NAME]…`   | Runs the workflow once, locally, through the executor's `executeRun`       |
-| `dev <dir> [--auto-dir] [--event <file\|->] [--env K=V]… [--secret NAME]…`   | Runs locally, then watches and re-runs on changes; Ctrl-C stops it         |
-| `automations list\|get <a>\|delete <a>`                                      | `<a>` is an id or a name                                                   |
-| `automations apply -f <spec.json\|->`                                        | Creates or updates by name; `unchanged` when the spec already matches      |
-| `automations secrets <a> [--add NAME]… [--remove NAME]…`                     | Changes which secrets the automation receives                              |
-| `automations run <a> --event <file\|-> [--dedupe-key K]`                     | Runs it now past its trigger (a `manual` delivery); `K` dedupes the run    |
-| `secrets list\|set NAME [--description]\|delete NAME`                        | `set` reads the value from stdin (a hidden prompt on a terminal)           |
-| `trigger <a> --event <file\|-> [--secret-env VAR]`                           | Posts the body byte for byte; `$VAR` is its token or Sentry client secret  |
-| `deliveries list [--automation] [--status] [--limit]\|get <id>\|replay <id>` | What came in to the hooks, and why it was accepted, ignored or rejected    |
-| `notifications list [--automation] [--run] [--limit]`                        | Run notification attempts, newest first (`sent` or `failed` with reason)   |
-| `runs list [--automation] [--status] [--limit]\|get\|cancel\|retry <id>`     |                                                                            |
-| `runs logs <id> [-f] [--after <seq>]` / `runs wait <id>`                     | Follow logs until the run ends / wait and exit with its outcome            |
-| `mcp`                                                                        | Serves the API as an MCP server over stdio (for coding agents)             |
+| Command                                                                      | Does                                                                                                      |
+| ---------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `login --url <server> [--token -]`                                           | Checks the token, saves the profile in `~/.config/auto/config.json` (0600)                                |
+| `init <dir> [--auto-dir .auto] [--template http\|sentry-fix]`                | Scaffolds `auto.config.ts`, `workflow.ts`, `event.json`, `automation.json`                                |
+| `validate <dir> [--auto-dir]`                                                | Loads and decodes `auto.config` with the executor's loader                                                |
+| `run <dir> [--auto-dir] [--event <file\|->] [--env K=V]… [--secret NAME]…`   | Runs the workflow once, locally, through the executor's `executeRun`                                      |
+| `dev <dir> [--auto-dir] [--event <file\|->] [--env K=V]… [--secret NAME]…`   | Runs locally, then watches and re-runs on changes; Ctrl-C stops it                                        |
+| `automations list\|get <a>\|delete <a>`                                      | `<a>` is an id or a name                                                                                  |
+| `automations apply -f <spec.json\|->`                                        | Creates or updates by name; `unchanged` when the spec already matches                                     |
+| `automations secrets <a> [--add NAME]… [--remove NAME]…`                     | Changes which secrets the automation receives                                                             |
+| `automations run <a> --event <file\|-> [--dedupe-key K]`                     | Runs it now past its trigger (a `manual` delivery); `K` dedupes the run                                   |
+| `secrets list\|set NAME [--description]\|delete NAME`                        | `set` reads the value from stdin (a hidden prompt on a terminal)                                          |
+| `trigger <a> --event <file\|-> [--secret-env VAR]`                           | Posts the body byte for byte; `$VAR` is its token or Sentry client secret; schedule triggers refuse hooks |
+| `deliveries list [--automation] [--status] [--limit]\|get <id>\|replay <id>` | What came in to the hooks, and why it was accepted, ignored or rejected                                   |
+| `notifications list [--automation] [--run] [--limit]`                        | Run notification attempts, newest first (`sent` or `failed` with reason)                                  |
+| `runs list [--automation] [--status] [--limit]\|get\|cancel\|retry <id>`     |                                                                                                           |
+| `runs logs <id> [-f] [--after <seq>]` / `runs wait <id>`                     | Follow logs until the run ends / wait and exit with its outcome                                           |
+| `mcp`                                                                        | Serves the API as an MCP server over stdio (for coding agents)                                            |
 
 `login --token -` reads the admin token from stdin, which keeps it out of shell history and `ps`; without
 `--token` it uses `AUTO_TOKEN`, else asks on a terminal. `AUTO_URL` replaces the saved profile (and
@@ -297,24 +324,24 @@ the server keeps serving. Requests are answered in order, so a slow tool call de
 
 ## Layout
 
-| Path                       | What                                                                                                              |
-| -------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| `src/domain/`              | Effect Schema contracts: `Automation`, `Trigger`, `Secret`, `Delivery`, `Run`, executor protocol, ids             |
-| `src/core/`                | Services (`Automations`, `Secrets`, `Runs`, `RunQueue`, `Deliveries`, `Notifier`), store contracts, memory stores |
-| `src/http/`, `src/api.ts`  | Portable Effect HTTP routes, one module per resource, and the error → status mapping                              |
-| `src/executor/`            | The executor worker: pull loop, workspace (local dir or mirror + checkout), process/container runtimes            |
-| `src/platform/d1/`         | The stores' SQL over D1's statement API; `node:sqlite` driver and boot migrations for SQLite                      |
-| `src/platform/cloudflare/` | Alchemy stack: D1, API Worker (`waitUntil` background), Website edge, dev executor                                |
-| `src/platform/bun/`        | Self-hosted Bun server: API + built UI, SQLite, background fibers, lease-expiry timer                             |
-| `src/client/`              | `AutoClient`: the typed API client over `effect/http` `HttpClient`, shared by the UI and the CLI                  |
-| `src/cli/`                 | The `auto` CLI (Effect CLI): commands in `commands/`, local runs on the executor's modules                        |
-| `src/ui/`                  | Effect UI app: automations and their form, runs with live logs, secrets, deliveries, login                        |
-| `packages/sdk/`            | `@auto/sdk` — `defineConfig`, the config schema, `runContext()` and `step()`                                      |
-| `packages/sandbox*`        | Kept sandbox runtime seam (`SandboxRuntime`, in-process and Kubernetes implementations)                           |
-| `migrations/`              | SQL migrations (applied by Alchemy to D1, and by the Bun server to SQLite at boot)                                |
-| `test/`                    | Integration tests: the Alchemy dev stack, and the self-hosted server + worker, each running a workflow            |
-| `deploy/vm/`               | Single-VM deployment: compose (server, worker, Caddy), `.env.example`, runbook; image from `Dockerfile`           |
-| `e2e/`                     | Playwright tests over the built UI and the in-process API                                                         |
+| Path                       | What                                                                                                                         |
+| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `src/domain/`              | Effect Schema contracts: `Automation`, `Trigger`, `Secret`, `Delivery`, `Run`, executor protocol, ids                        |
+| `src/core/`                | Services (`Automations`, `Secrets`, `Runs`, `RunQueue`, `Deliveries`, `Notifier`), scheduler, store contracts, memory stores |
+| `src/http/`, `src/api.ts`  | Portable Effect HTTP routes, one module per resource, and the error → status mapping                                         |
+| `src/executor/`            | The executor worker: pull loop, workspace (local dir or mirror + checkout), process/container runtimes                       |
+| `src/platform/d1/`         | The stores' SQL over D1's statement API; `node:sqlite` driver and boot migrations for SQLite                                 |
+| `src/platform/cloudflare/` | Alchemy stack: D1, API Worker (`waitUntil` background), Website edge, dev executor                                           |
+| `src/platform/bun/`        | Self-hosted Bun server: API + built UI, SQLite, background fibers, lease-expiry timer                                        |
+| `src/client/`              | `AutoClient`: the typed API client over `effect/http` `HttpClient`, shared by the UI and the CLI                             |
+| `src/cli/`                 | The `auto` CLI (Effect CLI): commands in `commands/`, local runs on the executor's modules                                   |
+| `src/ui/`                  | Effect UI app: automations and their form, runs with live logs, secrets, deliveries, login                                   |
+| `packages/sdk/`            | `@auto/sdk` — `defineConfig`, the config schema, `runContext()` and `step()`                                                 |
+| `packages/sandbox*`        | Kept sandbox runtime seam (`SandboxRuntime`, in-process and Kubernetes implementations)                                      |
+| `migrations/`              | SQL migrations (applied by Alchemy to D1, and by the Bun server to SQLite at boot)                                           |
+| `test/`                    | Integration tests: the Alchemy dev stack, and the self-hosted server + worker, each running a workflow                       |
+| `deploy/vm/`               | Single-VM deployment: compose (server, worker, Caddy), `.env.example`, runbook; image from `Dockerfile`                      |
+| `e2e/`                     | Playwright tests over the built UI and the in-process API                                                                    |
 
 ## Run it
 
@@ -382,7 +409,8 @@ The server takes the API Worker's settings above, plus:
 | `AUTO_PUBLIC_URL`  | The origin users reach, e.g. `https://auto.example.com` behind a TLS proxy (secure cookies) |
 
 Expired leases are also settled on a timer (every half lease), so a lost worker's runs are requeued
-even when no worker is claiming. To run it on a VM with Docker and automatic TLS, see
+even when no worker is claiming, and the schedule ticker runs every 15 seconds. To run it on a VM with Docker
+and automatic TLS, see
 [`deploy/vm/README.md`](deploy/vm/README.md).
 
 ## Design notes

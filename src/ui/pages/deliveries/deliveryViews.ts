@@ -70,7 +70,7 @@ export type DeliveriesData = {
 const inlineLinkClass =
   "underline decoration-border-strong underline-offset-4 transition-colors hover:decoration-foreground focus-visible:rounded-sm focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none";
 
-/** The source (http, sentry, manual), verbatim. */
+/** The source (http, sentry, schedule, manual), verbatim. */
 const SourceBadge = (h: H, source: Delivery["source"]) =>
   Badge(h, {
     variant: "outline",
@@ -316,7 +316,8 @@ export const DeliveriesView = (h: H, model: DeliveriesModel, data: DeliveriesDat
   return h.div.class("flex flex-col").children(
     PageHeader(h, {
       title: "Deliveries",
-      description: "Every request to a hook, and every manual run, recorded with its verdict.",
+      description:
+        "Every request to a hook, manual run and schedule slot, recorded with its verdict.",
     }),
     ListDetailSection(h, {
       label: "Delivery list",

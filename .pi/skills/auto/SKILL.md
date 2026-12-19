@@ -69,7 +69,8 @@ repeat the step.
    `$VAR`: an `http` trigger's `tokenSecret` is sent as `X-Auto-Token`; a Sentry trigger's client secret
    signs the body as Sentry does (as an `issue` webhook). A Sentry hook answers `pending` with no run: it
    is evaluated after the answer, so read the outcome with `auto deliveries get <dlv_…>`. To re-evaluate
-   a body already received: `auto deliveries replay <dlv_…>`.
+   a body already received: `auto deliveries replay <dlv_…>`. A `schedule` automation has no hook:
+   `auto trigger` fails with `401 HookRejected`; run it with `auto automations run` or wait for its slot.
 7. **Watch**: `auto runs wait <run_…>` (exit code = outcome), then `auto runs logs <run_…>`; or
    `auto runs logs <run_…> -f` to stream until the run ends. Done when `runs wait` exits 0. When it does not,
    `auto notifications list --run <run_…>` shows whether the automation's webhook was notified.
@@ -106,6 +107,17 @@ on stdout (one JSON object per line when not a terminal).
 
 The run's `AUTO_EVENT` is `{ source: "sentry", issueId, shortId, project, url, environment, release, tags,
 title, culprit, level }`.
+
+## A schedule automation
+
+Set the spec's trigger to `{ "kind": "schedule", "cron": "0 3 * * *", "timezone": "Europe/Berlin" }` (a
+5-field cron expression; `timezone` is an optional IANA timezone, default `UTC`). The UI form offers the same
+fields under **Schedule (cron)** with a live **Next runs** preview. The server's schedule ticker (every 15 s on
+the self-hosted server, every minute on Cloudflare; `POST /api/schedule/tick` for one pass by hand) claims each
+automation's latest due slot and queues a run with `AUTO_EVENT` `{ source: "schedule", scheduledFor, cron,
+timezone }`. A disabled automation records an `ignored` delivery and still advances its slot. `auto automations
+get <automation>` shows `schedule (cron, timezone)`. To rerun a stored schedule delivery, use
+`auto deliveries replay <dlv_…>`; to test the workflow now, use `auto automations run`.
 
 ## MCP
 
