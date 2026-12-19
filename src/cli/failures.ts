@@ -40,6 +40,11 @@ export class NotFound extends Schema.TaggedError<NotFound>()("NotFound", {
   message: Schema.String,
 }) {}
 
+/** `auto dev` could not watch the repository for changes. */
+export class WatchFailed extends Schema.TaggedError<WatchFailed>()("WatchFailed", {
+  message: Schema.String,
+}) {}
+
 /** A run (on the server or local) finished other than `succeeded`. */
 export class RunNotSucceeded extends Schema.TaggedError<RunNotSucceeded>()("RunNotSucceeded", {
   message: Schema.String,
