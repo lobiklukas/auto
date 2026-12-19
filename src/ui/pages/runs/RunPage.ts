@@ -25,7 +25,7 @@ import { ListAutomations } from "../../automations/ListAutomations.ts";
 import { AppRoute } from "../../routes.ts";
 import { type FollowedRun, FollowRun } from "../../runs/FollowRun.ts";
 import { CancelRun, CopyText, RetryRun } from "./commands.ts";
-import { EventWell, LogTerminal, logText } from "./runLogs.ts";
+import { EventWell, LogTerminal, logText, ResultWell } from "./runLogs.ts";
 import { type Copyable, initModel, RunMessage, RunModel } from "./RunModel.ts";
 
 type H = Html.H<RunMessage>;
@@ -133,6 +133,7 @@ const RunBody = (h: H, model: RunModel, followed: FollowedRun, automationName: s
     RunFacts(h, run, automationName),
     run.error !== null && RunErrorCallout(h, run.error),
     LogTerminal(h, followed, model.wrap),
+    run.result !== null && ResultWell(h, run),
     EventWell(h, run),
   ];
 };

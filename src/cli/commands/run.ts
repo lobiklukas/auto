@@ -71,6 +71,9 @@ export const run = Command.make(
         ["status", outcome.status],
         ["exit code", orDash(outcome.exitCode)],
         ["error", orDash(outcome.error)],
+        ...(outcome.result === null
+          ? []
+          : [["result", JSON.stringify(outcome.result) ?? "null"] as const]),
         ["state", outcome.stateDir],
       ]),
     );

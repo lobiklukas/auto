@@ -153,6 +153,7 @@ Run = {
   cancelRequested: boolean,
   workerId: string | null, leaseExpiresAt: Timestamp | null,
   exitCode: number | null, error: string | null,
+  result: unknown | null,         // the JSON the workflow wrote to $AUTO_STATE_DIR/result.json (secrets masked), else null
   queuedAt, startedAt: Timestamp | null, finishedAt: Timestamp | null,
 }
 RunLogChunk = { runId, seq: number (1..), stream: "stdout" | "stderr" | "system", text: string, at: Timestamp }
@@ -194,7 +195,8 @@ cancelled            │                              └▶ cancelled if cancel
 POST /api/executor/claim                 { workerId, slots: number }                              → { runs: ClaimedRun[] }
 POST /api/executor/runs/:id/heartbeat    { workerId, attempt }                                    → { cancelRequested, leaseExpiresAt }
 POST /api/executor/runs/:id/logs         { workerId, attempt, chunks: { stream, text }[] }        → { lastSeq }
-POST /api/executor/runs/:id/finish       { workerId, attempt, status: "succeeded"|"failed"|"cancelled", exitCode, error } → Run
+POST /api/executor/runs/:id/finish       { workerId, attempt, status: "succeeded"|"failed"|"cancelled", exitCode, error, result } → Run
+                                         // result is optional on the wire: an older worker that omits it decodes to null
 ```
 
 A lease is the run's claim: `(workerId, attempt)`. Heartbeat, logs and finish act only while the run is `running` under
@@ -224,6 +226,13 @@ The worker sets this env for the workflow process (in addition to the plain env 
 `AUTO_EVENT`, `AUTO_RUN_ID`, `AUTO_AUTOMATION_ID`, `AUTO_AUTOMATION_NAME`, `AUTO_WORKDIR`, `AUTO_AUTO_DIR`,
 `AUTO_RUNTIME`, `AUTO_ATTEMPT`, `AUTO_STATE_DIR` (persistent per run across attempts), `AUTO_PORT_BASE` (a block of
 100 ports unique among the worker's running runs), `AUTO_URL` (the server's base URL).
+
+A workflow reports a structured result by writing any JSON value to `$AUTO_STATE_DIR/result.json` (at most
+32 KiB). The worker reads it when the attempt ends (a failed, timed-out or cancelled run may have one too)
+and sends it in `finish`. It only reads a regular, non-symlink file, within a short timeout. A missing file
+is `result: null` with no log line; an unreadable, invalid, non-regular or oversized file is `result: null`
+with a `system` log line saying why. Secret values (object keys included) are masked as `***` before the
+result leaves the worker. The server trusts the worker's 32 KiB cap (there is no server-side size check).
 
 The process starts from the worker's own env minus its `AUTO_*` settings (so `PATH`, `HOME` and tool config carry
 over), then the plain env, the secret bindings and the `AUTO_*` contract. The `process` runtime is not a sandbox: the

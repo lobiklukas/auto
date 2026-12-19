@@ -47,7 +47,8 @@ repeat the step.
 3. **Run locally**: `auto run <repo> [--auto-dir …] --event <repo>/<auto-dir>/event.json` runs the workflow
    once with the executor's env contract (`AUTO_EVENT`, `AUTO_RUN_ID`, `AUTO_STATE_DIR`, …). Pass plain env
    with `--env KEY=VALUE` and secrets with `--secret NAME` (taken from `$NAME`, masked as `***`). The
-   workflow's output is on stderr; stdout is `{ runId, status, exitCode, error, stateDir }`. Iterate here
+   workflow's output is on stderr; stdout is `{ runId, status, exitCode, error, result, stateDir }` (`result`
+   is the JSON the workflow wrote to `$AUTO_STATE_DIR/result.json`, or `null`). Iterate here
    until it exits 0.
 4. **Secrets**: `printf %s "$VALUE" | auto secrets set NAME` for every secret the spec names (bindings and
    the trigger's `tokenSecret`, `clientSecret`, `authToken`). Values are never printed back.

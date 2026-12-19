@@ -36,6 +36,7 @@ const work = (lines: ReadonlyArray<string>, status: FinishStatus = "succeeded") 
       status,
       exitCode: status === "succeeded" ? 0 : 1,
       error: status === "succeeded" ? null : "workflow exited with code 1",
+      result: null,
     });
   });
 

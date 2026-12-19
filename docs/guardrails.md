@@ -28,6 +28,9 @@
   read-only (a checkout is a clone with its own config and hooks), and a run's `auto.config` runs on the
   host only on its first attempt, from the fresh checkout; resumed attempts reuse the decoded copy kept
   outside every mount. A local `repo` path is mounted read-write as it is, so it is for development.
+- The worker only reads a regular, non-symlink `result.json` out of the mounted `AUTO_STATE_DIR` (not a
+  FIFO, device, directory or symlink), at most 32 KiB and within a short timeout; anything else is ignored
+  with a `system` log line.
 - Run state changes that race (automation delete, enqueue with dedupe, claim, cancel, lease expiry, log
   append, finish) are single store operations, and every lease-guarded write
   matches the run's worker and attempt.

@@ -97,6 +97,7 @@ const make = Effect.gen(function* () {
       leaseExpiresAt: null,
       exitCode: null,
       error: null,
+      result: null,
       queuedAt: yield* nowIso,
       startedAt: null,
       finishedAt: null,

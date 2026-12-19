@@ -157,10 +157,10 @@ export const memoryRunStore: Layer.Layer<RunStore, never, MemoryTables> = Layer.
         modifyRun(lease.id, (run) =>
           holdsLease(run, lease) ? { ...run, leaseExpiresAt } : undefined,
         ),
-      finish: ({ status, exitCode, error, finishedAt, ...lease }) =>
+      finish: ({ status, exitCode, error, result, finishedAt, ...lease }) =>
         modifyRun(lease.id, (run) =>
           holdsLease(run, lease)
-            ? { ...run, status, exitCode, error, finishedAt, leaseExpiresAt: null }
+            ? { ...run, status, exitCode, error, result, finishedAt, leaseExpiresAt: null }
             : undefined,
         ),
       cancel: ({ id, finishedAt }) =>

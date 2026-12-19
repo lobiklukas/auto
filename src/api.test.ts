@@ -314,9 +314,17 @@ describe("auto API", () => {
       expect(logged.lastSeq).toBe(1);
       const finished = yield* expectJson(fetch, "POST", `${runPath}/finish`, 200, Run, {
         ...executor,
-        body: { workerId: "w1", attempt: 1, status: "succeeded", exitCode: 0, error: null },
+        body: {
+          workerId: "w1",
+          attempt: 1,
+          status: "succeeded",
+          exitCode: 0,
+          error: null,
+          result: { ok: true, nested: [1, "two"] },
+        },
       });
       expect(finished.status).toBe("succeeded");
+      expect(finished.result).toEqual({ ok: true, nested: [1, "two"] });
 
       const page = yield* expectJson(
         fetch,

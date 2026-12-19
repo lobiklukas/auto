@@ -71,7 +71,9 @@ The source of truth is `docs/plans/contract.md`; change it there first. In short
 - Trigger endpoint: `POST /hooks/:automationId` with any JSON body → `202 { delivery, run }`; the run is
   `queued` and never awaited.
 - Runs: `queued → running → succeeded | failed | cancelled`, or back to `queued` / `interrupted` when a
-  worker's lease expires. Logs are chunks: `GET /api/runs/:id/logs?after=<seq>`.
+  worker's lease expires. Logs are chunks: `GET /api/runs/:id/logs?after=<seq>`. A workflow's structured
+  result is any JSON value (max 32 KiB, secrets masked) it writes to `$AUTO_STATE_DIR/result.json`; the
+  worker reports it in `finish` and it is stored on the run as `result` (`null` when absent or invalid).
 - Executor protocol (`Bearer $AUTO_EXECUTOR_TOKEN`): `POST /api/executor/claim` → `{ runs: ClaimedRun[] }`,
   then `/api/executor/runs/:id/{heartbeat,logs,finish}`.
 - Workflow env: plain env, secret bindings, then `AUTO_EVENT`, `AUTO_RUN_ID`, `AUTO_AUTOMATION_ID`,

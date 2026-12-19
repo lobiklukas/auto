@@ -31,7 +31,7 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty";
-import { formatEvent, formatShortTime, formatTimestamp } from "@/lib/format";
+import { formatJson, formatShortTime, formatTimestamp } from "@/lib/format";
 import { Icon } from "@/lib/icon";
 import {
   AlertCircleIcon,
@@ -87,7 +87,7 @@ const RowTime = (h: H, iso: string) =>
 
 /** A JSON value in a terminal well, with its label in a header strip and a copy button. */
 const JsonBlock = (h: H, label: string, value: unknown) => {
-  const text = formatEvent(value);
+  const text = formatJson(value);
   return CodeBlock(h, { size: "sm" })
     .attr("role", "group")
     .attr("aria-label", label)

@@ -131,6 +131,7 @@ export type FinishInput = LeaseInput & {
   readonly status: FinishStatus;
   readonly exitCode: number | null;
   readonly error: string | null;
+  readonly result: unknown;
   readonly finishedAt: string;
 };
 

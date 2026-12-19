@@ -78,6 +78,35 @@ describe("ExecutorClientLive", () => {
     }),
   );
 
+  it.effect("posts a finish with its result", () =>
+    Effect.gen(function* () {
+      const { layer, sent, settings } = yield* clientOver(() => json({}));
+      const client = yield* ExecutorClient.pipe(Effect.provide(layer));
+      yield* client
+        .finish(RUN, {
+          status: "succeeded",
+          exitCode: 0,
+          error: null,
+          result: { ok: true },
+        })
+        .pipe(Effect.ignore);
+      expect(yield* sent).toEqual([
+        {
+          url: `${settings.apiUrl}/api/executor/runs/${RUN_ID}/finish`,
+          auth: "Bearer exec-token",
+          body: {
+            workerId: settings.workerId,
+            attempt: 2,
+            status: "succeeded",
+            exitCode: 0,
+            error: null,
+            result: { ok: true },
+          },
+        },
+      ]);
+    }),
+  );
+
   it.effect("reads a 409 as a lost lease and another error status as a client error", () =>
     Effect.gen(function* () {
       const lost = yield* clientOver(() => json({ error: "not yours", code: "LeaseLost" }, 409));
@@ -111,7 +140,7 @@ describe("ExecutorClientLive", () => {
       const conflict = yield* clientOver(() => html(409));
       const lease = yield* ExecutorClient.pipe(
         Effect.flatMap((client) =>
-          client.finish(RUN, { status: "succeeded", exitCode: 0, error: null }),
+          client.finish(RUN, { status: "succeeded", exitCode: 0, error: null, result: null }),
         ),
         Effect.flip,
         Effect.provide(conflict.layer),

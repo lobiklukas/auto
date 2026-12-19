@@ -38,6 +38,7 @@ export const testRun = (
     readonly status?: RunStatus;
     readonly exitCode?: number | null;
     readonly error?: string | null;
+    readonly result?: unknown;
     readonly cancelRequested?: boolean;
   } = {},
 ): Run => {
@@ -56,6 +57,7 @@ export const testRun = (
     leaseExpiresAt: null,
     exitCode: fields.exitCode ?? (status === "succeeded" ? 0 : null),
     error: fields.error ?? null,
+    result: fields.result ?? null,
     queuedAt: "2025-12-31T23:59:59.000Z",
     startedAt: status === "queued" ? null : "2026-01-01T00:00:00.000Z",
     finishedAt: FINISHED_AT[status] ?? null,

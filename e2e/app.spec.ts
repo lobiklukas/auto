@@ -77,6 +77,8 @@ test("creates an automation, queues a run, follows its logs, retries it, and del
   const first = page.url();
   await expect(page.getByLabel("logs", { exact: true })).toContainText("run run_");
   await expect(page.locator('main [data-status="succeeded"]').first()).toBeVisible();
+  await expect(page.getByRole("region", { name: "Result" })).toBeVisible();
+  await expect(page.getByLabel("result", { exact: true })).toContainText('"ok": true');
   await expectAccessible(page);
 
   await page.getByRole("button", { name: "Retry" }).click();

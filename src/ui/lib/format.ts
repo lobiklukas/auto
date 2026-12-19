@@ -14,7 +14,7 @@ export const formatDuration = (startedAt: string | null, finishedAt: string | nu
   return `${(ms / 1000).toFixed(2)} s`;
 };
 
-export const formatEvent = (event: unknown): string => JSON.stringify(event, null, 2) ?? "null";
+export const formatJson = (value: unknown): string => JSON.stringify(value, null, 2) ?? "null";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 

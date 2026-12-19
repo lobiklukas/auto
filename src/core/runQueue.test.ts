@@ -107,8 +107,10 @@ describe("RunQueue", () => {
         status: "cancelled",
         exitCode: null,
         error: null,
+        result: { stopped: true },
       });
       expect(finished.status).toBe("cancelled");
+      expect(finished.result).toEqual({ stopped: true });
       const again = yield* Effect.flip(
         queue.finish(runId, {
           workerId: "w1",
@@ -116,6 +118,7 @@ describe("RunQueue", () => {
           status: "failed",
           exitCode: 1,
           error: "x",
+          result: null,
         }),
       );
       expect(again._tag).toBe("LeaseLost");
@@ -179,6 +182,7 @@ describe("RunQueue", () => {
         status: "succeeded",
         exitCode: 0,
         error: null,
+        result: null,
       });
       expect((yield* runsService.logs(runId, { after: 1, limit: 1 })).done).toBe(false);
       expect((yield* runsService.logs(runId, { after: 1 })).done).toBe(true);

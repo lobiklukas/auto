@@ -76,6 +76,7 @@ const expectUpgradedRows = Effect.gen(function* () {
     status: "succeeded",
     event: { name: "auto" },
     exitCode: 0,
+    result: null,
     finishedAt: FINISHED,
   });
 
@@ -99,7 +100,7 @@ describe("SQLite migrations at boot", () => {
     Effect.gen(function* () {
       const filename = yield* temporaryDatabasePath;
       const names = (yield* readMigrations()).map((migration) => migration.name);
-      expect(names).toEqual(["0001_init.sql", "0002_v1.sql"]);
+      expect(names).toEqual(["0001_init.sql", "0002_v1.sql", "0003_run_result.sql"]);
 
       const first = yield* Effect.scoped(openMigratedSqlite(filename));
       expect(first.applied).toEqual(names);
@@ -123,7 +124,7 @@ describe("SQLite migrations at boot", () => {
       const filename = yield* temporaryDatabasePath;
       yield* bootAt0001(filename);
       const { db, applied } = yield* openMigratedSqlite(filename);
-      expect(applied).toEqual(["0002_v1.sql"]);
+      expect(applied).toEqual(["0002_v1.sql", "0003_run_result.sql"]);
       yield* expectUpgradedRows.pipe(
         Effect.provide(Layer.suspend(() => d1Stores(sqliteD1Client(db)))),
       );

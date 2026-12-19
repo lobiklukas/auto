@@ -79,6 +79,7 @@ const testRun = (
   leaseExpiresAt: null,
   exitCode: null,
   error: null,
+  result: null,
   queuedAt: at(queuedSecond),
   startedAt: null,
   finishedAt: null,
@@ -179,6 +180,7 @@ export const storeContract = (name: string, stores: Layer.Layer<Stores>): void =
           status: "succeeded",
           exitCode: 0,
           error: null,
+          result: null,
           finishedAt: at(12),
         });
         expect(ids(yield* claim("w2", 10, 13))).toEqual([runs[2]?.id]);
@@ -264,6 +266,7 @@ export const storeContract = (name: string, stores: Layer.Layer<Stores>): void =
           status: "failed",
           exitCode: 2,
           error: "boom",
+          result: { ok: false, details: ["a", 2] },
           finishedAt: at(20),
         } as const;
         expect(yield* store.finish({ ...finish, workerId: "w2" })).toBeUndefined();
@@ -272,6 +275,7 @@ export const storeContract = (name: string, stores: Layer.Layer<Stores>): void =
           status: "failed",
           exitCode: 2,
           error: "boom",
+          result: { ok: false, details: ["a", 2] },
           finishedAt: at(20),
           leaseExpiresAt: null,
         });
@@ -299,6 +303,7 @@ export const storeContract = (name: string, stores: Layer.Layer<Stores>): void =
           status: "succeeded",
           exitCode: 0,
           error: null,
+          result: null,
           finishedAt: at(74),
         } as const;
         expect(yield* store.heartbeat({ ...first, leaseExpiresAt: at(200) })).toBeUndefined();
@@ -435,6 +440,7 @@ export const storeContract = (name: string, stores: Layer.Layer<Stores>): void =
           status: "succeeded",
           exitCode: 0,
           error: null,
+          result: null,
           finishedAt: at(12),
         });
         expect(yield* append("w1", ["late"])).toBeUndefined();

@@ -3,7 +3,7 @@
  * (`Authorization: Bearer $AUTO_EXECUTOR_TOKEN`), keeps their leases alive,
  * streams their logs and reports how they finished.
  */
-import { Schema } from "effect";
+import { Effect, Schema } from "effect";
 import { Automation } from "./Automation.ts";
 import { Timestamp } from "./Ids.ts";
 import { FinishStatus, LogStream, Run } from "./Run.ts";
@@ -88,5 +88,9 @@ export const FinishRequest = Schema.Struct({
   status: FinishStatus,
   exitCode: Schema.NullOr(Schema.Int),
   error: Schema.NullOr(Schema.String),
+  /** The workflow's `result.json`, or null; an older worker that omits it decodes to null. */
+  result: Schema.NullOr(Schema.Unknown).pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed<null>(null)),
+  ),
 });
 export type FinishRequest = typeof FinishRequest.Type;
