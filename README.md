@@ -156,6 +156,26 @@ queued ──claim──▶ running ──finish──▶ succeeded | failed | c
 - `GET /api/runs/:id/logs?after=<seq>` reads logs while the run is going; `POST /api/runs/:id/cancel`
   and `POST /api/runs/:id/retry` cancel and retry.
 
+## Run notifications
+
+An automation can name one secret holding an http(s) webhook URL (a Slack incoming webhook works as it is) and
+the server POSTs a JSON notification when a run of it ends `failed` or `interrupted` (including a run that fails
+at claim, e.g. a missing bound secret):
+
+- `notify` on the automation: `{ "secret": "SLACK_WEBHOOK", "on": ["failed", "interrupted"] }`; `on` must list
+  at least one outcome and defaults to both, and `null` (or None in the form) turns notifications off. A
+  `succeeded` or `cancelled` run never notifies.
+- The body is `{ text, automation: { id, name }, run: { id, status, exitCode, error, result, attempt, finishedAt } }`.
+  `text` is `auto: <automation> <status> — <run id>: <error or short result>`; Slack shows `text` and ignores the
+  rest. `run.result` is the workflow's structured result (secret values already masked); the run's event is not sent.
+- Every attempt is recorded as `sent`, or `failed` with the reason (missing secret, not an http(s) URL, the
+  webhook's status or reason tag; never the webhook URL): `GET /api/notifications?automationId=&runId=&limit=`
+  or `auto notifications list [--automation <id|name>] [--run <runId>] [--limit N]`.
+- Delivery is at-least-once: a transport error or 5xx is retried, so the webhook may receive the same notification
+  twice.
+- The secret is marked used when a notification is attempted, and cannot be deleted while an automation's `notify`
+  names it.
+
 ## Sentry trigger
 
 An automation with a `sentry` trigger starts one run per Sentry issue. Sentry signs each webhook with
@@ -224,6 +244,7 @@ exit code means the same in every command:
 | `secrets list\|set NAME [--description]\|delete NAME`                        | `set` reads the value from stdin (a hidden prompt on a terminal)           |
 | `trigger <a> --event <file\|-> [--secret-env VAR]`                           | Posts the body byte for byte; `$VAR` is its token or Sentry client secret  |
 | `deliveries list [--automation] [--status] [--limit]\|get <id>\|replay <id>` | What came in to the hooks, and why it was accepted, ignored or rejected    |
+| `notifications list [--automation] [--run] [--limit]`                        | Run notification attempts, newest first (`sent` or `failed` with reason)   |
 | `runs list [--automation] [--status] [--limit]\|get\|cancel\|retry <id>`     |                                                                            |
 | `runs logs <id> [-f] [--after <seq>]` / `runs wait <id>`                     | Follow logs until the run ends / wait and exit with its outcome            |
 | `mcp`                                                                        | Serves the API as an MCP server over stdio (for coding agents)             |
@@ -242,7 +263,8 @@ An automation spec is an `AutomationInput` whose `secrets` may be bare names:
   "name": "hello",
   "repo": "examples/hello-auto",
   "env": [{ "key": "GREETING", "value": "hola" }],
-  "secrets": ["GH_TOKEN"]
+  "secrets": ["GH_TOKEN"],
+  "notify": { "secret": "SLACK_WEBHOOK", "on": ["failed", "interrupted"] }
 }
 ```
 
@@ -267,7 +289,7 @@ at stdin EOF. An MCP client config:
 
 Its tools: `automations_list`, `automations_get` (by id or name), `automations_run` (by id or name, with
 optional `event` and `dedupeKey`), `runs_list`, `runs_get` (including the run's `result`), `runs_logs`,
-`runs_cancel`, `runs_retry`, `deliveries_list`, `deliveries_get`, `deliveries_replay`, and
+`runs_cancel`, `runs_retry`, `deliveries_list`, `deliveries_get`, `deliveries_replay`, `notifications_list`, and
 `secrets_list` (metadata only). Unknown tools and arguments that do not decode are JSON-RPC `-32602`
 errors; a tool call that fails against the API returns `isError: true` with `{ error, code }` text and
 the server keeps serving. Requests are answered in order, so a slow tool call delays the next request
@@ -275,24 +297,24 @@ the server keeps serving. Requests are answered in order, so a slow tool call de
 
 ## Layout
 
-| Path                       | What                                                                                                    |
-| -------------------------- | ------------------------------------------------------------------------------------------------------- |
-| `src/domain/`              | Effect Schema contracts: `Automation`, `Trigger`, `Secret`, `Delivery`, `Run`, executor protocol, ids   |
-| `src/core/`                | Services (`Automations`, `Secrets`, `Runs`, `RunQueue`, `Deliveries`), store contracts, memory stores   |
-| `src/http/`, `src/api.ts`  | Portable Effect HTTP routes, one module per resource, and the error → status mapping                    |
-| `src/executor/`            | The executor worker: pull loop, workspace (local dir or mirror + checkout), process/container runtimes  |
-| `src/platform/d1/`         | The stores' SQL over D1's statement API; `node:sqlite` driver and boot migrations for SQLite            |
-| `src/platform/cloudflare/` | Alchemy stack: D1, API Worker (`waitUntil` background), Website edge, dev executor                      |
-| `src/platform/bun/`        | Self-hosted Bun server: API + built UI, SQLite, background fibers, lease-expiry timer                   |
-| `src/client/`              | `AutoClient`: the typed API client over `effect/http` `HttpClient`, shared by the UI and the CLI        |
-| `src/cli/`                 | The `auto` CLI (Effect CLI): commands in `commands/`, local runs on the executor's modules              |
-| `src/ui/`                  | Effect UI app: automations and their form, runs with live logs, secrets, deliveries, login              |
-| `packages/sdk/`            | `@auto/sdk` — `defineConfig`, the config schema, `runContext()` and `step()`                            |
-| `packages/sandbox*`        | Kept sandbox runtime seam (`SandboxRuntime`, in-process and Kubernetes implementations)                 |
-| `migrations/`              | SQL migrations (applied by Alchemy to D1, and by the Bun server to SQLite at boot)                      |
-| `test/`                    | Integration tests: the Alchemy dev stack, and the self-hosted server + worker, each running a workflow  |
-| `deploy/vm/`               | Single-VM deployment: compose (server, worker, Caddy), `.env.example`, runbook; image from `Dockerfile` |
-| `e2e/`                     | Playwright tests over the built UI and the in-process API                                               |
+| Path                       | What                                                                                                              |
+| -------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `src/domain/`              | Effect Schema contracts: `Automation`, `Trigger`, `Secret`, `Delivery`, `Run`, executor protocol, ids             |
+| `src/core/`                | Services (`Automations`, `Secrets`, `Runs`, `RunQueue`, `Deliveries`, `Notifier`), store contracts, memory stores |
+| `src/http/`, `src/api.ts`  | Portable Effect HTTP routes, one module per resource, and the error → status mapping                              |
+| `src/executor/`            | The executor worker: pull loop, workspace (local dir or mirror + checkout), process/container runtimes            |
+| `src/platform/d1/`         | The stores' SQL over D1's statement API; `node:sqlite` driver and boot migrations for SQLite                      |
+| `src/platform/cloudflare/` | Alchemy stack: D1, API Worker (`waitUntil` background), Website edge, dev executor                                |
+| `src/platform/bun/`        | Self-hosted Bun server: API + built UI, SQLite, background fibers, lease-expiry timer                             |
+| `src/client/`              | `AutoClient`: the typed API client over `effect/http` `HttpClient`, shared by the UI and the CLI                  |
+| `src/cli/`                 | The `auto` CLI (Effect CLI): commands in `commands/`, local runs on the executor's modules                        |
+| `src/ui/`                  | Effect UI app: automations and their form, runs with live logs, secrets, deliveries, login                        |
+| `packages/sdk/`            | `@auto/sdk` — `defineConfig`, the config schema, `runContext()` and `step()`                                      |
+| `packages/sandbox*`        | Kept sandbox runtime seam (`SandboxRuntime`, in-process and Kubernetes implementations)                           |
+| `migrations/`              | SQL migrations (applied by Alchemy to D1, and by the Bun server to SQLite at boot)                                |
+| `test/`                    | Integration tests: the Alchemy dev stack, and the self-hosted server + worker, each running a workflow            |
+| `deploy/vm/`               | Single-VM deployment: compose (server, worker, Caddy), `.env.example`, runbook; image from `Dockerfile`           |
+| `e2e/`                     | Playwright tests over the built UI and the in-process API                                                         |
 
 ## Run it
 

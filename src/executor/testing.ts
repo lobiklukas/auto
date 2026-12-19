@@ -119,6 +119,7 @@ export const claimedRun = (options: {
     env: options.env ?? [],
     secrets: [],
     trigger: { kind: "http" },
+    notify: null,
     concurrency: 1,
     maxAttempts: 3,
     dedupe: "active",

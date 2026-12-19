@@ -18,6 +18,7 @@ import type {
   InvalidHookBody,
   TriggerFailed,
 } from "../domain/Delivery.ts";
+import type { NotificationStorageError } from "../domain/Notification.ts";
 import type { InvalidRunState, LeaseLost, RunNotFound, RunStorageError } from "../domain/Run.ts";
 import type {
   SecretInUse,
@@ -52,6 +53,7 @@ export type ApiError =
   | InvalidHookBody
   | TriggerFailed
   | DeliveryStorageError
+  | NotificationStorageError
   | Unauthorized;
 
 /** What a route handler may fail with: a domain error or an undecodable request. */
@@ -115,6 +117,7 @@ const errorResponse = (error: RouteError): Effect.Effect<HttpServerResponse.Http
     case "SecretStorageError":
     case "RunStorageError":
     case "DeliveryStorageError":
+    case "NotificationStorageError":
     case "TriggerFailed":
       return errorJson(500, error._tag, error.message);
   }

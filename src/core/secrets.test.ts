@@ -64,21 +64,50 @@ describe("Secrets", () => {
       const automations = yield* Automations;
       const bound = yield* secrets.create({ name: "BOUND", value: Redacted.make(VALUE) });
       const token = yield* secrets.create({ name: "HOOK_TOKEN", value: Redacted.make("t0ken") });
+      const webhook = yield* secrets.create({
+        name: "SLACK_WEBHOOK",
+        value: Redacted.make("https://hooks.slack.example/services/T/B/X"),
+      });
       const automation = yield* automations.create({
         name: "uses secrets",
         repo: "examples/hello-auto",
         secrets: [{ secret: "BOUND" }],
         trigger: { kind: "http", tokenSecret: "HOOK_TOKEN" },
+        notify: { secret: "SLACK_WEBHOOK", on: ["failed", "interrupted"] },
       });
 
       const inUse = yield* Effect.flip(secrets.remove(bound.id));
       expect(inUse).toMatchObject({ _tag: "SecretInUse", usedBy: [automation.id] });
       expect((yield* Effect.flip(secrets.remove(token.id)))._tag).toBe("SecretInUse");
+      expect((yield* Effect.flip(secrets.remove(webhook.id)))._tag).toBe("SecretInUse");
       expect((yield* secrets.get(token.id)).usedBy).toEqual([automation.id]);
+      expect((yield* secrets.get(webhook.id)).usedBy).toEqual([automation.id]);
 
       yield* automations.patch(automation.id, { secrets: [], trigger: { kind: "http" } });
+      // Still bound by the notification rule; only clearing it frees the secret.
+      expect((yield* Effect.flip(secrets.remove(webhook.id)))._tag).toBe("SecretInUse");
+      yield* automations.patch(automation.id, { notify: null });
       yield* secrets.remove(bound.id);
+      yield* secrets.remove(webhook.id);
       expect((yield* Effect.flip(secrets.get(bound.id)))._tag).toBe("SecretNotFound");
+      expect((yield* Effect.flip(secrets.get(webhook.id)))._tag).toBe("SecretNotFound");
+    }).pipe(Effect.provide(testCore())),
+  );
+
+  it.effect("refuses an automation whose notification rule names an unknown secret", () =>
+    Effect.gen(function* () {
+      const automations = yield* Automations;
+      const error = yield* Effect.flip(
+        automations.create({
+          name: "notify",
+          repo: "examples/hello-auto",
+          notify: { secret: "MISSING_WEBHOOK", on: ["failed"] },
+        }),
+      );
+      expect(error).toMatchObject({
+        _tag: "InvalidAutomation",
+        message: "unknown secret: MISSING_WEBHOOK",
+      });
     }).pipe(Effect.provide(testCore())),
   );
 

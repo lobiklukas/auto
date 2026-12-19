@@ -52,12 +52,18 @@ repeat the step.
    until it exits 0. Work that must not repeat when a lost run resumes on a later attempt can use
    `step(name, schema, fn)` from `@auto/sdk`, which saves the schema-encoded JSON result in
    `$AUTO_STATE_DIR/steps/<name>.json` and returns the schema's decoded value thereafter.
-4. **Secrets**: `printf %s "$VALUE" | auto secrets set NAME` for every secret the spec names (bindings and
-   the trigger's `tokenSecret`, `clientSecret`, `authToken`). Values are never printed back.
+4. **Secrets**: `printf %s "$VALUE" | auto secrets set NAME` for every secret the spec names (bindings,
+   the trigger's `tokenSecret`, `clientSecret`, `authToken`, and `notify.secret`). Values are never printed
+   back.
 5. **Register**: `auto automations apply -f <repo>/<auto-dir>/automation.json`. The spec is an automation
    input whose `secrets` may be bare names (`["GH_TOKEN", { "secret": "X", "env": "Y" }]`); fields it leaves
    out get their defaults. `action` is `created`, `updated` or `unchanged`, so rerunning is safe. Its `repo`
-   is resolved on the executor's machine: a path relative to the worker's cwd, or a git URL.
+   is resolved on the executor's machine: a path relative to the worker's cwd, or a git URL. To be notified
+   when a run ends `failed` or `interrupted`, set `notify` to `{ "secret": "SLACK_WEBHOOK", "on": ["failed", "interrupted"] }`
+   (the secret is an http(s) webhook URL, e.g. a Slack incoming webhook; `on` lists at least one outcome and
+   defaults to both; `null` is off).
+   `auto notifications list [--automation <a>] [--run <run_…>] [--limit N]` shows every attempt (`sent`, or
+   `failed` with the reason).
 6. **Fire**: `auto trigger <automation> --event <file>` posts the body byte for byte and prints the
    delivery and the queued run. When the trigger has a secret, add `--secret-env VAR` with its value in
    `$VAR`: an `http` trigger's `tokenSecret` is sent as `X-Auto-Token`; a Sentry trigger's client secret
@@ -65,7 +71,8 @@ repeat the step.
    is evaluated after the answer, so read the outcome with `auto deliveries get <dlv_…>`. To re-evaluate
    a body already received: `auto deliveries replay <dlv_…>`.
 7. **Watch**: `auto runs wait <run_…>` (exit code = outcome), then `auto runs logs <run_…>`; or
-   `auto runs logs <run_…> -f` to stream until the run ends. Done when `runs wait` exits 0.
+   `auto runs logs <run_…> -f` to stream until the run ends. Done when `runs wait` exits 0. When it does not,
+   `auto notifications list --run <run_…>` shows whether the automation's webhook was notified.
 
 While editing a workflow, `auto dev <repo> [--auto-dir …] --event <repo>/<auto-dir>/event.json` is the
 optional iteration command. It takes the same flags as `run` and needs no server: it runs once, watches
@@ -107,7 +114,8 @@ title, culprit, level }`.
 `{"mcpServers":{"auto":{"command":"auto","args":["mcp"]}}}`. Its tools are `automations_list`,
 `automations_get` (id or name), `automations_run` (id or name, optional `event` and `dedupeKey`),
 `runs_list`, `runs_get` (with the run's `result`), `runs_logs`, `runs_cancel`, `runs_retry`,
-`deliveries_list`, `deliveries_get`, `deliveries_replay` and `secrets_list` (metadata only). An unknown
+`deliveries_list`, `deliveries_get`, `deliveries_replay`, `notifications_list` and `secrets_list` (metadata
+only). An unknown
 tool or arguments that do not decode is a JSON-RPC `-32602` error; a tool call that fails against the
 API returns `isError: true` with `{ error, code }` text. Requests are answered in order, so a slow call
 delays a following request; the server keeps serving.

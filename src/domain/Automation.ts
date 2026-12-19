@@ -5,6 +5,7 @@
  */
 import { Schema } from "effect";
 import { AutomationId, Timestamp } from "./Ids.ts";
+import { NotificationRule } from "./Notification.ts";
 import { SecretName } from "./Secret.ts";
 import { Trigger } from "./Trigger.ts";
 
@@ -108,6 +109,8 @@ export const Automation = Schema.Struct({
   env: Schema.Array(EnvVar),
   secrets: Schema.Array(SecretBinding),
   trigger: Trigger,
+  /** The webhook to notify when a run ends `failed` or `interrupted`; null = off. */
+  notify: Schema.NullOr(NotificationRule),
   concurrency: Concurrency,
   maxAttempts: MaxAttempts,
   dedupe: DedupePolicy,
@@ -127,6 +130,8 @@ const automationFields = {
   env: Schema.optional(Schema.Array(EnvVar)),
   secrets: Schema.optional(Schema.Array(SecretBinding)),
   trigger: Schema.optional(Trigger),
+  /** `null` turns notifications off; `on` defaults to `["failed", "interrupted"]`. */
+  notify: Schema.optional(Schema.NullOr(NotificationRule)),
   concurrency: Schema.optional(Concurrency),
   maxAttempts: Schema.optional(MaxAttempts),
   dedupe: Schema.optional(DedupePolicy),

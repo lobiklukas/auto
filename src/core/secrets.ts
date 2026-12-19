@@ -49,13 +49,14 @@ export type SecretsShape = {
 
 export class Secrets extends Context.Service<Secrets, SecretsShape>()("auto/Secrets") {}
 
-/** Every secret name an automation reads: its bindings and its trigger's. */
+/** Every secret name an automation reads: its bindings, its trigger's and its notification webhook's. */
 export const automationSecretNames = (
-  automation: Pick<Automation, "secrets" | "trigger">,
+  automation: Pick<Automation, "secrets" | "trigger" | "notify">,
 ): ReadonlyArray<string> => [
   ...new Set([
     ...automation.secrets.map((binding) => binding.secret),
     ...triggerSecretNames(automation.trigger),
+    ...(automation.notify === null ? [] : [automation.notify.secret]),
   ]),
 ];
 

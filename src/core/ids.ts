@@ -1,5 +1,5 @@
 import { Clock, Effect } from "effect";
-import { AutomationId, DeliveryId, RunId, SecretId } from "../domain/Ids.ts";
+import { AutomationId, DeliveryId, NotificationId, RunId, SecretId } from "../domain/Ids.ts";
 
 /**
  * The repository's id shape: Crockford base32 (no `i`, `l`, `o`, `u`) with ten
@@ -51,4 +51,8 @@ export const mintSecretId: Effect.Effect<SecretId> = mint("sec_").pipe(
 
 export const mintDeliveryId: Effect.Effect<DeliveryId> = mint("dlv_").pipe(
   Effect.map((id) => DeliveryId.make(id)),
+);
+
+export const mintNotificationId: Effect.Effect<NotificationId> = mint("ntf_").pipe(
+  Effect.map((id) => NotificationId.make(id)),
 );

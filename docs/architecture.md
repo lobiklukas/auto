@@ -9,7 +9,7 @@ hosts it. The contract every part implements is [`plans/contract.md`](plans/cont
    answers 401) and the `auto` CLI (`src/cli`; `auto mcp` serves the same API as an MCP server over
    stdio) call the portable HTTP API
    (`src/api.ts` → `src/http/*`) through one typed client, `AutoClient` (`src/client`): automations,
-   secrets, runs, logs, deliveries, cancel, retry, manual runs, and the hook. The UI reads through
+   secrets, runs, logs, deliveries, notifications, cancel, retry, manual runs, and the hook. The UI reads through
    `Query` services (`src/ui/{automations,secrets,runs,deliveries}/`, one per read, tagged so a write
    invalidates what it changed); a page's filter and selection are its route's search.
 2. `POST /hooks/:automationId` hands the raw request to `Deliveries`. The automation's trigger handler
@@ -24,7 +24,8 @@ hosts it. The contract every part implements is [`plans/contract.md`](plans/cont
    `RunQueue.claim` first settles expired leases (requeue with the attempt kept, `interrupted`, or
    `cancelled` when cancel was requested or the automation is gone), then
    atomically moves queued runs to `running` — FIFO, within each automation's `concurrency` — and
-   returns them with their automation and decrypted secrets.
+   returns them with their automation and decrypted secrets. Every settled `failed` or `interrupted` run,
+   including one whose claim cannot start, is handed to `Notifier` through `Background`.
 5. For each claimed run the worker prepares a workspace (local directory in place, or a checkout of the
    automation's `ref`: a clone sharing the objects of the repository's bare mirror, kept across the run's
    attempts), loads `<autoDir>/auto.config.ts` in a short-lived `bun` process on the run's first attempt
@@ -67,11 +68,17 @@ requests, gives in-flight ones 20 s (`REQUEST_DRAIN` in `main.ts`) and backgroun
 - `Automations` (`src/core/automations.ts` + `automationRules.ts`): validation, secret references, ids.
 - `Secrets` (`src/core/secrets.ts`): AES-GCM through `SecretCipher`; values are revealed only to a claim.
 - `Runs` (`src/core/runs.ts`): enqueue with dedupe, list, logs pages, cancel, retry.
-- `RunQueue` (`src/core/runQueue.ts`): the server side of the executor protocol and lease expiry.
+- `RunQueue` (`src/core/runQueue.ts`): the server side of the executor protocol and lease expiry; hands every
+  settled `failed` or `interrupted` run (including one that failed at claim) to `Notifier` through `Background`.
+- `Notifier` (`src/core/notifier.ts`): POSTs an automation's run notification to its webhook secret and records
+  the attempt; `Notifications` (`src/core/notifications.ts`) lists the attempts for the API;
+  `NotificationSender` (`src/core/notificationSender.ts`): one implementation over `HttpClient` (10 s,
+  transient retries, at-least-once; failure reasons carry no URL), over `fetch` on both hosts
+  (`fetchNotificationSender`).
 - `Deliveries` (`src/core/deliveries.ts`): record, verify, evaluate and replay hook requests, and record
   an operator's manual run (`POST /api/automations/:id/runs`, source `manual`, past the trigger).
 - Stores (`src/core/stores.ts`): `AutomationStore`, `SecretStore`, `RunStore`, `RunLogStore`,
-  `DeliveryStore`. The operations that race are single store operations (one SQL statement or D1
+  `DeliveryStore`, `NotificationStore`. The operations that race are single store operations (one SQL statement or D1
   batch): `AutomationStore.remove` deletes the automation and cancels its queued runs;
   `RunStore.enqueue` inserts only while the automation exists (and applies dedupe); `RunStore.claim`
   returns each run with its automation; `cancel` and `expireLeases`; `heartbeat`, `finish` and

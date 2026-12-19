@@ -28,6 +28,12 @@ const automationText = (automation: Automation): string =>
     ["ref", orDash(automation.ref)],
     ["autoDir", automation.autoDir],
     ["trigger", automation.trigger.kind],
+    [
+      "notify",
+      automation.notify === null
+        ? "off"
+        : `${automation.notify.secret} on ${automation.notify.on.join(", ")}`,
+    ],
     ["env", automation.env.map((variable) => variable.key).join(", ") || "-"],
     ["secrets", bindingsText(automation.secrets)],
     ["concurrency", String(automation.concurrency)],

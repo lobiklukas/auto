@@ -14,6 +14,7 @@ export const automationJson = {
   env: [{ key: "NODE_ENV", value: "production" }],
   secrets: [],
   trigger: { kind: "http" },
+  notify: null,
   concurrency: 1,
   maxAttempts: 3,
   dedupe: "active",

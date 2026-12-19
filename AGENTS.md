@@ -56,8 +56,10 @@ To set up, run or debug a workflow or automation, use the `auto` CLI: `.pi/skill
 The source of truth is `docs/plans/contract.md`; change it there first. In short:
 
 - Automation: `{ id, name, repo, ref, autoDir, env: {key,value}[], secrets: {secret,env?}[], trigger,
-  concurrency, maxAttempts, dedupe, enabled, createdAt, updatedAt }`. `repo` is a local directory path
-  (relative to the worker's cwd) or a git URL.
+  notify: { secret, on: ("failed"|"interrupted")[] } | null, concurrency, maxAttempts, dedupe, enabled,
+  createdAt, updatedAt }`. `repo` is a local directory path (relative to the worker's cwd) or a git URL.
+  `notify` names one secret holding an http(s) webhook URL (e.g. a Slack incoming webhook); `on` lists at
+  least one outcome and defaults to both.
 - Workflow config: `.auto/auto.config.ts` → `{ runtime: "process"|"container"|"sandbox", setup?, run,
   timeout? (max 12h), image?, dockerfile?, resources?, docker?, cache? }`. The executor runs `process` (host
   shell) and `container` (one Docker container per attempt, `docker exec` steps, env via a `0600` env file,
@@ -70,6 +72,11 @@ The source of truth is `docs/plans/contract.md`; change it there first. In short
   `AUTO_STATE_RETENTION` after the run.
 - Trigger endpoint: `POST /hooks/:automationId` with any JSON body → `202 { delivery, run }`; the run is
   `queued` and never awaited.
+- Run notifications: when a run ends `failed` or `interrupted` (including a run that fails at claim),
+  `Notifier` POSTs a JSON body (`text` for Slack plus `automation` and the run's fields, `result` included) to
+  the automation's webhook secret and records the attempt (`sent`/`failed` + reason; never the webhook URL).
+  Delivery is at-least-once (a transport error or 5xx is retried); `GET /api/notifications` and
+  `auto notifications list` list the attempts. A `succeeded` or `cancelled` run never notifies.
 - Runs: `queued → running → succeeded | failed | cancelled`, or back to `queued` / `interrupted` when a
   worker's lease expires. Logs are chunks: `GET /api/runs/:id/logs?after=<seq>`. A workflow's structured
   result is any JSON value (max 32 KiB, secrets masked) it writes to `$AUTO_STATE_DIR/result.json`; the

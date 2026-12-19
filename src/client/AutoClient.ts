@@ -15,6 +15,7 @@ import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { Automation, AutomationInput, AutomationPatch } from "../domain/Automation.ts";
 import { Delivery, type DeliveryStatus, HookResponse, ManualRunInput } from "../domain/Delivery.ts";
 import type { AutomationId, DeliveryId, RunId, SecretId } from "../domain/Ids.ts";
+import { Notification } from "../domain/Notification.ts";
 import { Run, RunLogPage, type RunStatus } from "../domain/Run.ts";
 import { Secret, SecretInput, SecretUpdate } from "../domain/Secret.ts";
 import { SessionLogin } from "../domain/Session.ts";
@@ -48,11 +49,19 @@ const AutomationList = Schema.Array(Automation);
 const SecretList = Schema.Array(Secret);
 const RunList = Schema.Array(Run);
 const DeliveryList = Schema.Array(Delivery);
+const NotificationList = Schema.Array(Notification);
 
 /** The list filters with the automation's id and the status typed. */
 export type ListQuery<Status> = ListQueryParams & {
   readonly automationId?: AutomationId | undefined;
   readonly status?: Status | undefined;
+};
+
+/** The filters of `listNotifications`. */
+export type NotificationQuery = {
+  readonly automationId?: AutomationId | undefined;
+  readonly runId?: RunId | undefined;
+  readonly limit?: number | undefined;
 };
 
 /** What `trigger` posts to a hook: the body is sent byte for byte, so a signature over it stays valid. */
@@ -104,6 +113,9 @@ export interface AutoClientService {
   readonly getDelivery: (id: DeliveryId) => Effect.Effect<Delivery, AutoClientError>;
   /** A new delivery evaluated from the stored body, without the trigger's verification. */
   readonly replayDelivery: (id: DeliveryId) => Effect.Effect<Delivery, AutoClientError>;
+  readonly listNotifications: (
+    query?: NotificationQuery,
+  ) => Effect.Effect<ReadonlyArray<Notification>, AutoClientError>;
   /** Fires the hook: the delivery it recorded and the run it queued, if any. */
   readonly trigger: (
     automationId: AutomationId,
@@ -304,6 +316,9 @@ export const makeAutoClient = (options: AutoClientOptions) =>
       ),
       replayDelivery: Effect.fn("AutoClient.replayDelivery")((id) =>
         send(HttpClientRequest.post(apiPaths.deliveryReplay(id)), Delivery),
+      ),
+      listNotifications: Effect.fn("AutoClient.listNotifications")((query = {}) =>
+        send(HttpClientRequest.get(apiPaths.notifications(query)), NotificationList),
       ),
       trigger: Effect.fn("AutoClient.trigger")((automationId, payload) =>
         send(

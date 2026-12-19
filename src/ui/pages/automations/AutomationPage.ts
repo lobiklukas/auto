@@ -52,6 +52,7 @@ import type { AutoClientError } from "../../../client/AutoClient.ts";
 import { type Automation, bindingEnv } from "../../../domain/Automation.ts";
 import { HookResponse } from "../../../domain/Delivery.ts";
 import { AutomationId } from "../../../domain/Ids.ts";
+import type { NotificationRule } from "../../../domain/Notification.ts";
 import type { Run } from "../../../domain/Run.ts";
 import {
   DEFAULT_SENTRY_BASE_URL,
@@ -278,6 +279,12 @@ const RecentRuns = (
 const listOrAny = (values: ReadonlyArray<string> | undefined): string =>
   values === undefined || values.length === 0 ? "any" : values.join(", ");
 
+const notifySummary = (rule: NotificationRule | null): string => {
+  if (rule === null) return "off";
+  if (rule.on.length === 0) return `${rule.secret} (no outcomes selected)`;
+  return `${rule.secret} on ${rule.on.join(", ")}`;
+};
+
 const SentryFilters = (h: H, trigger: SentryTrigger) => {
   const tags = Object.entries(trigger.filters.tags ?? {});
   return h.dl
@@ -422,6 +429,7 @@ const Configuration = (h: H, automation: Automation) =>
       SpecRow(h, "Concurrency", String(automation.concurrency)),
       SpecRow(h, "Max attempts", String(automation.maxAttempts)),
       SpecRow(h, "Dedupe", automation.dedupe),
+      SpecRow(h, "Notifications", notifySummary(automation.notify)),
       SpecRow(h, "Enabled", automation.enabled ? "yes" : "no"),
     ),
   ]);

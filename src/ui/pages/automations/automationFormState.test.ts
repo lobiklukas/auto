@@ -55,6 +55,27 @@ describe("automationFormState", () => {
     }
   });
 
+  it("round-trips the notification rule, and clears it when no secret is chosen", () => {
+    const notified = testAutomation({
+      notify: { secret: "SLACK_WEBHOOK", on: ["failed", "interrupted"] },
+    });
+    expect(roundTrip(notified)).toEqual(Result.succeed(fieldsOf(notified)));
+    expect(roundTrip(testAutomation({ notify: null }))).toEqual(
+      Result.succeed(fieldsOf(testAutomation({ notify: null }))),
+    );
+    const { form, rows } = formOf(notified);
+    expect(form.values.notifySecret).toBe("SLACK_WEBHOOK");
+    expect(rows.notifyOn).toEqual(["failed", "interrupted"]);
+    expect(automationInputOf({ ...form.values, notifySecret: "" }, rows)).toEqual(
+      Result.map(automationInputOf(form.values, rows), (input) => ({ ...input, notify: null })),
+    );
+    const noOutcomes = automationInputOf(form.values, { ...rows, notifyOn: [] });
+    expect(noOutcomes._tag).toBe("Failure");
+    if (noOutcomes._tag === "Failure") {
+      expect(noOutcomes.failure).toMatch(/^notify on must list at least one outcome/);
+    }
+  });
+
   it("leaves a list filter out until it is set, whatever its text holds", () => {
     const values = {
       ...emptyForm().values,

@@ -18,6 +18,11 @@ import {
 } from "../domain/Delivery.ts";
 import { AutomationId, DeliveryId, RunId } from "../domain/Ids.ts";
 import {
+  DEFAULT_NOTIFICATION_LIST_LIMIT,
+  MAX_NOTIFICATION_LIST_LIMIT,
+  NotificationListLimit,
+} from "../domain/Notification.ts";
+import {
   DEFAULT_RUN_LIST_LIMIT,
   LogCursor,
   MAX_RUN_LIST_LIMIT,
@@ -275,6 +280,31 @@ const deliveriesReplay = defineTool({
   run: (input, client) => client.replayDelivery(input.delivery),
 });
 
+const notificationsList = defineTool({
+  name: "notifications_list",
+  title: "List notifications",
+  description:
+    "List run notification attempts, newest first; optionally filtered by automation id and run id. " +
+    "Each attempt has a `status` (`sent` or `failed`) and a `reason`.",
+  args: Schema.Struct({
+    automationId: Schema.optionalKey(AutomationId).annotate({
+      description: "Only notifications of this automation (its id, aut_…)",
+    }),
+    runId: Schema.optionalKey(RunId).annotate({
+      description: "Only notifications about this run (run_…)",
+    }),
+    limit: Schema.optionalKey(NotificationListLimit).annotate({
+      description: `At most this many, newest first (1..${MAX_NOTIFICATION_LIST_LIMIT}, default ${DEFAULT_NOTIFICATION_LIST_LIMIT})`,
+    }),
+  }),
+  run: (input, client) =>
+    client.listNotifications({
+      automationId: input.automationId,
+      runId: input.runId,
+      limit: input.limit,
+    }),
+});
+
 const secretsList = defineTool({
   name: "secrets_list",
   title: "List secrets",
@@ -295,6 +325,7 @@ export const tools: ReadonlyArray<McpTool> = [
   deliveriesList,
   deliveriesGet,
   deliveriesReplay,
+  notificationsList,
   secretsList,
 ];
 

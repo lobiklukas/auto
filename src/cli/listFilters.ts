@@ -1,17 +1,28 @@
-/** The filters `runs list` and `deliveries list` share, and the query they make. */
+/** The filters `runs list`, `deliveries list` and `notifications list` share, and the queries they make. */
 import { Effect, Option, type Schema } from "effect";
 import { Flag } from "effect/cli";
 import type { ListQuery } from "../client/AutoClient.ts";
 import { findAutomation } from "./lookup.ts";
 
+/** The `--automation <id|name>` filter the list commands share. */
+export const automationFlag = Flag.String("automation").pipe(
+  Flag.withDescription("Only this automation's (id or name)"),
+  Flag.optional,
+);
+
+/** The id the `--automation` flag names, looked up by id or name; undefined when omitted. */
+export const automationQuery = Effect.fn("cli.automationQuery")(function* (
+  automation: Option.Option<string>,
+) {
+  const found = yield* Effect.transposeOption(Option.map(automation, findAutomation));
+  return Option.getOrUndefined(Option.map(found, (each) => each.id));
+});
+
 export const listFilterFlags = <const Status extends string>(
   statuses: ReadonlyArray<Status>,
   limit: Schema.ConstraintCodec<number, number, never, never>,
 ) => ({
-  automation: Flag.String("automation").pipe(
-    Flag.withDescription("Only this automation's (id or name)"),
-    Flag.optional,
-  ),
+  automation: automationFlag,
   status: Flag.Literals("status", statuses).pipe(
     Flag.withDescription("Only those with this status"),
     Flag.optional,
@@ -33,9 +44,9 @@ type ListFilters<Status> = {
 export const listQuery = Effect.fn("cli.listQuery")(function* <Status extends string>(
   filters: ListFilters<Status>,
 ) {
-  const automation = yield* Effect.transposeOption(Option.map(filters.automation, findAutomation));
+  const automationId = yield* automationQuery(filters.automation);
   const query: ListQuery<Status> = {
-    automationId: Option.getOrUndefined(Option.map(automation, (found) => found.id)),
+    automationId,
     status: Option.getOrUndefined(filters.status),
     limit: Option.getOrUndefined(filters.limit),
   };

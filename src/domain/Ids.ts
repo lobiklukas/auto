@@ -35,6 +35,13 @@ export const DeliveryId = Schema.String.pipe(
 );
 export type DeliveryId = typeof DeliveryId.Type;
 
+/** Notification ids (`ntf_`). */
+export const NotificationId = Schema.String.pipe(
+  Schema.check(Schema.isPattern(new RegExp(`^ntf_${ID_BODY}$`))),
+  Schema.brand("NotificationId"),
+);
+export type NotificationId = typeof NotificationId.Type;
+
 /** ISO 8601, UTC (the shape `Date.prototype.toISOString` produces). */
 export const Timestamp = Schema.String.pipe(
   Schema.check(Schema.isPattern(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/)),

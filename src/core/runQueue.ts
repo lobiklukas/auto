@@ -16,6 +16,8 @@ import type {
 import type { RunId } from "../domain/Ids.ts";
 import { LeaseLost, type Run, RunNotFound, type RunStorageError } from "../domain/Run.ts";
 import type { SecretStorageError, SecretValue } from "../domain/Secret.ts";
+import { Background } from "./background.ts";
+import { Notifier } from "./notifier.ts";
 import { Secrets } from "./secrets.ts";
 import { type ClaimedRow, type ExpiredLeases, RunLogStore, RunStore } from "./stores.ts";
 import { isoAfter, nowIso } from "./time.ts";
@@ -63,6 +65,8 @@ const make = Effect.gen(function* () {
   const store = yield* RunStore;
   const logs = yield* RunLogStore;
   const secrets = yield* Secrets;
+  const notifier = yield* Notifier;
+  const background = yield* Background;
   const { leaseMs } = yield* RunQueueConfig;
 
   /** Fails with LeaseLost, or RunNotFound when the run does not exist at all. */
@@ -77,8 +81,24 @@ const make = Effect.gen(function* () {
         ),
       );
 
+  /**
+   * Hands a run settled by the server (finish, a failed claim, lease expiry)
+   * to the notifier when it ended `failed` or `interrupted`, and returns it.
+   */
+  const settled = Effect.fn("RunQueue.settled")(function* (run: Run | undefined) {
+    if (run !== undefined && (run.status === "failed" || run.status === "interrupted")) {
+      yield* background.run(notifier.notifyRun(run));
+    }
+    return run;
+  });
+
   const expireLeases = Effect.fn("RunQueue.expireLeases")(function* () {
-    return yield* store.expireLeases(yield* nowIso);
+    const expired = yield* store.expireLeases(yield* nowIso);
+    yield* Effect.forEach(expired.interrupted, (run) => settled(run), {
+      concurrency: 4,
+      discard: true,
+    });
+    return expired;
   });
 
   /** Fails a claimed run that cannot start, with the reason as its error. */
@@ -87,7 +107,7 @@ const make = Effect.gen(function* () {
     run: Run,
     { reason }: RunCannotStart,
   ) {
-    yield* store.finish({
+    const failed = yield* store.finish({
       id: run.id,
       workerId,
       attempt: run.attempt,
@@ -97,6 +117,7 @@ const make = Effect.gen(function* () {
       result: null,
       finishedAt: yield* nowIso,
     });
+    return yield* settled(failed);
   });
 
   /**
@@ -207,6 +228,7 @@ const make = Effect.gen(function* () {
     if (finished === undefined) {
       return yield* leaseFailure(id, { workerId: request.workerId, attempt: request.attempt });
     }
+    yield* settled(finished);
     return finished;
   });
 

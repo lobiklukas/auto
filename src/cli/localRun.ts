@@ -82,6 +82,7 @@ const localClaim = Effect.fn("cli.localClaim")(function* <R>(input: LocalRunInpu
     env: input.env,
     secrets: [],
     trigger: { kind: "http" },
+    notify: null,
     concurrency: 1,
     maxAttempts: 1,
     dedupe: "none",

@@ -92,6 +92,25 @@ describe("auto automations", () => {
     }).pipe(Effect.provide(cliTestLayer())),
   );
 
+  it.effect("get prints the notify rule on a terminal", () =>
+    Effect.gen(function* () {
+      yield* setSecret("SLACK_WEBHOOK", "https://hooks.slack.example/services/T/B/X");
+      const file = yield* writeSpec({
+        name: "hello",
+        repo: "examples/hello-auto",
+        notify: { secret: "SLACK_WEBHOOK", on: ["failed", "interrupted"] },
+      });
+      yield* runAuto(["automations", "apply", "-f", file]);
+      const shown = yield* runAuto(["automations", "get", "hello"], { tty: true });
+      assert.match(shown.stdout, /^notify: +SLACK_WEBHOOK on failed, interrupted$/m);
+
+      const off = yield* writeSpec({ name: "hello", repo: "examples/hello-auto" });
+      yield* runAuto(["automations", "apply", "-f", off]);
+      const without = yield* runAuto(["automations", "get", "hello"], { tty: true });
+      assert.match(without.stdout, /^notify: +off$/m);
+    }).pipe(Effect.provide(cliTestLayer())),
+  );
+
   it.effect("secrets --add and --remove change the bindings, and only when they differ", () =>
     Effect.gen(function* () {
       yield* setSecret("A_TOKEN", "a");
