@@ -3,14 +3,17 @@
  * secret, API token, base URL and every filter). A list filter is "any"
  * until it is set; a set one matches only what it lists.
  */
+import { DateTime, Result } from "effect";
 import { RadioGroupItem, RadioGroupPrimitive, RadioGroupRoot } from "@/components/ui/radio-group";
+import { formatTimestampIn } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { DEFAULT_SCHEDULE_TIMEZONE } from "../../../domain/Schedule.ts";
 import {
   DEFAULT_SENTRY_BASE_URL,
   type SentryIssueEvent,
   SentryLevel,
 } from "../../../domain/Trigger.ts";
-import type { SentryListFilter } from "./automationFormState.ts";
+import { schedulePreview, type SentryListFilter } from "./automationFormState.ts";
 import { AutomationFormMessage, type FormView } from "./AutomationFormModel.ts";
 import {
   CheckboxField,
@@ -29,7 +32,7 @@ const ISSUE_EVENTS: ReadonlyArray<{ readonly event: SentryIssueEvent; readonly l
   { event: "regression", label: "Regressions (issue unresolved)" },
 ];
 
-type TriggerKind = "http" | "sentry";
+type TriggerKind = "http" | "sentry" | "schedule";
 
 const TRIGGER_KINDS: ReadonlyArray<{
   readonly kind: TriggerKind;
@@ -45,6 +48,11 @@ const TRIGGER_KINDS: ReadonlyArray<{
     kind: "sentry",
     label: "Sentry issue webhooks",
     detail: "Signed issue webhooks from a Sentry integration, kept when they pass the filters.",
+  },
+  {
+    kind: "schedule",
+    label: "Schedule (cron)",
+    detail: "Runs on a cron schedule, e.g. daily at 03:00, in UTC or an IANA timezone.",
   },
 ];
 
@@ -213,6 +221,59 @@ const SentryFilterFields = (h: H, view: FormView) => {
   );
 };
 
+const ScheduleFields = (h: H, view: FormView) => {
+  const { values } = view.model.form;
+  const zone = values.timezone.trim() === "" ? DEFAULT_SCHEDULE_TIMEZONE : values.timezone.trim();
+  const preview =
+    values.cron.trim() === "" ? null : schedulePreview(values, DateTime.nowUnsafe(), 3);
+  return h.div.class("flex flex-col gap-5").children(
+    h.div.class("grid gap-5 sm:grid-cols-2").children(
+      TextField(h, view, {
+        field: "cron",
+        id: "schedule-cron",
+        label: "Cron expression",
+        placeholder: "0 3 * * *",
+        hint: "5-field cron (minute hour day month weekday), e.g. 0 3 * * *; seconds are optional.",
+        mono: true,
+        required: true,
+      }),
+      TextField(h, view, {
+        field: "timezone",
+        id: "schedule-timezone",
+        label: "Timezone",
+        placeholder: "UTC",
+        hint: "Optional IANA timezone, e.g. Europe/Berlin; default UTC.",
+        mono: true,
+      }),
+    ),
+    h.div.class("flex flex-col gap-2").children(
+      h.p.class("text-[13px] font-medium text-foreground").children("Next runs"),
+      preview === null
+        ? h.p
+            .class("text-[13px] text-muted-foreground")
+            .attr("data-slot", "schedule-preview-hint")
+            .children("Enter a cron expression to see the next runs.")
+        : Result.match(preview, {
+            onFailure: (message) =>
+              h.p
+                .class("text-[13px] text-destructive")
+                .attr("data-slot", "schedule-preview-error")
+                .children(message),
+            onSuccess: (fires) =>
+              h.ul
+                .class("flex flex-col gap-1 font-mono text-[13px] text-muted-foreground")
+                .attr("aria-label", "Next runs")
+                .attr("data-slot", "schedule-next-fires")
+                .children(
+                  fires.map((iso) =>
+                    h.li.key(iso).class("tabular-nums").children(formatTimestampIn(iso, zone)),
+                  ),
+                ),
+          }),
+    ),
+  );
+};
+
 export const TriggerFields = (h: H, view: FormView) => {
   const { values } = view.model.form;
   return Section(
@@ -220,8 +281,7 @@ export const TriggerFields = (h: H, view: FormView) => {
     {
       id: "automation-trigger",
       title: "Trigger",
-      description:
-        "What starts a run. Either way, each request lands on the automation's webhook URL.",
+      description: "What starts a run: a hook request, Sentry issue webhooks, or a cron schedule.",
     },
     TriggerKindChoice(h, view),
     values.trigger === "sentry"
@@ -253,16 +313,18 @@ export const TriggerFields = (h: H, view: FormView) => {
           }),
           SentryFilterFields(h, view),
         )
-      : SelectField(h, view, {
-          field: "tokenSecret",
-          id: "http-token-secret",
-          label: "Token secret",
-          choices: secretOptions(
-            view.secrets,
-            values.tokenSecret,
-            "None: the URL is the only secret",
-          ),
-          hint: "When set, a request needs ?token= or the X-Auto-Token header with its value.",
-        }),
+      : values.trigger === "schedule"
+        ? ScheduleFields(h, view)
+        : SelectField(h, view, {
+            field: "tokenSecret",
+            id: "http-token-secret",
+            label: "Token secret",
+            choices: secretOptions(
+              view.secrets,
+              values.tokenSecret,
+              "None: the URL is the only secret",
+            ),
+            hint: "When set, a request needs ?token= or the X-Auto-Token header with its value.",
+          }),
   );
 };

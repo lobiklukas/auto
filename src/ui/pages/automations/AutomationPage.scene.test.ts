@@ -146,6 +146,33 @@ describe("AutomationPage", () => {
     }),
   );
 
+  it.effect("shows a schedule trigger's cron and timezone instead of a curl", () =>
+    Effect.gen(function* () {
+      const scheduled = testAutomation({
+        trigger: { kind: "schedule", cron: "0 3 * * *", timezone: "Europe/Berlin" },
+      });
+      const s = yield* loadedScene(scheduled);
+      s.expect(Locator.attr("data-trigger", "schedule"))
+        .toHaveText("Schedule")
+        .expect(Locator.attr("data-slot", "schedule-note"))
+        .toExist()
+        .expect(Locator.text("0 3 * * *"))
+        .toExist()
+        .expect(Locator.text("Europe/Berlin"))
+        .toExist()
+        .expect(Locator.text("Next runs"))
+        .toExist()
+        .expect(Locator.attr("data-slot", "hook-url"))
+        .toBeAbsent()
+        .expect(HtmlLocator.role("button", { name: "Copy webhook URL" }))
+        .toBeAbsent()
+        .expect(HtmlLocator.role("group", { name: "curl example" }))
+        .toBeAbsent()
+        .expect(HtmlLocator.role("group", { name: "Sentry filters" }))
+        .toBeAbsent();
+    }),
+  );
+
   it.effect("shows its notification rule in the configuration", () =>
     Effect.gen(function* () {
       const notified = testAutomation({

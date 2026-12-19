@@ -1,7 +1,13 @@
 import { NodeServices } from "@effect/platform-node";
 import { describe, expect, it } from "@effect/vitest";
 import { Effect, Layer } from "effect";
-import { AutomationStore, NotificationStore, RunLogStore, RunStore } from "../../core/stores.ts";
+import {
+  AutomationStore,
+  NotificationStore,
+  RunLogStore,
+  RunStore,
+  ScheduleStore,
+} from "../../core/stores.ts";
 import { AutomationId, NotificationId, RunId } from "../../domain/Ids.ts";
 import type { Notification } from "../../domain/Notification.ts";
 import { d1Stores } from "./index.ts";
@@ -109,6 +115,14 @@ const expectUpgradedRows = Effect.gen(function* () {
   };
   yield* notifications.record(notification);
   expect(yield* notifications.list({ runId: SUCCEEDED, limit: 10 })).toEqual([notification]);
+
+  const schedules = yield* ScheduleStore;
+  expect(yield* schedules.get(AUTOMATION)).toBeUndefined();
+  expect(yield* schedules.claimSlot({ automationId: AUTOMATION, slot: FINISHED })).toBe(true);
+  expect(yield* schedules.get(AUTOMATION)).toEqual({
+    automationId: AUTOMATION,
+    lastSlot: FINISHED,
+  });
 });
 
 describe("SQLite migrations at boot", () => {
@@ -121,6 +135,7 @@ describe("SQLite migrations at boot", () => {
         "0002_v1.sql",
         "0003_run_result.sql",
         "0004_notifications.sql",
+        "0005_schedule.sql",
       ]);
 
       const first = yield* Effect.scoped(openMigratedSqlite(filename));
@@ -145,7 +160,12 @@ describe("SQLite migrations at boot", () => {
       const filename = yield* temporaryDatabasePath;
       yield* bootAt0001(filename);
       const { db, applied } = yield* openMigratedSqlite(filename);
-      expect(applied).toEqual(["0002_v1.sql", "0003_run_result.sql", "0004_notifications.sql"]);
+      expect(applied).toEqual([
+        "0002_v1.sql",
+        "0003_run_result.sql",
+        "0004_notifications.sql",
+        "0005_schedule.sql",
+      ]);
       yield* expectUpgradedRows.pipe(
         Effect.provide(Layer.suspend(() => d1Stores(sqliteD1Client(db)))),
       );

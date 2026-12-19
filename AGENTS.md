@@ -72,6 +72,14 @@ The source of truth is `docs/plans/contract.md`; change it there first. In short
   `AUTO_STATE_RETENTION` after the run.
 - Trigger endpoint: `POST /hooks/:automationId` with any JSON body → `202 { delivery, run }`; the run is
   `queued` and never awaited.
+- Schedule trigger: `{ kind: "schedule", cron, timezone? }` (IANA timezone, default UTC) fires the latest due
+  slot per tick (every 15 s on Bun, a `* * * * *` Cloudflare Cron Trigger, `POST /api/schedule/tick` for ops),
+  claiming it atomically in `schedule_state`; slots at or before `createdAt` or the last schedule edit are
+  skipped. A due slot records a
+  `schedule` delivery and a run with event `{ source: "schedule", scheduledFor, cron, timezone }` and dedupe key
+  `schedule:<scheduledFor>`; a disabled automation records an `ignored` delivery and advances its slot. A hook
+  request to a schedule automation is `401 HookRejected`; replaying a schedule delivery runs its stored event
+  without claiming a slot.
 - Run notifications: when a run ends `failed` or `interrupted` (including a run that fails at claim),
   `Notifier` POSTs a JSON body (`text` for Slack plus `automation` and the run's fields, `result` included) to
   the automation's webhook secret and records the attempt (`sent`/`failed` + reason; never the webhook URL).

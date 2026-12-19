@@ -1,6 +1,7 @@
 /**
- * One request to `/hooks/:automationId`, recorded whatever its outcome, or one
- * manual run (`POST /api/automations/:id/runs`, source `manual`).
+ * One request to `/hooks/:automationId`, recorded whatever its outcome, one
+ * manual run (`POST /api/automations/:id/runs`, source `manual`), or one due
+ * schedule slot (source `schedule`).
  *
  * - pending  stored, evaluation not finished (async trigger kinds)
  * - accepted a run was queued, or deduplicated onto an existing run (runId set)
@@ -14,7 +15,7 @@ import { AutomationId, DeliveryId, RunId, Timestamp } from "./Ids.ts";
 import { Run } from "./Run.ts";
 import { TriggerKind } from "./Trigger.ts";
 
-/** What sent a delivery: a trigger kind's hook, or an operator's manual run. */
+/** What sent a delivery: a trigger kind's hook or schedule slot, or an operator's manual run. */
 export const DeliverySource = Schema.Union([TriggerKind, Schema.Literal("manual")]);
 export type DeliverySource = typeof DeliverySource.Type;
 

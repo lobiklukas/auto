@@ -4,7 +4,7 @@
  * filters), and its configuration, environment and secrets. Run now, Edit
  * and a menu (copy the webhook URL, deliveries, delete) sit in the header.
  */
-import { Layer, Option, Schema } from "effect";
+import { DateTime, Layer, Option, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component, Head, Router, UiSchema, type View } from "effect/ui";
 import { Html } from "effect/ui/html";
@@ -33,7 +33,7 @@ import {
 } from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ToastProvider } from "@/components/ui/sonner";
-import { formatShortTime, formatTimestamp } from "@/lib/format";
+import { formatShortTime, formatTimestamp, formatTimestampIn } from "@/lib/format";
 import { Icon } from "@/lib/icon";
 import {
   ActivityIcon,
@@ -54,6 +54,11 @@ import { HookResponse } from "../../../domain/Delivery.ts";
 import { AutomationId } from "../../../domain/Ids.ts";
 import type { NotificationRule } from "../../../domain/Notification.ts";
 import type { Run } from "../../../domain/Run.ts";
+import {
+  DEFAULT_SCHEDULE_TIMEZONE,
+  parseSchedule,
+  scheduleFires,
+} from "../../../domain/Schedule.ts";
 import {
   DEFAULT_SENTRY_BASE_URL,
   type SentryTrigger,
@@ -310,96 +315,132 @@ const SentryFilters = (h: H, trigger: SentryTrigger) => {
     );
 };
 
-const Webhook = (h: H, automation: Automation) => {
+const HookUrl = (h: H, url: string) =>
+  h.div
+    .class(
+      "flex min-w-0 items-center gap-2 rounded-md border border-border bg-background py-1 pr-1 pl-2",
+    )
+    .children(
+      Badge(h, {
+        variant: "outline",
+        class: "rounded-sm px-1.5 font-mono text-[11px] text-foreground",
+      }).children("POST"),
+      h.code
+        .class("min-w-0 flex-1 truncate font-mono text-[13px] text-foreground")
+        .attrs({ title: url, "data-slot": "hook-url" })
+        .children(url),
+      Button(h, {
+        variant: "ghost",
+        size: "icon-sm",
+        props: { type: "button" },
+        onPress: AutomationMessage.ClickedCopyHookUrl(),
+      })
+        .attrs({ "aria-label": "Copy webhook URL", title: "Copy webhook URL" })
+        .children(Icon(h, CopyIcon, { class: "size-3.5" })),
+    );
+
+/** What the trigger card shows: a hook example, Sentry filters, or the cron schedule. */
+const TriggerDetails = (h: H, automation: Automation) => {
+  const { trigger } = automation;
   const url = hookUrlOf(automation.id);
+  switch (trigger.kind) {
+    case "http":
+      return h.div.class("flex flex-col gap-4").children(
+        HookUrl(h, url),
+        CodeBlock(h, { size: "sm" })
+          .attr("role", "group")
+          .attr("aria-label", "curl example")
+          .children(
+            CodeBlockHeader(h, { class: "border-b border-border pb-2" }).children(
+              CodeBlockTitle(h, { class: "text-xs text-muted-foreground" }).children(
+                Icon(h, TerminalIcon, { class: "size-3.5 text-faint" }),
+                "curl",
+              ),
+              CodeBlockActions(h).children(
+                CodeBlockCopyButton(h, {
+                  key: "copy-curl",
+                  props: { value: curlExample(url, trigger.tokenSecret) },
+                }),
+              ),
+            ),
+            CodeBlockContent(h, {
+              text: curlExample(url, trigger.tokenSecret),
+              wrap: true,
+              class: "text-[13px] leading-5",
+            }),
+          ),
+        trigger.tokenSecret !== undefined &&
+          h.p
+            .class("flex gap-2 text-[13px] text-muted-foreground")
+            .attr("data-slot", "token-note")
+            .children(
+              Icon(h, InfoIcon, { class: "mt-0.5 size-3.5 shrink-0 text-faint" }),
+              h.span.children(
+                "Replace … with the value of the secret ",
+                h.a
+                  .class(cn(inlineLinkClass, "font-mono text-xs text-foreground"))
+                  .attr("href", AppRoute.Secrets.href())
+                  .children(trigger.tokenSecret),
+                ", or send it in the ",
+                h.code.class("font-mono text-xs text-foreground").children(TOKEN_HEADER),
+                " header.",
+              ),
+            ),
+      );
+    case "sentry":
+      return h.div.class("flex flex-col gap-4").children(
+        HookUrl(h, url),
+        h.p
+          .class("flex gap-2 text-[13px] text-muted-foreground")
+          .attr("data-slot", "sentry-note")
+          .children(
+            Icon(h, InfoIcon, { class: "mt-0.5 size-3.5 shrink-0 text-faint" }),
+            h.span.children(
+              "Sentry signs each webhook body with the client secret, so a plain curl is refused. Use Run now to test the workflow.",
+            ),
+          ),
+        SentryFilters(h, trigger),
+      );
+    case "schedule": {
+      const zone = trigger.timezone ?? DEFAULT_SCHEDULE_TIMEZONE;
+      const next = scheduleFires(parseSchedule(trigger), DateTime.nowUnsafe(), 3)
+        .map((iso) => formatTimestampIn(iso, zone))
+        .join(", ");
+      return h.div.class("flex flex-col gap-4").children(
+        h.p
+          .class("flex gap-2 text-[13px] text-muted-foreground")
+          .attr("data-slot", "schedule-note")
+          .children(
+            Icon(h, InfoIcon, { class: "mt-0.5 size-3.5 shrink-0 text-faint" }),
+            h.span.children(
+              "This automation runs on a cron schedule; its hook refuses requests. Use Run now to test the workflow.",
+            ),
+          ),
+        h.dl
+          .class(specListClass)
+          .attr("aria-label", "Schedule")
+          .children(
+            SpecRow(h, "Cron expression", trigger.cron),
+            SpecRow(h, "Timezone", zone),
+            SpecRow(h, "Next runs", next),
+          ),
+      );
+    }
+  }
+};
+
+const TriggerCard = (h: H, automation: Automation) => {
   const { trigger } = automation;
   return Card(h, { class: "gap-4" })
-    .attr("aria-labelledby", "webhook-title")
+    .attr("aria-labelledby", "trigger-title")
     .children(
       CardHeader(h).children(
         h.h2
-          .id("webhook-title")
+          .id("trigger-title")
           .class("text-sm font-semibold tracking-[-0.01em]")
-          .children("Webhook"),
+          .children(trigger.kind === "schedule" ? "Schedule" : "Webhook"),
       ),
-      CardContent(h, { class: "flex flex-col gap-4" }).children(
-        h.div
-          .class(
-            "flex min-w-0 items-center gap-2 rounded-md border border-border bg-background py-1 pr-1 pl-2",
-          )
-          .children(
-            Badge(h, {
-              variant: "outline",
-              class: "rounded-sm px-1.5 font-mono text-[11px] text-foreground",
-            }).children("POST"),
-            h.code
-              .class("min-w-0 flex-1 truncate font-mono text-[13px] text-foreground")
-              .attrs({ title: url, "data-slot": "hook-url" })
-              .children(url),
-            Button(h, {
-              variant: "ghost",
-              size: "icon-sm",
-              props: { type: "button" },
-              onPress: AutomationMessage.ClickedCopyHookUrl(),
-            })
-              .attrs({ "aria-label": "Copy webhook URL", title: "Copy webhook URL" })
-              .children(Icon(h, CopyIcon, { class: "size-3.5" })),
-          ),
-        trigger.kind === "http"
-          ? [
-              CodeBlock(h, { size: "sm" })
-                .attr("role", "group")
-                .attr("aria-label", "curl example")
-                .children(
-                  CodeBlockHeader(h, { class: "border-b border-border pb-2" }).children(
-                    CodeBlockTitle(h, { class: "text-xs text-muted-foreground" }).children(
-                      Icon(h, TerminalIcon, { class: "size-3.5 text-faint" }),
-                      "curl",
-                    ),
-                    CodeBlockActions(h).children(
-                      CodeBlockCopyButton(h, {
-                        key: "copy-curl",
-                        props: { value: curlExample(url, trigger.tokenSecret) },
-                      }),
-                    ),
-                  ),
-                  CodeBlockContent(h, {
-                    text: curlExample(url, trigger.tokenSecret),
-                    wrap: true,
-                    class: "text-[13px] leading-5",
-                  }),
-                ),
-              trigger.tokenSecret !== undefined &&
-                h.p
-                  .class("flex gap-2 text-[13px] text-muted-foreground")
-                  .attr("data-slot", "token-note")
-                  .children(
-                    Icon(h, InfoIcon, { class: "mt-0.5 size-3.5 shrink-0 text-faint" }),
-                    h.span.children(
-                      "Replace … with the value of the secret ",
-                      h.a
-                        .class(cn(inlineLinkClass, "font-mono text-xs text-foreground"))
-                        .attr("href", AppRoute.Secrets.href())
-                        .children(trigger.tokenSecret),
-                      ", or send it in the ",
-                      h.code.class("font-mono text-xs text-foreground").children(TOKEN_HEADER),
-                      " header.",
-                    ),
-                  ),
-            ]
-          : [
-              h.p
-                .class("flex gap-2 text-[13px] text-muted-foreground")
-                .attr("data-slot", "sentry-note")
-                .children(
-                  Icon(h, InfoIcon, { class: "mt-0.5 size-3.5 shrink-0 text-faint" }),
-                  h.span.children(
-                    "Sentry signs each webhook body with the client secret, so a plain curl is refused. Use Run now to test the workflow.",
-                  ),
-                ),
-              SentryFilters(h, trigger),
-            ],
-      ),
+      CardContent(h, { class: "flex flex-col gap-4" }).children(TriggerDetails(h, automation)),
     );
 };
 
@@ -555,7 +596,7 @@ const automationView = (h: H, model: AutomationModel, data: AutomationData) => {
       .children(
         h.div
           .class("flex min-w-0 flex-col gap-6")
-          .children(RecentRuns(h, automation, data.runs), Webhook(h, automation)),
+          .children(RecentRuns(h, automation, data.runs), TriggerCard(h, automation)),
         h.div
           .class("flex min-w-0 flex-col gap-4")
           .children(

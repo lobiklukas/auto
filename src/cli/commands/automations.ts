@@ -3,6 +3,8 @@ import { Effect, Option } from "effect";
 import { Command, Flag } from "effect/cli";
 import { AutoClient } from "../../client/AutoClient.ts";
 import { type Automation, bindingEnv, type SecretBinding } from "../../domain/Automation.ts";
+import { DEFAULT_SCHEDULE_TIMEZONE } from "../../domain/Schedule.ts";
+import type { Trigger } from "../../domain/Trigger.ts";
 import { applySpec, decodeSpec } from "../automationSpec.ts";
 import { withAutoClient } from "../connection.ts";
 import { parseJson, readSource } from "../input.ts";
@@ -20,6 +22,11 @@ const bindingsText = (bindings: ReadonlyArray<SecretBinding>): string =>
         )
         .join(", ");
 
+const triggerText = (trigger: Trigger): string =>
+  trigger.kind === "schedule"
+    ? `schedule (${trigger.cron}, ${trigger.timezone ?? DEFAULT_SCHEDULE_TIMEZONE})`
+    : trigger.kind;
+
 const automationText = (automation: Automation): string =>
   fields([
     ["id", automation.id],
@@ -27,7 +34,7 @@ const automationText = (automation: Automation): string =>
     ["repo", automation.repo],
     ["ref", orDash(automation.ref)],
     ["autoDir", automation.autoDir],
-    ["trigger", automation.trigger.kind],
+    ["trigger", triggerText(automation.trigger)],
     [
       "notify",
       automation.notify === null

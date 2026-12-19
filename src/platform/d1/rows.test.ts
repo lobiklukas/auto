@@ -63,6 +63,19 @@ describe("D1 rows", () => {
     }),
   );
 
+  it.effect("store and read back a schedule trigger's cron and timezone", () =>
+    Effect.gen(function* () {
+      const { client } = yield* migratedSqlite;
+      const scheduled: Automation = {
+        ...automation,
+        trigger: { kind: "schedule", cron: "0 3 * * *", timezone: "Europe/Berlin" },
+      };
+      const store = makeD1AutomationStore(client);
+      yield* store.insert(scheduled);
+      expect(yield* store.get(scheduled.id)).toEqual(scheduled);
+    }),
+  );
+
   it.effect("store a delivery's headers, body and event as JSON and read them back", () =>
     Effect.gen(function* () {
       const { client } = yield* migratedSqlite;

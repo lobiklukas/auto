@@ -111,6 +111,28 @@ describe("auto automations", () => {
     }).pipe(Effect.provide(cliTestLayer())),
   );
 
+  it.effect("get prints a schedule trigger's cron and timezone", () =>
+    Effect.gen(function* () {
+      const file = yield* writeSpec({
+        name: "nightly",
+        repo: "r",
+        trigger: { kind: "schedule", cron: "0 3 * * *", timezone: "Europe/Berlin" },
+      });
+      yield* runAuto(["automations", "apply", "-f", file]);
+      const shown = yield* runAuto(["automations", "get", "nightly"], { tty: true });
+      assert.match(shown.stdout, /^trigger: +schedule \(0 3 \* \* \*, Europe\/Berlin\)$/m);
+
+      const utcFile = yield* writeSpec({
+        name: "nightly",
+        repo: "r",
+        trigger: { kind: "schedule", cron: "0 3 * * *" },
+      });
+      yield* runAuto(["automations", "apply", "-f", utcFile]);
+      const utcShown = yield* runAuto(["automations", "get", "nightly"], { tty: true });
+      assert.match(utcShown.stdout, /^trigger: +schedule \(0 3 \* \* \*, UTC\)$/m);
+    }).pipe(Effect.provide(cliTestLayer())),
+  );
+
   it.effect("secrets --add and --remove change the bindings, and only when they differ", () =>
     Effect.gen(function* () {
       yield* setSecret("A_TOKEN", "a");

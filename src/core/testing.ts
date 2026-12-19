@@ -22,6 +22,7 @@ import {
   NotificationStore,
   RunLogStore,
   RunStore,
+  ScheduleStore,
   SecretStore,
   type Stores,
 } from "./stores.ts";
@@ -252,9 +253,12 @@ export const storeContract = (name: string, stores: Layer.Layer<Stores>): void =
         const store = yield* seed([kept, removed], [running, queued, other]);
         expect(ids(yield* claim("w1", 1, 10))).toEqual([running.id]);
         const automations = yield* AutomationStore;
+        const schedules = yield* ScheduleStore;
+        expect(yield* schedules.claimSlot({ automationId: removed.id, slot: at(5) })).toBe(true);
 
         expect(yield* automations.remove({ id: removed.id, finishedAt: at(11) })).toBe(true);
         expect(yield* automations.get(removed.id)).toBeUndefined();
+        expect(yield* schedules.get(removed.id)).toBeUndefined();
         expect(yield* store.get(queued.id)).toEqual({
           ...queued,
           status: "cancelled",
@@ -547,6 +551,48 @@ export const storeContract = (name: string, stores: Layer.Layer<Stores>): void =
         expect(yield* store.list({ runId: run1, limit: 10 })).toEqual([third, first]);
         expect(yield* store.list({ automationId: a.id, runId: run2, limit: 10 })).toEqual([second]);
         expect(yield* store.list({ limit: 1 })).toEqual([third]);
+      }).pipe(Effect.provide(stores)),
+    );
+  });
+
+  describe(`${name} ScheduleStore contract`, () => {
+    it.effect("claims a slot only when it is newer than the stored one", () =>
+      Effect.gen(function* () {
+        const store = yield* ScheduleStore;
+        const a = testAutomation(1);
+        const b = testAutomation(2);
+        expect(yield* store.get(a.id)).toBeUndefined();
+
+        expect(yield* store.claimSlot({ automationId: a.id, slot: at(5) })).toBe(true);
+        expect(yield* store.get(a.id)).toEqual({ automationId: a.id, lastSlot: at(5) });
+        expect(yield* store.claimSlot({ automationId: a.id, slot: at(5) })).toBe(false);
+        expect(yield* store.claimSlot({ automationId: a.id, slot: at(4) })).toBe(false);
+        expect(yield* store.get(a.id)).toEqual({ automationId: a.id, lastSlot: at(5) });
+        expect(yield* store.claimSlot({ automationId: a.id, slot: at(6) })).toBe(true);
+        expect(yield* store.get(a.id)).toEqual({ automationId: a.id, lastSlot: at(6) });
+
+        expect(yield* store.claimSlot({ automationId: b.id, slot: at(1) })).toBe(true);
+        expect(yield* store.get(b.id)).toEqual({ automationId: b.id, lastSlot: at(1) });
+        expect(yield* store.get(a.id)).toEqual({ automationId: a.id, lastSlot: at(6) });
+      }).pipe(Effect.provide(stores)),
+    );
+
+    it.effect("claims one slot atomically: two concurrent claims never both win", () =>
+      Effect.gen(function* () {
+        const store = yield* ScheduleStore;
+        const automation = testAutomation(1);
+        const claimed = yield* Effect.all(
+          [
+            store.claimSlot({ automationId: automation.id, slot: at(5) }),
+            store.claimSlot({ automationId: automation.id, slot: at(5) }),
+          ],
+          { concurrency: "unbounded" },
+        );
+        expect(claimed.filter((won) => won)).toHaveLength(1);
+        expect(yield* store.get(automation.id)).toEqual({
+          automationId: automation.id,
+          lastSlot: at(5),
+        });
       }).pipe(Effect.provide(stores)),
     );
   });

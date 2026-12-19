@@ -59,8 +59,17 @@ SentryFilters = {
   unhandledOnly?: boolean,
   minEvents?: number,
 }
-Trigger = HttpTrigger | SentryTrigger                        // tagged on `kind`; default { kind: "http" }
+ScheduleTrigger = {
+  kind: "schedule",
+  cron: string,                     // 5- or 6-field cron expression (Effect Cron.parse)
+  timezone?: string,                // IANA timezone; default "UTC" (not stored when omitted)
+}
+Trigger = HttpTrigger | SentryTrigger | ScheduleTrigger      // tagged on `kind`; default { kind: "http" }
 ```
+
+Cron expressions and timezones are validated with Effect's `Cron.parse(cron, timezone ?? "UTC")` when the
+trigger decodes, so an invalid expression or timezone is `400 InvalidRequest` with the parser's message.
+`triggerSecretNames` returns `[]` for a `schedule` trigger.
 
 ### The `sentry` trigger
 
@@ -98,6 +107,48 @@ SentryEvent = {                     // the run's AUTO_EVENT
 }
 ```
 
+### The `schedule` trigger
+
+A `schedule` trigger fires an automation on a cron schedule (optional IANA timezone, default UTC). The
+`Scheduler` service (`src/core/scheduler.ts`, `tick(now?)`; run every 15 s by the self-hosted Bun server and
+every minute by the Cloudflare Worker's Cron Trigger, and available as `POST /api/schedule/tick`) works in one
+pass:
+
+1. For every automation whose `trigger.kind` is `schedule`, compute its latest due slot at or before `now`
+   (`Cron.prev`, inclusive of a slot exactly at `now`).
+2. Skip the slot when it is at or before the automation's baseline: its `createdAt` on creation, or the time its
+   schedule trigger was last changed (changing the trigger advances `schedule_state` to now, so a new expression
+   does not fire a retroactive slot).
+3. Atomically claim the slot in `schedule_state` (`claimSlot` advances only when the slot is newer than
+   `last_slot`); a slot already claimed by another ticker is skipped.
+4. Record the slot as a `schedule` delivery with `body`/`event` `ScheduleEvent` and dedupe key
+   `schedule:<scheduledFor>`: an enabled automation queues a run (through `Runs.enqueue`, so the automation's
+   `dedupe` policy applies); a disabled automation records the delivery `ignored` with reason
+   `automation is disabled` and no run, still advancing the slot.
+
+At most one slot per automation per tick fires: the latest due slot. A server that was down catches up with one
+late run for the latest missed slot instead of a storm of runs; earlier missed slots are not replayed. A failure
+in one automation is logged and does not stop the others. Delivery is at-most-once per slot: the slot is claimed
+atomically before its delivery is recorded, so a crash or storage failure between the claim and recording the
+delivery loses that slot (it is never retried).
+
+A hook request to a `schedule` automation is refused (`401 HookRejected`, recorded as a `rejected` delivery with
+no body). Replaying a stored schedule delivery (or an ignored one) goes through the trigger handler and queues a
+run with the stored `ScheduleEvent` (`dedupeKey` null) without claiming a slot again — useful for a missed slot
+or re-running a disabled automation's delivery.
+
+```ts
+ScheduleEvent = {                  // the run's AUTO_EVENT
+  source: "schedule",
+  scheduledFor: Timestamp,         // the claimed slot, ISO UTC
+  cron: string,
+  timezone: string,                // the trigger's timezone, or "UTC"
+}
+```
+
+Stored as `schedule_state(automation_id PRIMARY KEY, last_slot)` (migration `0005_schedule.sql`), the latest
+claimed slot per automation, ISO UTC. Deleting an automation removes its `schedule_state` row too.
+
 ## Automation (`src/domain/Automation.ts`)
 
 ```ts
@@ -128,7 +179,8 @@ a plain env key declared twice.
 
 ## Delivery (`src/domain/Delivery.ts`)
 
-Every request to `/hooks/:id` is recorded, and so is every manual run (`POST /api/automations/:id/runs`).
+Every request to `/hooks/:id` is recorded, and so is every manual run (`POST /api/automations/:id/runs`) and every
+claimed schedule slot (`schedule` source, from the scheduler).
 
 ```ts
 DeliveryStatus = "pending" | "accepted" | "ignored" | "rejected" | "failed"
@@ -137,7 +189,7 @@ DeliveryStatus = "pending" | "accepted" | "ignored" | "rejected" | "failed"
 //  ignored  - a filter or a disabled automation said no, or the automation was deleted meanwhile (reason says which)
 //  rejected - authentication failed (bad signature / token), or the body is not JSON; body is not stored, only its size
 //  failed   - evaluation crashed (reason); can be replayed
-Delivery = { id, automationId, source: "http" | "sentry" | "manual", status, reason: string | null,
+Delivery = { id, automationId, source: "http" | "sentry" | "schedule" | "manual", status, reason: string | null,
              receivedAt, evaluatedAt: Timestamp | null,
              headers: Record<string,string>,          // allowlist only: content-type, user-agent, sentry-hook-resource, sentry-hook-timestamp, request-id
              body: unknown, event: unknown | null,    // event = the normalized event handed to the run
@@ -336,10 +388,14 @@ POST   /api/deliveries/:id/replay                      → Delivery (a new deliv
 
 GET    /api/notifications?automationId=&runId=&limit=  → Notification[] (newest first, limit 1..500, default 50)
 
+POST   /api/schedule/tick                              → { fired: AutomationId[], ignored: AutomationId[] }
+                                                         (admin; runs one scheduler pass now)
+
 POST   /hooks/:automationId                            (public; verified by the automation's trigger)
        → 202 { delivery: Delivery, run: Run | null }   (http: evaluated synchronously, run set)
        → 202 { delivery, run: null }                    (sentry: evaluated asynchronously; delivery pending)
-       → 401 { error } on a failed signature/token (the delivery is recorded as rejected)
+       → 401 { error } on a failed signature/token, or on a schedule automation's hook (the delivery is
+                        recorded as rejected)
        → 400 { error } InvalidHookBody when the body is not JSON (an empty body is {}); checked after the
                         signature/token, and the delivery is recorded as rejected
        → 500 { error } when the run cannot be queued (storage); the delivery is recorded as failed, replayable.
@@ -370,8 +426,12 @@ decode (including a field rule or a limit out of range) is `400` with code `Inva
 - `Automations`, `Secrets`, `Runs`, `Deliveries`, `RunQueue` (claim/heartbeat/logs/finish/expire), `Notifier` (POST
   the run notification on every settled `failed`/`interrupted` run, recording every attempt), `Notifications` (list
   the attempts).
+- `Scheduler` (`src/core/scheduler.ts`): `tick(now?)` claims due schedule slots and records their
+  deliveries/runs, and `runScheduleTicker` repeats it every 15 seconds (the Bun server forks it; the Cloudflare
+  Worker wires it to a `* * * * *` Cron Trigger).
 - Stores: `AutomationStore`, `SecretStore`, `RunStore` (+ `claim` and `expireLeases` as store operations, because they
-  must be atomic), `RunLogStore`, `DeliveryStore`, `NotificationStore`. Memory adapters for tests; one SQL adapter in
+  must be atomic), `RunLogStore`, `DeliveryStore`, `NotificationStore`, `ScheduleStore` (+ `claimSlot` as one atomic
+  compare-and-advance statement over `schedule_state`). Memory adapters for tests; one SQL adapter in
   `src/platform/d1/` over D1 (Workers) or a SQLite file through `node:sqlite` (self-hosted Bun).
 - `SecretCipher` (encrypt/decrypt) and `Background` (run an effect after the response: `waitUntil` on Workers, a fiber
   in the server's scope on Bun, inline in tests). The platform provides them.

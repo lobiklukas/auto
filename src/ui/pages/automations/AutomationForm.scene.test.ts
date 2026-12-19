@@ -359,6 +359,104 @@ describe("AutomationForm", () => {
     }),
   );
 
+  it.effect("creates a schedule automation with a live next-runs preview", () =>
+    Effect.gen(function* () {
+      const s = yield* createScene;
+      s.type(label("Name"), "Deploy docs")
+        .type(label("Repository"), "https://example.com/docs.git")
+        .expect(HtmlLocator.role("radio", { name: "Schedule (cron)" }))
+        .toHaveAttribute("aria-checked", "false")
+        .childEmit(RadioGroup, RadioGroupEvents.Picked({ value: "schedule" }))
+        .expect(HtmlLocator.role("radio", { name: "Schedule (cron)" }))
+        .toHaveAttribute("aria-checked", "true")
+        .expect(label("Token secret"))
+        .toBeAbsent()
+        .expect(Locator.attr("data-slot", "schedule-preview-hint"))
+        .toExist()
+        .expect(Locator.attr("data-slot", "schedule-preview-error"))
+        .toBeAbsent()
+        .click(createButton)
+        .expect(Locator.text("Cron expression is required"))
+        .toExist()
+        .expectNone()
+        .type(label("Cron expression"), "bad")
+        .expect(Locator.attr("data-slot", "schedule-preview-error"))
+        .toHaveText(/^Invalid schedule: /)
+        .type(label("Cron expression"), "0 3 * * *")
+        .expect(HtmlLocator.role("list", { name: "Next runs" }))
+        .toHaveText(/03:00:00 UTC/)
+        .expect(
+          Locator.inside(
+            Locator.attr("data-slot", "schedule-next-fires"),
+            HtmlLocator.role("listitem"),
+          ),
+        )
+        .toHaveCount(3)
+        .type(label("Timezone"), "Asia/Tokyo")
+        .expect(HtmlLocator.role("list", { name: "Next runs" }))
+        .toHaveText(/03:00:00 Asia\/Tokyo/)
+        .click(createButton)
+        .expectExact(
+          SaveAutomation.make({
+            id: null,
+            input: {
+              ...base,
+              trigger: {
+                kind: "schedule",
+                cron: "0 3 * * *",
+                timezone: "Asia/Tokyo",
+              },
+            },
+          }),
+        )
+        .resolve(
+          SaveAutomation,
+          AutomationFormMessage.SucceededSaveAutomation({ automation: stored }),
+        )
+        .emitted(AutomationFormEvents.Saved({ automation: stored }));
+    }),
+  );
+
+  it.effect("fills in a schedule automation it edits and saves every field of it", () =>
+    Effect.gen(function* () {
+      const automation = testAutomation({
+        name: "Nightly schedule",
+        trigger: { kind: "schedule", cron: "0 3 * * *", timezone: "Europe/Berlin" },
+      });
+      const s = yield* HtmlScene.make(AutomationFormNoDeps, { automation });
+      s.loaded("secrets", secrets)
+        .expect(HtmlLocator.role("radio", { name: "Schedule (cron)" }))
+        .toHaveAttribute("aria-checked", "true")
+        .expect(label("Cron expression"))
+        .toHaveValue("0 3 * * *")
+        .expect(label("Timezone"))
+        .toHaveValue("Europe/Berlin")
+        .type(label("Cron expression"), "15 4 * * 1")
+        .click(HtmlLocator.role("button", { name: "Save automation" }))
+        .expectExact(
+          SaveAutomation.make({
+            id: automation.id,
+            input: {
+              ...base,
+              name: automation.name,
+              repo: automation.repo,
+              env: [{ key: "NODE_ENV", value: "production" }],
+              trigger: {
+                kind: "schedule",
+                cron: "15 4 * * 1",
+                timezone: "Europe/Berlin",
+              },
+            },
+          }),
+        )
+        .resolve(
+          SaveAutomation,
+          AutomationFormMessage.SucceededSaveAutomation({ automation: stored }),
+        )
+        .emitted(AutomationFormEvents.Saved({ automation: stored }));
+    }),
+  );
+
   it.effect("fills in the automation it edits and saves every field of it", () =>
     Effect.gen(function* () {
       const automation = testAutomation({

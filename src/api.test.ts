@@ -1,8 +1,11 @@
 import { describe, expect, it } from "@effect/vitest";
 import { Effect, Layer, Redacted, Schema } from "effect";
 import { testCore } from "./core/testing.ts";
+import { AutomationStore } from "./core/stores.ts";
 import { Automation } from "./domain/Automation.ts";
 import { Delivery, HookResponse } from "./domain/Delivery.ts";
+import { ScheduleTickResult } from "./domain/Schedule.ts";
+import { testAutomation } from "./domain/testing.ts";
 import {
   ClaimResponse,
   HeartbeatResponse,
@@ -14,6 +17,7 @@ import { Run, RunLogPage } from "./domain/Run.ts";
 import { Secret } from "./domain/Secret.ts";
 import { ErrorBody } from "./http/respond.ts";
 import { apiAuthLayer, type Fetch, inProcessApi } from "./http/testing.ts";
+import { apiPaths } from "./routes.ts";
 
 const ADMIN = "admin-token";
 const EXECUTOR = "executor-token";
@@ -522,6 +526,81 @@ describe("auto API", () => {
       );
       expect(patched.notify).toBeNull();
     }).pipe(Effect.provide(withAuth({ admin: ADMIN, executor: EXECUTOR }))),
+  );
+
+  it.effect("rejects an invalid schedule trigger with the cron parser's message", () =>
+    Effect.gen(function* () {
+      const fetch = yield* inProcessApi;
+      const invalid = yield* expectJson(fetch, "POST", apiPaths.automations(), 400, ErrorBody, {
+        ...admin,
+        body: { name: "bad", repo: "r", trigger: { kind: "schedule", cron: "bad" } },
+      });
+      expect(invalid.code).toBe("InvalidRequest");
+      expect(invalid.error).toContain(
+        "invalid cron expression: Invalid number of segments in cron expression",
+      );
+    }).pipe(Effect.provide(withAuth({ admin: ADMIN }))),
+  );
+
+  it.effect("runs one scheduler tick for the admin, firing due automations once", () =>
+    Effect.gen(function* () {
+      const fetch = yield* inProcessApi;
+      const unauthorized = yield* expectJson(
+        fetch,
+        "POST",
+        apiPaths.scheduleTick(),
+        401,
+        ErrorBody,
+      );
+      expect(unauthorized.code).toBe("Unauthorized");
+
+      const automation = testAutomation({
+        createdAt: "1969-12-31T00:00:00.000Z",
+        updatedAt: "1969-12-31T00:00:00.000Z",
+        trigger: { kind: "schedule", cron: "0 0 1 1 *" },
+      });
+      yield* (yield* AutomationStore).insert(automation);
+
+      const tick = yield* expectJson(
+        fetch,
+        "POST",
+        apiPaths.scheduleTick(),
+        200,
+        ScheduleTickResult,
+        admin,
+      );
+      expect(tick).toEqual({ fired: [automation.id], ignored: [] });
+      const again = yield* expectJson(
+        fetch,
+        "POST",
+        apiPaths.scheduleTick(),
+        200,
+        ScheduleTickResult,
+        admin,
+      );
+      expect(again).toEqual({ fired: [], ignored: [] });
+
+      const deliveries = yield* expectJson(
+        fetch,
+        "GET",
+        `/api/deliveries?automationId=${automation.id}`,
+        200,
+        Schema.Array(Delivery),
+        admin,
+      );
+      expect(deliveries).toHaveLength(1);
+      expect(deliveries[0]).toMatchObject({
+        source: "schedule",
+        status: "accepted",
+        dedupeKey: expect.stringMatching(/^schedule:/),
+        event: {
+          source: "schedule",
+          cron: "0 0 1 1 *",
+          timezone: "UTC",
+          scheduledFor: expect.stringMatching(/^1970-01-01T00:00:00\.000Z$/),
+        },
+      });
+    }).pipe(Effect.provide(withAuth({ admin: ADMIN }))),
   );
 
   it.effect("lists, gets and replays deliveries; a rejected one cannot be replayed", () =>

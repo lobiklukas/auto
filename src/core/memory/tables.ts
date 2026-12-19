@@ -15,6 +15,8 @@ export type Tables = {
   readonly runs: ReadonlyMap<string, Run>;
   readonly logs: ReadonlyMap<string, ReadonlyArray<RunLogChunk>>;
   readonly notifications: ReadonlyMap<string, Notification>;
+  /** The latest claimed schedule slot per automation id (ISO UTC). */
+  readonly schedule: ReadonlyMap<string, string>;
 };
 
 export class MemoryTables extends Context.Service<MemoryTables, Ref.Ref<Tables>>()(
@@ -28,6 +30,7 @@ export class MemoryTables extends Context.Service<MemoryTables, Ref.Ref<Tables>>
       runs: new Map(),
       logs: new Map(),
       notifications: new Map(),
+      schedule: new Map(),
     }),
   );
 }

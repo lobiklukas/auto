@@ -16,6 +16,7 @@ import {
   Timestamp,
 } from "../domain/Ids.ts";
 import type { Notification, NotificationStorageError } from "../domain/Notification.ts";
+import type { ScheduleState, ScheduleStorageError } from "../domain/Schedule.ts";
 import type {
   FinishStatus,
   LogStream,
@@ -261,6 +262,25 @@ export class NotificationStore extends Context.Service<NotificationStore, Notifi
   "auto/NotificationStore",
 ) {}
 
+export type ScheduleStoreShape = {
+  /**
+   * Atomically advances an automation's latest claimed slot to `slot` when it
+   * is newer than the stored one; `true` when this call advanced it. Two
+   * tickers claiming the same slot cannot both succeed.
+   */
+  readonly claimSlot: (input: {
+    readonly automationId: AutomationId;
+    readonly slot: Timestamp;
+  }) => Effect.Effect<boolean, ScheduleStorageError>;
+  readonly get: (
+    automationId: AutomationId,
+  ) => Effect.Effect<ScheduleState | undefined, ScheduleStorageError>;
+};
+
+export class ScheduleStore extends Context.Service<ScheduleStore, ScheduleStoreShape>()(
+  "auto/ScheduleStore",
+) {}
+
 /** Every store a platform provides. */
 export type Stores =
   | AutomationStore
@@ -268,4 +288,5 @@ export type Stores =
   | RunStore
   | RunLogStore
   | DeliveryStore
-  | NotificationStore;
+  | NotificationStore
+  | ScheduleStore;

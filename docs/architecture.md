@@ -20,6 +20,11 @@ hosts it. The contract every part implements is [`plans/contract.md`](plans/cont
    `sentryFilters.ts` decides and builds the run's `SentryEvent`).
 3. An accepted delivery becomes a `queued` run through `Runs.enqueue`, which applies the automation's
    dedupe policy atomically in the `RunStore`. The hook answers `202 { delivery, run }`.
+   A `schedule` automation has no hook: its scheduler (`src/core/scheduler.ts`) lists automations, computes
+   each one's latest due slot, claims it atomically in `ScheduleStore`, and records a `schedule` delivery and
+   run through `Deliveries.recordScheduled` (the same enqueue path, dedupe key `schedule:<scheduledFor>`). The
+   Bun server forks the 15 s ticker; the Cloudflare API Worker wires a `* * * * *` Cron Trigger; a failed
+   automation is logged without stopping the others.
 4. An executor worker (`src/executor/main.ts`) polls `POST /api/executor/claim` with its free slots.
    `RunQueue.claim` first settles expired leases (requeue with the attempt kept, `interrupted`, or
    `cancelled` when cancel was requested or the automation is gone), then
@@ -46,15 +51,16 @@ store SQL: `src/platform/d1/` is written against D1's prepared-statement API (`D
 Workers `D1Database` provides on Cloudflare and `sqliteD1Client` (`node:sqlite`, built into Bun and Node)
 provides on a VM. `migrations/` is the one schema for both.
 
-|               | Cloudflare (`src/platform/cloudflare/`)                     | Self-hosted (`src/platform/bun/`)                                                                                |
-| ------------- | ----------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| Entry         | API Worker + Website edge (Alchemy stack)                   | `main.ts`: one Bun process (`mise run serve`, Docker image)                                                      |
-| Routes and UI | API Worker; static assets with SPA fallback via the edge    | The same split in one `HttpServer`: `/api/*`, `/hooks/*` → `apiRoutes`, the rest → `dist/` (SPA fallback)        |
-| Stores        | D1                                                          | SQLite file (`AUTO_DB_PATH`), WAL, `busy_timeout`; migrations applied at boot and recorded in `auto_migrations`  |
-| Background    | `waitUntil`                                                 | Fibers in the server's scope                                                                                     |
-| Lease expiry  | On every claim                                              | On every claim and every half lease (`src/core/leaseExpiry.ts`)                                                  |
-| Executor      | `Command.Dev` under `alchemy dev`; bring your own on deploy | `src/executor/main.ts` as a separate process or container (`mise run worker`)                                    |
-| TLS, headers  | Cloudflare; `public/_headers`                               | Caddy (`deploy/vm/Caddyfile`, the same headers, tested); `AUTO_PUBLIC_URL` gives the origin requests are seen at |
+|                | Cloudflare (`src/platform/cloudflare/`)                       | Self-hosted (`src/platform/bun/`)                                                                                |
+| -------------- | ------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| Entry          | API Worker + Website edge (Alchemy stack)                     | `main.ts`: one Bun process (`mise run serve`, Docker image)                                                      |
+| Routes and UI  | API Worker; static assets with SPA fallback via the edge      | The same split in one `HttpServer`: `/api/*`, `/hooks/*` → `apiRoutes`, the rest → `dist/` (SPA fallback)        |
+| Stores         | D1                                                            | SQLite file (`AUTO_DB_PATH`), WAL, `busy_timeout`; migrations applied at boot and recorded in `auto_migrations`  |
+| Background     | `waitUntil`                                                   | Fibers in the server's scope                                                                                     |
+| Lease expiry   | On every claim                                                | On every claim and every half lease (`src/core/leaseExpiry.ts`)                                                  |
+| Schedule ticks | Cloudflare Cron Trigger `* * * * *` (`src/core/scheduler.ts`) | A 15 s fiber (`runScheduleTicker`); `POST /api/schedule/tick` runs one pass on either host                       |
+| Executor       | `Command.Dev` under `alchemy dev`; bring your own on deploy   | `src/executor/main.ts` as a separate process or container (`mise run worker`)                                    |
+| TLS, headers   | Cloudflare; `public/_headers`                                 | Caddy (`deploy/vm/Caddyfile`, the same headers, tested); `AUTO_PUBLIC_URL` gives the origin requests are seen at |
 
 `src/platform/serverConfig.ts` reads the settings both share (tokens, secret key, lease length). The
 self-hosted server listens on loopback unless `HOST` says otherwise (the image sets `0.0.0.0`), and logs
@@ -75,18 +81,24 @@ requests, gives in-flight ones 20 s (`REQUEST_DRAIN` in `main.ts`) and backgroun
   `NotificationSender` (`src/core/notificationSender.ts`): one implementation over `HttpClient` (10 s,
   transient retries, at-least-once; failure reasons carry no URL), over `fetch` on both hosts
   (`fetchNotificationSender`).
-- `Deliveries` (`src/core/deliveries.ts`): record, verify, evaluate and replay hook requests, and record
-  an operator's manual run (`POST /api/automations/:id/runs`, source `manual`, past the trigger).
+- `Deliveries` (`src/core/deliveries.ts`): record, verify, evaluate and replay hook requests, record
+  an operator's manual run (`POST /api/automations/:id/runs`, source `manual`, past the trigger), and record
+  a due schedule slot (`recordScheduled`, source `schedule`).
+- `Scheduler` (`src/core/scheduler.ts`): `tick` claims each schedule automation's latest due slot (at most
+  one per tick; skipped at or before its `createdAt` or latest schedule edit; a disabled automation is recorded
+  `ignored` and advances) and `runScheduleTicker` repeats every 15 seconds. `ScheduleStore.claimSlot` is one
+  atomic compare-and-advance statement over `schedule_state`, so two tickers never double-fire; `Automations.patch`
+  advances the slot when a schedule trigger changes, and `AutomationStore.remove` deletes the automation's row.
 - Stores (`src/core/stores.ts`): `AutomationStore`, `SecretStore`, `RunStore`, `RunLogStore`,
-  `DeliveryStore`, `NotificationStore`. The operations that race are single store operations (one SQL statement or D1
+  `DeliveryStore`, `NotificationStore`, `ScheduleStore`. The operations that race are single store operations (one SQL statement or D1
   batch): `AutomationStore.remove` deletes the automation and cancels its queued runs;
   `RunStore.enqueue` inserts only while the automation exists (and applies dedupe); `RunStore.claim`
   returns each run with its automation; `cancel` and `expireLeases`; `heartbeat`, `finish` and
   `RunLogStore.append` act only under the run's lease, its worker and
   attempt, so a re-claimed run fences off its earlier attempt. So a run of a deleted automation is
   never queued or claimed.
-  Memory adapters in `src/core/memory/` (automations, runs and logs share one `Ref`), D1 adapters in
-  `src/platform/d1/`. `storeContract` (`src/core/testing.ts`) runs the same cases
+  Memory adapters in `src/core/memory/` (automations, runs and logs share one `Ref`; schedule slots are a `Map`),
+  D1 adapters in `src/platform/d1/`. `storeContract` (`src/core/testing.ts`) runs the same cases
   against both; the D1 run uses the production SQLite driver on a WAL file with `migrations/` applied.
 - `SentryApi` (`src/core/sentryApi.ts`): reads an issue and its latest event (bearer token, 10 s per
   call), decoded down to what the filters need. One implementation over `HttpClient`; both hosts provide

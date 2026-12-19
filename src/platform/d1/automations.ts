@@ -89,6 +89,7 @@ export const makeD1AutomationStore = (raw: D1Client): AutomationStoreShape => {
           )
           .bind(finishedAt, id),
         raw.prepare("DELETE FROM automations WHERE id = ? RETURNING id").bind(id),
+        raw.prepare("DELETE FROM schedule_state WHERE automation_id = ?").bind(id),
       ]);
       return deleted.length > 0;
     }),

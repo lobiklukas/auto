@@ -12,6 +12,7 @@ import { memoryDeliveryStore } from "./deliveries.ts";
 import { memoryNotificationStore } from "./notifications.ts";
 import { memoryRunLogStore } from "./runLogs.ts";
 import { memoryRunStore } from "./runs.ts";
+import { memoryScheduleStore } from "./schedule.ts";
 import { memorySecretStore } from "./secrets.ts";
 import { MemoryTables } from "./tables.ts";
 
@@ -23,6 +24,7 @@ export const memoryStores: Layer.Layer<Stores> = Layer.mergeAll(
   memorySecretStore,
   memoryDeliveryStore,
   memoryNotificationStore,
+  memoryScheduleStore,
 ).pipe(Layer.provide(MemoryTables.layer));
 
 /**

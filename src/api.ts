@@ -11,6 +11,7 @@ import { executorRoutes } from "./http/executor.ts";
 import { notificationRoutes } from "./http/notifications.ts";
 import { errorJson } from "./http/respond.ts";
 import { runRoutes } from "./http/runs.ts";
+import { scheduleRoutes } from "./http/schedule.ts";
 import { secretRoutes } from "./http/secrets.ts";
 import { sessionRoutes } from "./http/session.ts";
 
@@ -23,6 +24,7 @@ export const apiRoutes = Layer.mergeAll(
   runRoutes,
   deliveryRoutes,
   notificationRoutes,
+  scheduleRoutes,
   executorRoutes,
   notFound,
 );
