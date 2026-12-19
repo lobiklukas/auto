@@ -49,7 +49,9 @@ repeat the step.
    with `--env KEY=VALUE` and secrets with `--secret NAME` (taken from `$NAME`, masked as `***`). The
    workflow's output is on stderr; stdout is `{ runId, status, exitCode, error, result, stateDir }` (`result`
    is the JSON the workflow wrote to `$AUTO_STATE_DIR/result.json`, or `null`). Iterate here
-   until it exits 0.
+   until it exits 0. Work that must not repeat when a lost run resumes on a later attempt can use
+   `step(name, schema, fn)` from `@auto/sdk`, which saves the schema-encoded JSON result in
+   `$AUTO_STATE_DIR/steps/<name>.json` and returns the schema's decoded value thereafter.
 4. **Secrets**: `printf %s "$VALUE" | auto secrets set NAME` for every secret the spec names (bindings and
    the trigger's `tokenSecret`, `clientSecret`, `authToken`). Values are never printed back.
 5. **Register**: `auto automations apply -f <repo>/<auto-dir>/automation.json`. The spec is an automation
