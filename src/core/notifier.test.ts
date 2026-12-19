@@ -20,6 +20,15 @@ import { testCore } from "./testing.ts";
 const LEASE_MS = 30_000;
 const WEBHOOK_URL = "https://hooks.slack.example/services/T/B/X";
 
+/** Advances the TestClock in steps until `fiber` settles, yielding first so its sleeps are registered. */
+const settle = <A, E>(fiber: Fiber.Fiber<A, E>) =>
+  Effect.gen(function* () {
+    for (let step = 0; step < 60 && fiber.pollUnsafe() === undefined; step += 1) {
+      yield* Effect.yieldNow;
+      yield* TestClock.adjust("1 second");
+    }
+  });
+
 const stubSender = (failure?: string) => {
   const sent: Array<{ readonly url: string; readonly payload: NotificationPayload }> = [];
   const layer = Layer.succeed(
@@ -302,7 +311,7 @@ describe("Notifier", () => {
     return Effect.gen(function* () {
       yield* setup();
       const fiber = yield* Effect.forkChild(finishClaimed("failed"));
-      yield* TestClock.adjust("5 seconds");
+      yield* settle(fiber);
       yield* Fiber.join(fiber);
       const notifications = yield* recorded;
       expect(notifications).toHaveLength(1);

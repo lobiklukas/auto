@@ -15,6 +15,15 @@ import {
 
 const WEBHOOK_URL = "https://hooks.slack.example/services/T/B/X";
 
+/** Advances the TestClock in steps until `fiber` settles, yielding first so its sleeps are registered. */
+const settle = <A, E>(fiber: Fiber.Fiber<A, E>) =>
+  Effect.gen(function* () {
+    for (let step = 0; step < 60 && fiber.pollUnsafe() === undefined; step += 1) {
+      yield* Effect.yieldNow;
+      yield* TestClock.adjust("1 second");
+    }
+  });
+
 type Seen = {
   readonly method: string;
   readonly url: string;
@@ -100,7 +109,7 @@ describe("NotificationSender", () => {
     Effect.gen(function* () {
       const sender = yield* NotificationSender;
       const fiber = yield* Effect.forkChild(Effect.flip(sender.send(send)));
-      yield* TestClock.adjust("5 seconds");
+      yield* settle(fiber);
       expect((yield* Fiber.join(fiber)).message).toBe("notification webhook answered 500");
     }).pipe(Effect.provide(stubWebhook([500, 500, 500]))),
   );
@@ -110,7 +119,7 @@ describe("NotificationSender", () => {
     return Effect.gen(function* () {
       const sender = yield* NotificationSender;
       const fiber = yield* Effect.forkChild(sender.send(send));
-      yield* TestClock.adjust("5 seconds");
+      yield* settle(fiber);
       yield* Fiber.join(fiber);
       expect(seen).toHaveLength(2);
     }).pipe(Effect.provide(stubWebhook([503], seen)));
@@ -120,7 +129,7 @@ describe("NotificationSender", () => {
     Effect.gen(function* () {
       const sender = yield* NotificationSender;
       const fiber = yield* Effect.forkChild(Effect.flip(sender.send(send)));
-      yield* TestClock.adjust("5 seconds");
+      yield* settle(fiber);
       const error = yield* Fiber.join(fiber);
       expect(error.message).toBe("cannot reach the notification webhook (TransportError)");
       expect(error.message).not.toContain("hooks.slack.example");
@@ -161,7 +170,7 @@ describe("NotificationSender", () => {
     Effect.gen(function* () {
       const sender = yield* NotificationSender;
       const fiber = yield* Effect.forkChild(Effect.flip(sender.send(send)));
-      yield* TestClock.adjust(NOTIFICATION_TIMEOUT);
+      yield* settle(fiber);
       expect((yield* Fiber.join(fiber)).message).toBe(
         "notification webhook did not answer within 10s",
       );
