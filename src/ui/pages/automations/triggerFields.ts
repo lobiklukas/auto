@@ -3,18 +3,18 @@
  * secret, API token, base URL and every filter). A list filter is "any"
  * until it is set; a set one matches only what it lists.
  */
+import { RadioGroupItem, RadioGroupPrimitive, RadioGroupRoot } from "@/components/ui/radio-group";
+import { cn } from "@/lib/utils";
 import {
   DEFAULT_SENTRY_BASE_URL,
   type SentryIssueEvent,
   SentryLevel,
 } from "../../../domain/Trigger.ts";
-import { checkboxClass } from "@/components/ui/input";
-import { cn } from "@/lib/utils";
 import type { SentryListFilter } from "./automationFormState.ts";
 import { AutomationFormMessage, type FormView } from "./AutomationFormModel.ts";
 import {
-  Checkbox,
-  ClusterLabel,
+  CheckboxField,
+  Cluster,
   Group,
   type H,
   KeyValueRows,
@@ -29,58 +29,82 @@ const ISSUE_EVENTS: ReadonlyArray<{ readonly event: SentryIssueEvent; readonly l
   { event: "regression", label: "Regressions (issue unresolved)" },
 ];
 
+type TriggerKind = "http" | "sentry";
+
+const TRIGGER_KINDS: ReadonlyArray<{
+  readonly kind: TriggerKind;
+  readonly label: string;
+  readonly detail: string;
+}> = [
+  {
+    kind: "http",
+    label: "HTTP (any JSON body)",
+    detail: "Any JSON posted to the webhook URL queues a run with it as the event.",
+  },
+  {
+    kind: "sentry",
+    label: "Sentry issue webhooks",
+    detail: "Signed issue webhooks from a Sentry integration, kept when they pass the filters.",
+  },
+];
+
 /**
- * One trigger kind as a bordered tile around its native radio; the selected
- * tile has a white border. The label alone names the radio, the line under it
- * describes it, and the label stretches over the tile so all of it clicks.
+ * The trigger kind: one bordered tile per kind, the selected one with a white
+ * border. Each tile is the radio's `<label>`, so a click anywhere on it picks
+ * the radio, and nothing is drawn over the radio itself. The title alone names
+ * the radio; the line under it describes it.
  */
-const KindChoice = (
-  h: H,
-  view: FormView,
-  options: { readonly kind: "http" | "sentry"; readonly label: string; readonly detail: string },
-) => {
-  const { kind } = options;
-  const id = `trigger-${kind}`;
-  const selected = view.model.form.values.trigger === kind;
-  return h.div
-    .class(
-      cn(
-        "relative flex items-start gap-3 rounded-md border bg-background px-4 py-3.5 transition-colors duration-150 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring",
-        selected ? "border-foreground" : "border-border-strong hover:border-white/25",
-      ),
-    )
-    .children(
-      h.input
-        .id(id)
-        .attrs({
-          type: "radio",
-          name: "trigger-kind",
-          value: kind,
-          "aria-describedby": `${id}-description`,
-        })
-        .class(checkboxClass, "relative z-10 mt-0.5 focus-visible:outline-none")
-        .checked(selected)
-        .on("change", () => AutomationFormMessage.UpdatedField({ field: "trigger", value: kind })),
-      h.div
-        .class("flex min-w-0 flex-col gap-1")
+const TriggerKindChoice = (h: H, view: FormView) => {
+  const selected = view.model.form.values.trigger;
+  return RadioGroupPrimitive(h, {
+    props: { value: selected, items: TRIGGER_KINDS.map(({ kind }) => ({ value: kind })) },
+    onEmit: {
+      Picked: ({ value }) => AutomationFormMessage.UpdatedField({ field: "trigger", value }),
+    },
+    view: (radioGroup) =>
+      RadioGroupRoot(h, radioGroup, { class: "gap-3 sm:grid-cols-2" })
+        .attr("aria-label", "Trigger kind")
         .children(
-          h.label
-            .attr("for", id)
-            .class(
-              "cursor-pointer text-sm font-medium text-foreground after:absolute after:inset-0",
-            )
-            .children(options.label),
-          h.p
-            .id(`${id}-description`)
-            .class("text-[13px] text-pretty text-muted-foreground")
-            .children(options.detail),
+          TRIGGER_KINDS.map(({ kind, label, detail }) => {
+            const id = `trigger-${kind}`;
+            return h.label
+              .key(kind)
+              .attr("for", id)
+              .class(
+                cn(
+                  "flex cursor-pointer items-start gap-3 rounded-md border bg-background px-4 py-3.5 transition-colors duration-150 has-[:focus-visible]:ring-3 has-[:focus-visible]:ring-ring/50",
+                  selected === kind
+                    ? "border-foreground"
+                    : "border-border-strong hover:border-white/25",
+                ),
+              )
+              .children(
+                RadioGroupItem(h, radioGroup, { value: kind, class: "mt-0.5" }).attrs({
+                  id,
+                  "aria-labelledby": `${id}-label`,
+                  "aria-describedby": `${id}-description`,
+                }),
+                h.span
+                  .class("flex min-w-0 flex-col gap-1")
+                  .children(
+                    h.span
+                      .id(`${id}-label`)
+                      .class("text-sm leading-snug font-medium text-foreground")
+                      .children(label),
+                    h.span
+                      .id(`${id}-description`)
+                      .class("text-[13px] text-pretty text-muted-foreground")
+                      .children(detail),
+                  ),
+              );
+          }),
         ),
-    );
+  });
 };
 
 /** "Any …" for a list filter: unchecking it sets the filter, to what is listed below it. */
 const AnyToggle = (h: H, view: FormView, filter: SentryListFilter, label: string) =>
-  Checkbox(h, {
+  CheckboxField(h, {
     id: `sentry-any-${filter}`,
     label,
     checked: !view.model.rows.setFilters.includes(filter),
@@ -96,44 +120,38 @@ const SentryFilterFields = (h: H, view: FormView) => {
     h,
     "Sentry filters",
     h.div.class("grid gap-x-8 gap-y-6 sm:grid-cols-2").children(
-      h.div
-        .class("flex flex-col gap-2.5")
-        .attr("role", "group")
-        .attr("aria-labelledby", "sentry-on-label")
-        .children(
-          ClusterLabel(h, "sentry-on-label", "Issue webhooks"),
-          ISSUE_EVENTS.map(({ event, label }) =>
-            Checkbox(h, {
-              id: `sentry-on-${event}`,
-              label,
-              checked: model.rows.on.includes(event),
-              onChange: (selected) => AutomationFormMessage.ToggledOn({ event, selected }),
-            }).key(event),
-          ),
+      Cluster(
+        h,
+        "Issue webhooks",
+        ...ISSUE_EVENTS.map(({ event, label }) =>
+          CheckboxField(h, {
+            id: `sentry-on-${event}`,
+            label,
+            checked: model.rows.on.includes(event),
+            onChange: (selected) => AutomationFormMessage.ToggledOn({ event, selected }),
+          }).key(event),
         ),
-      h.div
-        .class("flex flex-col gap-2.5")
-        .attr("role", "group")
-        .attr("aria-labelledby", "sentry-levels-label")
-        .children(
-          ClusterLabel(h, "sentry-levels-label", "Levels"),
-          AnyToggle(h, view, "levels", "Any level"),
-          isSet(view, "levels") &&
-            h.div.class("flex flex-wrap gap-x-4 gap-y-2.5 pl-6.5").children(
-              SentryLevel.literals.map((level) =>
-                Checkbox(h, {
-                  id: `sentry-level-${level}`,
-                  label: level,
-                  checked: model.rows.levels.includes(level),
-                  onChange: (selected) => AutomationFormMessage.ToggledLevel({ level, selected }),
-                }).key(level),
-              ),
+      ),
+      Cluster(
+        h,
+        "Levels",
+        AnyToggle(h, view, "levels", "Any level"),
+        isSet(view, "levels") &&
+          h.div.class("flex flex-wrap gap-x-4 gap-y-2.5 pl-6.5").children(
+            SentryLevel.literals.map((level) =>
+              CheckboxField(h, {
+                id: `sentry-level-${level}`,
+                label: level,
+                checked: model.rows.levels.includes(level),
+                onChange: (selected) => AutomationFormMessage.ToggledLevel({ level, selected }),
+              }).key(level),
             ),
-          isSet(view, "levels") &&
-            h.p
-              .class("pl-6.5 text-[13px] text-muted-foreground")
-              .children("None checked matches nothing."),
-        ),
+          ),
+        isSet(view, "levels") &&
+          h.p
+            .class("pl-6.5 text-[13px] text-muted-foreground")
+            .children("None checked matches nothing."),
+      ),
       h.div.class("flex min-w-0 flex-col gap-3").children(
         AnyToggle(h, view, "projects", "Any project"),
         isSet(view, "projects") &&
@@ -166,19 +184,17 @@ const SentryFilterFields = (h: H, view: FormView) => {
         numeric: true,
       }),
       h.div.class("flex items-end sm:pb-2").children(
-        Checkbox(h, {
+        CheckboxField(h, {
           id: "sentry-unhandled-only",
           label: "Unhandled errors only",
           checked: model.rows.unhandledOnly,
           onChange: (selected) => AutomationFormMessage.ToggledUnhandledOnly({ selected }),
         }),
       ),
-      h.div
-        .class("flex flex-col gap-2.5 sm:col-span-2")
-        .attr("role", "group")
-        .attr("aria-labelledby", "sentry-tags-label")
-        .children(
-          ClusterLabel(h, "sentry-tags-label", "Tags"),
+      h.div.class("sm:col-span-2").children(
+        Cluster(
+          h,
+          "Tags",
           h.p
             .class("-mt-1 text-[13px] text-pretty text-muted-foreground")
             .children(
@@ -192,6 +208,7 @@ const SentryFilterFields = (h: H, view: FormView) => {
             add: "Add tag filter",
           }),
         ),
+      ),
     ),
   );
 };
@@ -206,23 +223,7 @@ export const TriggerFields = (h: H, view: FormView) => {
       description:
         "What starts a run. Either way, each request lands on the automation's webhook URL.",
     },
-    h.div
-      .class("grid gap-3 sm:grid-cols-2")
-      .attr("role", "radiogroup")
-      .attr("aria-label", "Trigger kind")
-      .children(
-        KindChoice(h, view, {
-          kind: "http",
-          label: "HTTP (any JSON body)",
-          detail: "Any JSON posted to the webhook URL queues a run with it as the event.",
-        }),
-        KindChoice(h, view, {
-          kind: "sentry",
-          label: "Sentry issue webhooks",
-          detail:
-            "Signed issue webhooks from a Sentry integration, kept when they pass the filters.",
-        }),
-      ),
+    TriggerKindChoice(h, view),
     values.trigger === "sentry"
       ? h.div.class("flex flex-col gap-5").children(
           h.div.class("grid gap-5 sm:grid-cols-2").children(

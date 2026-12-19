@@ -5,11 +5,11 @@
 import { Effect, Redacted, Schema } from "effect";
 import { Command, Component, Head, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
-import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { panelClass } from "@/components/layout";
-import { fieldDescriptionId, fieldLabelClass, inputClass } from "@/components/ui/input";
-import { cn } from "@/lib/utils";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Field, FieldError, FieldLabel } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
+import { fieldDescriptionId } from "@/lib/fields";
 import { AutoClient } from "../../client/AutoClient.ts";
 import { AutomationsTag } from "../automations/ListAutomations.ts";
 import { DeliveriesTag } from "../deliveries/ListDeliveries.ts";
@@ -53,6 +53,20 @@ export class Login extends Command.Service<Login>()("auto/Login", {
 
 const TOKEN_INPUT = "login-token";
 
+/** The auto mark: a run button, white tile on black (as the shell's). */
+const Mark = <M>(h: Html.H<M>) =>
+  h.svg
+    .attrs({ viewBox: "0 0 32 32", "aria-hidden": "true" })
+    .class("size-8 shrink-0")
+    .children(
+      h.rect.attrs({ width: "32", height: "32", rx: "7", fill: "#ededed" }),
+      h.path.attrs({
+        d: "M12 9.8a1.2 1.2 0 0 1 1.8-1l9.2 6.2a1.2 1.2 0 0 1 0 2l-9.2 6.2a1.2 1.2 0 0 1-1.8-1z",
+        fill: "#000",
+      }),
+      h.rect.attrs({ x: "7", y: "9", width: "2.4", height: "14", rx: "1.2", fill: "#000" }),
+    );
+
 export const LoginPageNoDeps = Html.component({
   name: "LoginPage",
   model: Schema.Struct({ token: Token, error: Schema.NullOr(Schema.String) }),
@@ -71,47 +85,54 @@ export const LoginPageNoDeps = Html.component({
   head: () => [Head.title("Log in")],
   view: (h, model) => {
     const busy = h.isRunning(Login);
-    return h.form
-      .attr("aria-label", "Log in")
-      .attr("novalidate", "")
-      .class(cn(panelClass, "mx-auto mt-[8vh] flex w-full max-w-sm flex-col gap-6 p-6 sm:p-8"))
-      .on("submit", LoginMessage.SubmittedLogin())
-      .children(
-        h.div
-          .class("flex flex-col gap-2")
-          .children(
-            h.h2.class("text-xl font-semibold tracking-[-0.02em]").children("Log in to auto"),
-            h.p
-              .class("text-[13px] text-pretty text-muted-foreground")
-              .children(
-                "The server asks for its admin token (",
-                h.code.class("font-mono text-xs text-foreground").children("AUTO_ADMIN_TOKEN"),
-                ").",
-              ),
-          ),
-        h.div.class("flex flex-col gap-2").children(
-          h.label.attr("for", TOKEN_INPUT).class(fieldLabelClass).children("Admin token"),
-          h.input
-            .id(TOKEN_INPUT)
-            .class(cn(inputClass, "font-mono"))
-            .attrs({
-              type: "password",
-              autocomplete: "current-password",
-              spellcheck: "false",
-              "aria-invalid": model.error === null ? undefined : "true",
-              "aria-describedby":
-                model.error === null ? undefined : fieldDescriptionId(TOKEN_INPUT),
-            })
-            .value(Redacted.value(model.token))
-            .disabled(busy)
-            .on("input", ({ value }) => LoginMessage.UpdatedToken({ token: Redacted.make(value) })),
-          model.error !== null &&
-            Alert(h).attr("id", fieldDescriptionId(TOKEN_INPUT)).children(model.error),
+    const invalid = model.error !== null;
+    return Card(h, { class: "w-full max-w-sm gap-6 py-6" }).children(
+      CardHeader(h, { class: "gap-2 px-6" }).children(
+        h.div.class("pb-2").children(Mark(h)),
+        CardTitle(h).children(
+          h.h1.class("text-xl font-semibold tracking-[-0.02em]").children("Log in to auto"),
         ),
-        Button(h, { props: { type: "submit", disabled: busy } })
-          .class("w-full")
-          .children(busy ? "Logging in…" : "Log in"),
-      );
+        CardDescription(h, { class: "text-[13px] text-pretty" }).children(
+          "Enter the server's admin token (",
+          h.code.class("font-mono text-xs text-foreground").children("AUTO_ADMIN_TOKEN"),
+          ").",
+        ),
+      ),
+      CardContent(h, { class: "px-6" }).children(
+        h.form
+          .attr("aria-label", "Log in")
+          .attr("novalidate", "")
+          .class("flex flex-col gap-5")
+          .on("submit", LoginMessage.SubmittedLogin())
+          .children(
+            Field(h)
+              .attr("data-invalid", invalid ? "true" : undefined)
+              .children(
+                FieldLabel(h).attr("for", TOKEN_INPUT).children("Admin token"),
+                Input(h, {
+                  props: { value: Redacted.value(model.token), disabled: busy },
+                  onUpdate: ({ value }) =>
+                    LoginMessage.UpdatedToken({ token: Redacted.make(value) }),
+                  class: "font-mono",
+                }).attrs({
+                  id: TOKEN_INPUT,
+                  type: "password",
+                  autocomplete: "current-password",
+                  spellcheck: "false",
+                  "aria-invalid": invalid ? "true" : undefined,
+                  "aria-describedby": invalid ? fieldDescriptionId(TOKEN_INPUT) : undefined,
+                }),
+                model.error !== null &&
+                  FieldError(h, { class: "text-[13px]" })
+                    .attr("id", fieldDescriptionId(TOKEN_INPUT))
+                    .children(model.error),
+              ),
+            Button(h, { props: { type: "submit", disabled: busy } })
+              .class("w-full")
+              .children(busy ? "Logging in…" : "Log in"),
+          ),
+      ),
+    );
   },
 });
 

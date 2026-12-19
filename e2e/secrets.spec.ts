@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { serveApi } from "./api.ts";
-import { createSecret, expectAccessible } from "./support.ts";
+import { createSecret, expectAccessible, expectToast } from "./support.ts";
 
 test("creates, rotates, describes and deletes secrets, never showing a value", async ({ page }) => {
   await serveApi(page);
@@ -16,7 +16,7 @@ test("creates, rotates, describes and deletes secrets, never showing a value", a
   await expectAccessible(page);
   await page.getByLabel("New value").fill("ghp_rotated");
   await page.getByRole("button", { name: "Save value" }).click();
-  await expect(page.getByRole("status")).toHaveText("Rotated GH_TOKEN.");
+  await expectToast(page, "Rotated GH_TOKEN");
   await expect(page.getByText("ghp_rotated")).toHaveCount(0);
 
   await list.getByRole("button", { name: "Edit description of GH_TOKEN" }).click();
@@ -27,11 +27,11 @@ test("creates, rotates, describes and deletes secrets, never showing a value", a
   // A secret an automation uses cannot be deleted; the page names the automation.
   await page.goto("./automations/new");
   const form = page.getByRole("form", { name: "Create automation" });
-  await form.getByLabel("Name").fill("uses-gh");
+  await form.getByLabel("Name", { exact: true }).fill("uses-gh");
   await form.getByLabel("Repository").fill("examples/hello-auto");
   await form.getByRole("checkbox", { name: "GH_TOKEN" }).check();
   await form.getByRole("button", { name: "Create automation" }).click();
-  await expect(page.getByRole("heading", { name: "uses-gh" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "uses-gh" })).toBeVisible();
 
   await page
     .getByRole("navigation", { name: "Main" })
@@ -45,6 +45,6 @@ test("creates, rotates, describes and deletes secrets, never showing a value", a
   );
   await list.getByRole("button", { name: "Delete SPARE" }).click();
   await list.getByRole("button", { name: "Confirm delete SPARE" }).click();
-  await expect(page.getByRole("status")).toHaveText("Deleted SPARE.");
+  await expectToast(page, "Deleted SPARE");
   await expect(list.getByRole("heading", { name: "SPARE" })).toHaveCount(0);
 });

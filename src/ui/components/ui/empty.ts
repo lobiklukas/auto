@@ -1,41 +1,76 @@
 import type { Html } from "effect/ui/html";
+import { cva, type VariantProps } from "class-variance-authority";
+import { cn } from "@/lib/utils";
 
-import { cn, mergeClass } from "@/lib/utils";
+interface ClassOption {
+  readonly class?: string | undefined;
+}
 
-export const emptyClass =
-  "flex w-full min-w-0 flex-1 flex-col items-center justify-center gap-4 rounded-lg border border-dashed border-border-strong px-6 py-10 text-center text-balance";
-
-export const emptyHeaderClass = "flex max-w-sm flex-col items-center gap-1.5";
-
-export type EmptyMediaVariant = "default" | "icon";
-
-export const emptyMediaClass =
-  "mb-2 flex shrink-0 items-center justify-center [&_svg]:pointer-events-none [&_svg]:shrink-0";
-
-export const emptyMediaVariants: Record<EmptyMediaVariant, string> = {
-  default: "bg-transparent",
-  icon: "flex size-9 shrink-0 items-center justify-center rounded-md border border-border-strong bg-raised text-muted-foreground [&_svg]:size-4",
-};
-
-export const emptyTitleClass = "font-heading text-sm font-medium text-foreground";
-
-export const emptyDescriptionClass =
-  "text-[13px] leading-relaxed text-muted-foreground text-pretty";
-
-const part = <M>(h: Html.H<M>, slot: string, base: string) =>
-  h.div.attr("data-slot", slot).forward(mergeClass(base));
-
-const EmptyRoot = <M>(h: Html.H<M>) => part(h, "empty", emptyClass);
-
-const Header = <M>(h: Html.H<M>) => part(h, "empty-header", emptyHeaderClass);
-
-const Media = <M>(h: Html.H<M>, options: Readonly<{ variant?: EmptyMediaVariant }> = {}) =>
+/** An empty state: `Empty(h).children(EmptyHeader(h).children(...), EmptyContent(h).children(...))`. */
+export const Empty = <Msg>(h: Html.H<Msg>, options: ClassOption = {}) =>
   h.div
-    .attrs({ "data-slot": "empty-icon", "data-variant": options.variant ?? "default" })
-    .forward(mergeClass(cn(emptyMediaClass, emptyMediaVariants[options.variant ?? "default"])));
+    .class(
+      cn(
+        "gap-4 rounded-xl border-dashed p-6 flex w-full min-w-0 flex-1 flex-col items-center justify-center text-center text-balance",
+        options.class,
+      ),
+    )
+    .attr("data-slot", "empty");
 
-const Title = <M>(h: Html.H<M>) => part(h, "empty-title", emptyTitleClass);
+/** The media, title and description: `EmptyHeader(h).children(EmptyMedia(h), EmptyTitle(h), ...)`. */
+export const EmptyHeader = <Msg>(h: Html.H<Msg>, options: ClassOption = {}) =>
+  h.div
+    .class(cn("gap-2 flex max-w-sm flex-col items-center", options.class))
+    .attr("data-slot", "empty-header");
 
-const Description = <M>(h: Html.H<M>) => part(h, "empty-description", emptyDescriptionClass);
+export const emptyMediaVariants = cva(
+  "mb-2 flex shrink-0 items-center justify-center [&_svg]:pointer-events-none [&_svg]:shrink-0",
+  {
+    variants: {
+      variant: {
+        default: "bg-transparent",
+        icon: "bg-muted text-foreground flex size-8 shrink-0 items-center justify-center rounded-lg [&_svg:not([class*='size-'])]:size-4",
+      },
+    },
+    defaultVariants: {
+      variant: "default",
+    },
+  },
+);
 
-export const Empty = Object.assign(EmptyRoot, { Header, Media, Title, Description });
+/** An icon or avatar above the title: `EmptyMedia(h, { variant: "icon" }).children(Icon(h, FolderCodeIcon))`. */
+export const EmptyMedia = <Msg>(
+  h: Html.H<Msg>,
+  options: VariantProps<typeof emptyMediaVariants> & ClassOption = {},
+) =>
+  h.div
+    .class(cn(emptyMediaVariants({ variant: options.variant }), options.class))
+    .attrs({ "data-slot": "empty-icon", "data-variant": options.variant ?? "default" });
+
+/** The empty state's heading: `EmptyTitle(h).children("No Projects Yet")`. */
+export const EmptyTitle = <Msg>(h: Html.H<Msg>, options: ClassOption = {}) =>
+  h.div
+    .class(cn("text-sm font-medium tracking-tight", options.class))
+    .attr("data-slot", "empty-title");
+
+/** What's missing and what to do: `EmptyDescription(h).children("...")`. */
+export const EmptyDescription = <Msg>(h: Html.H<Msg>, options: ClassOption = {}) =>
+  h.div
+    .class(
+      cn(
+        "text-sm/relaxed text-muted-foreground [&>a]:underline [&>a]:underline-offset-4 [&>a:hover]:text-primary",
+        options.class,
+      ),
+    )
+    .attr("data-slot", "empty-description");
+
+/** Actions below the header: `EmptyContent(h).children(Button(h).children("Create Project"))`. */
+export const EmptyContent = <Msg>(h: Html.H<Msg>, options: ClassOption = {}) =>
+  h.div
+    .class(
+      cn(
+        "gap-2.5 text-sm flex w-full max-w-sm min-w-0 flex-col items-center text-balance",
+        options.class,
+      ),
+    )
+    .attr("data-slot", "empty-content");

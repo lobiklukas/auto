@@ -24,7 +24,7 @@ export const metaClass = "font-mono text-xs text-muted-foreground tabular-nums";
 /** Section label inside a panel ("Logs", "Event"): quiet, sentence case. */
 export const subheadingClass = "text-[13px] font-medium text-foreground";
 
-/** A page's title row: the h2, an optional line under it, and its actions on the right. */
+/** A page's title row: the page's h1, an optional line under it, and its actions on the right. */
 export const PageHeader = <M, A extends View.Children<M> = readonly []>(
   h: Html.H<M>,
   options: { readonly title: string; readonly description?: string; readonly actions?: A },
@@ -35,7 +35,7 @@ export const PageHeader = <M, A extends View.Children<M> = readonly []>(
       h.div
         .class("flex min-w-0 flex-col gap-1.5")
         .children(
-          h.h2
+          h.h1
             .class("text-2xl font-semibold tracking-[-0.02em] text-balance")
             .children(options.title),
           options.description !== undefined &&

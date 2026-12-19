@@ -7,11 +7,19 @@
 import { Layer } from "effect";
 import { Component, Head } from "effect/ui";
 import { Html } from "effect/ui/html";
+import { toast, ToastProvider } from "@/components/ui/sonner";
 import { ListAutomations } from "../../automations/ListAutomations.ts";
 import { ListSecrets } from "../../secrets/ListSecrets.ts";
 import { DeleteSecret } from "./commands.ts";
 import { SecretsView } from "./secretViews.ts";
 import { initModel, SecretsMessage, SecretsModel } from "./SecretsModel.ts";
+
+/**
+ * What a create, a save or a delete posts. One toast per secret (its id, or
+ * its name once deleted): a newer change to it replaces the older one.
+ */
+export const secretToast = (key: string, title: string) =>
+  toast.success({ id: `secret-${key}`, title });
 
 /** The page as defined, requiring its Command and queries. Tests resolve them by hand. */
 export const SecretsPageNoDeps = Html.component({
@@ -26,25 +34,27 @@ export const SecretsPageNoDeps = Html.component({
 }).make({
   init: () => initModel(),
   update: {
-    CreatedSecret: ($, { secret }) => $.evolve({ notice: `Created secret ${secret.name}.` }),
-    ClickedRotate: ($, { id }) => $.evolve({ editing: { id, mode: "rotate" }, notice: null }),
-    ClickedEditDescription: ($, { id }) =>
-      $.evolve({ editing: { id, mode: "describe" }, notice: null }),
+    CreatedSecret: ($, { secret }) =>
+      $.send(ToastProvider, secretToast(secret.id, `Created secret ${secret.name}`)),
+    ClickedRotate: ($, { id }) => $.evolve({ editing: { id, mode: "rotate" } }),
+    ClickedEditDescription: ($, { id }) => $.evolve({ editing: { id, mode: "describe" } }),
     SavedSecretEditor: ($, { secret }) =>
-      $.evolve({
-        editing: null,
-        notice:
+      $.send(
+        ToastProvider,
+        secretToast(
+          secret.id,
           $.model.editing?.mode === "rotate"
-            ? `Rotated ${secret.name}.`
-            : `Updated the description of ${secret.name}.`,
-      }),
+            ? `Rotated ${secret.name}`
+            : `Updated the description of ${secret.name}`,
+        ),
+      ).evolve({ editing: null }),
     RequestedCloseSecretEditor: ($) => $.evolve({ editing: null }),
-    ClickedDeleteSecret: ($, { id }) =>
-      $.evolve({ confirmingDelete: id, deleteError: null, notice: null }),
+    ClickedDeleteSecret: ($, { id }) => $.evolve({ confirmingDelete: id, deleteError: null }),
     ClickedKeepSecret: ($) => $.evolve({ confirmingDelete: null }),
     ConfirmedDeleteSecret: ($, { id, name }) =>
       $.evolve({ confirmingDelete: null }).run(DeleteSecret.make({ id, name })),
-    SucceededDeleteSecret: ($, { name }) => $.evolve({ notice: `Deleted ${name}.` }),
+    SucceededDeleteSecret: ($, { name }) =>
+      $.send(ToastProvider, secretToast(name, `Deleted ${name}`)),
     FailedDeleteSecret: ($, { id, reason, inUse }) =>
       $.evolve({ deleteError: { id, reason, inUse } }),
   },

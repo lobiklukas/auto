@@ -20,5 +20,17 @@ export default defineConfig({
       },
     ],
   },
+  overrides: [
+    {
+      // Vendored shadcn-effect registry components (`shadcn add`): their generic element
+      // parameters need casts the app code may not use. Restyle them freely; keep them typed.
+      files: ["src/ui/components/ui/**"],
+      rules: {
+        "typescript/no-explicit-any": "off",
+        "typescript/consistent-type-assertions": "off",
+        "effect/no-chained-type-assertions": "off",
+      },
+    },
+  ],
   ignorePatterns: ["node_modules", "dist", ".alchemy", ".auto-state", "repos", "packages"],
 });

@@ -38,7 +38,6 @@ export const SecretsModel = Schema.Struct({
   deleteError: Schema.NullOr(
     Schema.Struct({ id: SecretId, reason: Schema.String, inUse: Schema.Boolean }),
   ),
-  notice: Schema.NullOr(Schema.String),
 });
 export type SecretsModel = typeof SecretsModel.Type;
 
@@ -46,5 +45,4 @@ export const initModel = (): SecretsModel => ({
   editing: null,
   confirmingDelete: null,
   deleteError: null,
-  notice: null,
 });

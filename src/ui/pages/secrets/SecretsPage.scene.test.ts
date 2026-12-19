@@ -1,7 +1,8 @@
-import { describe, it } from "@effect/vitest";
+import { describe, expect, it } from "@effect/vitest";
 import { Effect } from "effect";
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
+import { ToastProvider } from "@/components/ui/sonner";
 import { AutoClientError } from "../../../client/AutoClient.ts";
 import { SecretId } from "../../../domain/Ids.ts";
 import { testAutomation, testSecret } from "../../../domain/testing.ts";
@@ -9,7 +10,7 @@ import { DeleteSecret } from "./commands.ts";
 import { NewSecretForm, NewSecretFormEvents } from "./NewSecretForm.ts";
 import { SecretEditor, SecretEditorEvents } from "./SecretEditor.ts";
 import { SecretsMessage } from "./SecretsModel.ts";
-import { SecretsPageNoDeps } from "./SecretsPage.ts";
+import { SecretsPageNoDeps, secretToast } from "./SecretsPage.ts";
 
 const automation = testAutomation();
 const used = testSecret({
@@ -24,6 +25,16 @@ const unused = testSecret({ id: "sec_00000000000000000000000002", name: "SPARE" 
 const loadedScene = HtmlScene.make(SecretsPageNoDeps, {}).pipe(
   Effect.map((s) => s.loaded("secrets", [used, unused]).loaded("automations", [automation])),
 );
+
+describe("secretToast", () => {
+  it("is a success toast, one per secret", () => {
+    expect(secretToast(used.id, "Rotated GH_TOKEN").toast).toEqual({
+      id: `secret-${used.id}`,
+      title: "Rotated GH_TOKEN",
+      type: "success",
+    });
+  });
+});
 
 describe("SecretsPage", () => {
   it.effect("shows that the secrets are loading, then why they could not be read", () =>
@@ -48,9 +59,23 @@ describe("SecretsPage", () => {
         .toExist()
         .expect(Locator.text("2026-01-02 03:04:05 UTC"))
         .toExist()
+        .expect(HtmlLocator.role("link", { name: "Nightly build" }))
+        .toHaveAttribute("href", `/automations/${automation.id}`)
         .expect(Locator.text("No automation"))
         .toExist()
         .expect(Locator.text("never"))
+        .toExist();
+    }),
+  );
+
+  it.effect("says when there are no secrets yet", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(SecretsPageNoDeps, {});
+      s.loaded("secrets", [])
+        .loaded("automations", [])
+        .expect(Locator.text("No secrets yet"))
+        .toExist()
+        .expect(HtmlLocator.role("heading", { name: "Secrets", level: 1 }))
         .toExist();
     }),
   );
@@ -59,9 +84,10 @@ describe("SecretsPage", () => {
     Effect.gen(function* () {
       const created = testSecret({ id: "sec_00000000000000000000000003", name: "NEW_TOKEN" });
       const s = yield* loadedScene;
-      s.childEmit(NewSecretForm, NewSecretFormEvents.Created({ secret: created }))
-        .expect(HtmlLocator.role("status"))
-        .toHaveText("Created secret NEW_TOKEN.");
+      s.childEmit(NewSecretForm, NewSecretFormEvents.Created({ secret: created })).sent(
+        ToastProvider,
+        secretToast(created.id, "Created secret NEW_TOKEN"),
+      );
     }),
   );
 
@@ -70,11 +96,8 @@ describe("SecretsPage", () => {
       const s = yield* loadedScene;
       s.click(HtmlLocator.role("button", { name: "Rotate GH_TOKEN" }))
         .childEmit(SecretEditor, `${used.id}-rotate`, SecretEditorEvents.Saved({ secret: used }))
-        .expect(HtmlLocator.role("status"))
-        .toHaveText("Rotated GH_TOKEN.")
+        .sent(ToastProvider, secretToast(used.id, "Rotated GH_TOKEN"))
         .click(HtmlLocator.role("button", { name: "Edit description of SPARE" }))
-        .expect(HtmlLocator.role("status"))
-        .toBeAbsent()
         .childEmit(SecretEditor, `${unused.id}-describe`, SecretEditorEvents.RequestedClose())
         .click(HtmlLocator.role("button", { name: "Edit description of SPARE" }))
         .childEmit(
@@ -82,8 +105,7 @@ describe("SecretsPage", () => {
           `${unused.id}-describe`,
           SecretEditorEvents.Saved({ secret: { ...unused, description: "kept for later" } }),
         )
-        .expect(HtmlLocator.role("status"))
-        .toHaveText("Updated the description of SPARE.");
+        .sent(ToastProvider, secretToast(unused.id, "Updated the description of SPARE"));
     }),
   );
 
@@ -111,9 +133,8 @@ describe("SecretsPage", () => {
         .click(HtmlLocator.role("button", { name: "Delete SPARE" }))
         .click(HtmlLocator.role("button", { name: "Confirm delete SPARE" }))
         .resolve(DeleteSecret, SecretsMessage.SucceededDeleteSecret({ name: "SPARE" }))
+        .sent(ToastProvider, secretToast("SPARE", "Deleted SPARE"))
         .loaded("secrets", [used])
-        .expect(HtmlLocator.role("status"))
-        .toHaveText("Deleted SPARE.")
         .expect(HtmlLocator.role("heading", { name: "SPARE" }))
         .toBeAbsent();
     }),

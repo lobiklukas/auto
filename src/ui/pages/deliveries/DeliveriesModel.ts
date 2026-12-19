@@ -19,7 +19,6 @@ export const DeliveriesMessage = UiSchema.TaggedEnum({
 export type DeliveriesMessage = typeof DeliveriesMessage.Type;
 
 export const DeliveriesModel = Schema.Struct({
-  notice: Schema.NullOr(Schema.String),
   /** Why the delivery could not be replayed; shown while it is the selection. */
   replayError: Schema.NullOr(Schema.Struct({ delivery: DeliveryId, reason: Schema.String })),
 });

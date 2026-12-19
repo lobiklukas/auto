@@ -1,6 +1,7 @@
 /** The automation form's messages, events and Model, and what its views read. */
 import { Schema } from "effect";
 import { UiSchema } from "effect/ui";
+import { Automation } from "../../../domain/Automation.ts";
 import type { Secret } from "../../../domain/Secret.ts";
 import { SentryIssueEvent, SentryLevel } from "../../../domain/Trigger.ts";
 import {
@@ -31,12 +32,13 @@ export const AutomationFormMessage = UiSchema.TaggedEnum({
   ToggledLevel: { level: SentryLevel, selected: Schema.Boolean },
   ToggledUnhandledOnly: { selected: Schema.Boolean },
   SubmittedAutomationForm: {},
-  SucceededSaveAutomation: {},
+  SucceededSaveAutomation: { automation: Automation },
   FailedSaveAutomation: { reason: Schema.String },
 });
 export type AutomationFormMessage = typeof AutomationFormMessage.Type;
 
-export const AutomationFormEvents = UiSchema.TaggedEnum({ Saved: {} });
+/** `Saved` carries the automation as the API stored it. */
+export const AutomationFormEvents = UiSchema.TaggedEnum({ Saved: { automation: Automation } });
 
 export const AutomationFormModel = Schema.Struct({
   form: AutomationValidation.State,

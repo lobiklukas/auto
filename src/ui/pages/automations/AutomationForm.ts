@@ -1,17 +1,16 @@
 /**
  * The automation form: creates an automation, or edits one (every field is
  * sent, as the form shows the whole automation): its workflow and run policy,
- * env, secret bindings and trigger. It emits `Saved` once the API took it.
+ * env, secret bindings and trigger. It emits `Saved`, with the automation the
+ * API stored, once the API took it.
  */
 import { Effect, Option, Result, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component } from "effect/ui";
 import { Html } from "effect/ui/html";
-import { panelClass } from "@/components/layout";
-import { Alert } from "@/components/ui/alert";
+import { ErrorAlert } from "@/components/feedback";
 import { Button } from "@/components/ui/button";
 import { failureMessage } from "@/lib/results";
-import { cn } from "@/lib/utils";
 import { AutoClient } from "../../../client/AutoClient.ts";
 import { Automation, AutomationInput } from "../../../domain/Automation.ts";
 import { AutomationId } from "../../../domain/Ids.ts";
@@ -51,7 +50,8 @@ export class SaveAutomation extends Command.Service<SaveAutomation>()(
       return ({ id, input }) =>
         (id === null ? client.createAutomation(input) : client.updateAutomation(id, input)).pipe(
           Effect.match({
-            onSuccess: () => AutomationFormMessage.SucceededSaveAutomation(),
+            onSuccess: (automation) =>
+              AutomationFormMessage.SucceededSaveAutomation({ automation }),
             onFailure: (error) =>
               AutomationFormMessage.FailedSaveAutomation({ reason: error.message }),
           }),
@@ -159,7 +159,8 @@ export const AutomationFormNoDeps = Html.component({
               }),
       });
     },
-    SucceededSaveAutomation: ($) => $.emit(AutomationFormEvents.Saved()),
+    SucceededSaveAutomation: ($, { automation }) =>
+      $.emit(AutomationFormEvents.Saved({ automation })),
     FailedSaveAutomation: ($, { reason }) => $.evolve({ submitError: reason }),
   },
   view: (h, model) => {
@@ -189,10 +190,7 @@ export const AutomationFormNoDeps = Html.component({
         h.div.class("sticky bottom-0 z-10 -mt-2 bg-background pt-2 pb-4 sm:pb-6").children(
           h.div
             .class(
-              cn(
-                panelClass,
-                "flex flex-wrap items-center justify-between gap-x-4 gap-y-3 px-5 py-3 sm:px-6",
-              ),
+              "flex flex-wrap items-center justify-between gap-x-4 gap-y-3 rounded-lg border border-border bg-card px-5 py-3 sm:px-6",
             )
             .children(
               model.submitError === null
@@ -203,7 +201,7 @@ export const AutomationFormNoDeps = Html.component({
                         ? "Saving replaces every field. The webhook URL stays the same."
                         : "Fields marked * are required. The webhook URL appears once it is created.",
                     )
-                : Alert(h).class("min-w-0").children(model.submitError),
+                : ErrorAlert(h, "min-w-0 flex-1").children(model.submitError),
               Button(h, { props: { type: "submit", disabled: saving } })
                 .class("ml-auto max-sm:w-full")
                 .children(saving ? "Saving…" : editing ? "Save automation" : "Create automation"),

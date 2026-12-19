@@ -1,6 +1,7 @@
-import { describe, it } from "@effect/vitest";
+import { describe, expect, it } from "@effect/vitest";
 import { Effect } from "effect";
 import { Command, Router } from "effect/ui";
+import { ToastProvider } from "@/components/ui/sonner";
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
 import type { Delivery } from "../../../domain/Delivery.ts";
@@ -9,7 +10,7 @@ import { testAutomation, testDelivery, testRun } from "../../../domain/testing.t
 import { AppRoute } from "../../routes.ts";
 import { ReplayDelivery } from "./commands.ts";
 import { DeliveriesMessage } from "./DeliveriesModel.ts";
-import { DeliveriesPageNoDeps } from "./DeliveriesPage.ts";
+import { DeliveriesPageNoDeps, replayedToast } from "./DeliveriesPage.ts";
 
 const automation = testAutomation();
 const run = testRun({ status: "succeeded" });
@@ -42,6 +43,16 @@ const loadedScene = HtmlScene.make(DeliveriesPageNoDeps, { route: filtered }).pi
   ),
 );
 
+describe("replayedToast", () => {
+  it("names the new delivery and its status", () => {
+    expect(replayedToast({ ...accepted, status: "pending" }).toast).toEqual({
+      id: `replayed-${accepted.id}`,
+      title: `Replayed as ${accepted.id}: pending`,
+      type: "success",
+    });
+  });
+});
+
 describe("DeliveriesPage", () => {
   it.effect("lists an automation's deliveries with their status and reason", () =>
     Effect.gen(function* () {
@@ -52,13 +63,17 @@ describe("DeliveriesPage", () => {
         .toExist()
         .expect(HtmlLocator.role("list", { name: "Delivery history" }))
         .toExist()
+        .expect(HtmlLocator.role("heading", { name: "Deliveries", level: 1 }))
+        .toExist()
         .change(HtmlLocator.label("Filter by automation"), "")
         .expectExact(patched(filtered, { automation: undefined, delivery: undefined }))
         .resolve(Router.PatchSearch, "navigated")
         .props({ route: AppRoute.Deliveries({ search: {} }) })
         .loaded("deliveries", [])
         .expect(Locator.text("No deliveries yet"))
-        .toExist();
+        .toExist()
+        .expect(HtmlLocator.role("link", { name: "Open automations" }))
+        .toHaveAttribute("href", "/automations");
     }),
   );
 
@@ -85,14 +100,17 @@ describe("DeliveriesPage", () => {
         .expect(HtmlLocator.label("Event"))
         .toHaveText(/PAT-CM-C/)
         .expect(HtmlLocator.role("link", { name: `${run.id} (succeeded)` }))
-        .toHaveAttribute("href", `/?run=${run.id}`)
+        .toHaveAttribute("href", `/runs/${run.id}`)
+        .expect(HtmlLocator.role("link", { name: automation.name }))
+        .toHaveAttribute("href", `/automations/${automation.id}`)
+        .expect(HtmlLocator.label("Body"))
+        .toHaveText(/7904415565/)
         .click(HtmlLocator.role("button", { name: "Replay" }))
         .expectExact(ReplayDelivery.make({ id: accepted.id }))
         .resolve(ReplayDelivery, DeliveriesMessage.SucceededReplay({ delivery: replayed }))
+        .sent(ToastProvider, replayedToast(replayed))
         .expectExact(patched(selected(accepted), { delivery: replayed.id }))
         .resolve(Router.PatchSearch, "navigated")
-        .expect(HtmlLocator.role("status"))
-        .toHaveText(`Replayed as ${replayed.id}: pending.`)
         .props({ route: selected(replayed) })
         // The source's detail, with its Replay, is not shown under the new selection.
         .expect(Locator.text("Loading delivery…"))

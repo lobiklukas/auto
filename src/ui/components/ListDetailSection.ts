@@ -1,16 +1,18 @@
 /**
- * A list beside the selected item's detail, as the runs and the deliveries
- * show them: a heading, a filter by automation, Refresh, and the list's
- * error. Each list item is a link to its own selection (the route's search).
+ * A list beside the selected item's detail, as the deliveries show them: a
+ * toolbar (a filter by automation and Refresh) and the list's error above
+ * the list, and the detail sticky beside it. Each list item is a link to
+ * its own selection (the route's search).
  */
 import { Option, Schema } from "effect";
 import type { View } from "effect/ui";
 import type { Html } from "effect/ui/html";
-import { Alert } from "@/components/ui/alert";
-import { ruledListClass, ruledRowLinkClass, SectionHeader } from "@/components/layout";
+import { ErrorAlert } from "@/components/feedback";
+import { ruledListClass, ruledRowLinkClass } from "@/components/layout";
 import { Button } from "@/components/ui/button";
-import { Icon } from "@/components/ui/icon";
-import { selectClass } from "@/components/ui/input";
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import { Icon } from "@/lib/icon";
+import { RefreshCwIcon } from "@/lib/icons";
 import type { Automation } from "../../domain/Automation.ts";
 import { AutomationId } from "../../domain/Ids.ts";
 
@@ -34,20 +36,20 @@ export const AutomationFilter = <M>(
   },
 ) => [
   h.label.attr("for", options.id).class("sr-only").children("Filter by automation"),
-  h.select
-    .id(options.id)
-    .class(selectClass, "w-52 max-w-full")
-    .value(options.selected ?? "")
-    .on("change", ({ value }) =>
+  NativeSelect(h, {
+    value: options.selected ?? "",
+    class: "w-52 max-w-full",
+    onChange: ({ value }) =>
       options.onChange(Option.getOrNull(Schema.decodeUnknownOption(AutomationId)(value))),
-    )
+  })
+    .id(options.id)
     .children(
-      h.option
+      NativeSelectOption(h)
         .attr("value", "")
         .selected(options.selected === null)
         .children("All automations"),
       options.automations.map((automation) =>
-        h.option
+        NativeSelectOption(h)
           .key(automation.id)
           .attr("value", automation.id)
           .selected(options.selected === automation.id)
@@ -77,8 +79,10 @@ export const ListDetailSection = <
 >(
   h: Html.H<M>,
   options: {
-    readonly title: string;
-    readonly count?: number | undefined;
+    /** The section's accessible name. */
+    readonly label: string;
+    /** How many items the list holds, once it is read ("12 deliveries"). */
+    readonly count?: string | undefined;
     readonly filter: F;
     /** A refresh the user started is under way. */
     readonly refreshing: boolean;
@@ -89,32 +93,28 @@ export const ListDetailSection = <
   },
 ) =>
   h.section
-    .attr("aria-label", options.title)
-    .class("flex flex-col gap-3")
+    .attr("aria-label", options.label)
+    .class("grid items-start gap-6 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]")
     .children(
-      SectionHeader(h, {
-        title: options.title,
-        count: options.count,
-        actions: [
-          h.div.class("flex items-center gap-2").children(options.filter),
-          Button(h, {
-            variant: "outline",
-            size: "sm",
-            props: { type: "button", disabled: options.refreshing },
-            onPress: options.onRefresh,
-          })
-            .class("h-9")
-            .children(
-              Icon(h, "refresh").class(options.refreshing ? "size-3.5 animate-spin" : "size-3.5"),
+      h.div.class("flex min-w-0 flex-col gap-3").children(
+        h.div.class("flex min-h-8 flex-wrap items-center justify-between gap-2").children(
+          h.p.class("font-mono text-xs text-faint tabular-nums").children(options.count ?? ""),
+          h.div.class("flex items-center gap-2").children(
+            options.filter,
+            Button(h, {
+              variant: "outline",
+              props: { type: "button", disabled: options.refreshing },
+              onPress: options.onRefresh,
+            }).children(
+              Icon(h, RefreshCwIcon, {
+                class: options.refreshing ? "size-3.5 animate-spin" : "size-3.5",
+              }),
               options.refreshing ? "Refreshing…" : "Refresh",
             ),
-        ],
-      }),
-      options.listError !== null && Alert(h).children(options.listError),
-      h.div
-        .class("grid items-start gap-4 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]")
-        .children(
-          h.div.class("min-w-0").children(options.list),
-          h.div.class("min-w-0 lg:sticky lg:top-20").children(options.detail),
+          ),
         ),
+        options.listError !== null && ErrorAlert(h).children(options.listError),
+        options.list,
+      ),
+      h.div.class("min-w-0 lg:sticky lg:top-20").children(options.detail),
     );

@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { serveApi } from "./api.ts";
-import { createSecret, expectAccessible } from "./support.ts";
+import { createSecret, expectAccessible, expectToast } from "./support.ts";
 
 test("binds secrets in the form, then edits the automation into a Sentry trigger", async ({
   page,
@@ -17,16 +17,16 @@ test("binds secrets in the form, then edits the automation into a Sentry trigger
   await expect(form.getByLabel("Name", { exact: true })).toHaveAttribute("aria-invalid", "true");
   await expect(form.getByLabel("Repository")).toHaveAttribute("aria-required", "true");
   await expectAccessible(page);
-  await form.getByLabel("Name").fill("sentry-fix");
+  await form.getByLabel("Name", { exact: true }).fill("sentry-fix");
   await form.getByLabel("Repository").fill("examples/hello-auto");
   await form.getByRole("checkbox", { name: "GH_TOKEN" }).check();
   await form.getByLabel("Env name for GH_TOKEN").fill("GITHUB_TOKEN");
   await form.getByRole("button", { name: "Create automation" }).click();
 
-  const automations = page.getByRole("region", { name: "Automations" });
-  await expect(automations.getByRole("heading", { name: "sentry-fix" })).toBeVisible();
-  await expect(automations.locator('[data-trigger="http"]')).toHaveText("HTTP");
-  await automations.getByRole("link", { name: "Edit sentry-fix" }).click();
+  await expectToast(page, "Created sentry-fix");
+  await expect(page.getByRole("heading", { level: 1, name: "sentry-fix" })).toBeVisible();
+  await expect(page.locator('main [data-trigger="http"]').first()).toHaveText("HTTP");
+  await page.getByRole("link", { name: "Edit sentry-fix" }).click();
 
   const edit = page.getByRole("form", { name: "Edit automation" });
   await expect(edit.getByLabel("Name", { exact: true })).toHaveValue("sentry-fix");
@@ -45,8 +45,9 @@ test("binds secrets in the form, then edits the automation into a Sentry trigger
   await edit.getByLabel("Tag 1 values").fill("main, next");
   await edit.getByRole("button", { name: "Save automation" }).click();
 
-  await expect(automations.locator('[data-trigger="sentry"]')).toHaveText("Sentry");
-  await automations.getByRole("link", { name: "Edit sentry-fix" }).click();
+  await expectToast(page, "Saved sentry-fix");
+  await expect(page.locator('main [data-trigger="sentry"]').first()).toHaveText("Sentry");
+  await page.getByRole("link", { name: "Edit sentry-fix" }).click();
   await expect(edit.getByLabel("Client secret")).toHaveValue("SENTRY_CLIENT_SECRET");
   await expect(edit.getByLabel("Projects")).toHaveValue("pat-*");
   await expect(
@@ -59,15 +60,14 @@ test("binds secrets in the form, then edits the automation into a Sentry trigger
   await expect(edit.getByLabel("Environments")).toHaveValue("");
 
   // A Sentry hook needs a signed body, but an operator can run it by hand.
-  await page.goto("./");
-  await automations.getByRole("button", { name: "Run now: sentry-fix" }).click();
-  const runNow = automations.getByRole("form", { name: "Run sentry-fix now" });
+  await page.goto("./automations");
+  await page.getByRole("button", { name: "Run now: sentry-fix" }).click();
+  const runNow = page.getByRole("form", { name: "Run sentry-fix now" });
   await expectAccessible(page);
   await runNow.getByLabel("Event (JSON)").fill('{"issue":"PAT-CM-C"}');
   await runNow.getByLabel("Dedupe key").fill("sentry:7904415565");
   await runNow.getByRole("button", { name: "Queue run" }).click();
-  await expect(page.getByRole("status")).toHaveText("Run queued.");
-  await expect(page.getByRole("region", { name: "Run detail" }).getByLabel("event")).toContainText(
-    "PAT-CM-C",
-  );
+  await expectToast(page, "Run queued");
+  await expect(page).toHaveURL(/\/runs\/run_\w+$/);
+  await expect(page.getByLabel("event", { exact: true })).toContainText("PAT-CM-C");
 });

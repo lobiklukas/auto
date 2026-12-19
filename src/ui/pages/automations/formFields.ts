@@ -1,24 +1,29 @@
 /**
  * The automation form's controls: text and select fields bound to the
  * `Validation`, checkboxes, an editable key-value list (env variables, tag
- * filters) with each row's problem on its input, the section panels, and the
+ * filters) with each row's problem on its input, the section cards, and the
  * run settings and env sections.
  */
 import type { View } from "effect/ui";
 import type { Html } from "effect/ui/html";
-import { panelClass } from "@/components/layout";
 import { Button } from "@/components/ui/button";
-import { Icon } from "@/components/ui/icon";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
-  checkboxClass,
-  fieldLabelClass,
-  fieldWrapperClass,
-  Input,
-  inputClass,
-  requiredLabelClass,
-  selectClass,
-} from "@/components/ui/input";
-import { describedBy, Description, errorOf } from "@/lib/fields";
+  Field,
+  FieldContent,
+  FieldDescription,
+  FieldError,
+  FieldLabel,
+  FieldLegend,
+  FieldSet,
+} from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import { Switch } from "@/components/ui/switch";
+import { describedBy, errorOf, fieldDescriptionId } from "@/lib/fields";
+import { Icon } from "@/lib/icon";
+import { PlusIcon, XIcon } from "@/lib/icons";
 import { cn } from "@/lib/utils";
 import { DedupePolicy } from "../../../domain/Automation.ts";
 import {
@@ -30,6 +35,24 @@ import {
 import { AutomationFormMessage, type FormView } from "./AutomationFormModel.ts";
 
 export type H = Html.H<AutomationFormMessage>;
+
+/** A required field's label: the asterisk is drawn, so the label's text stays the field's name. */
+const requiredLabelClass = "after:-ml-1 after:text-muted-foreground after:content-['*']";
+
+/** Machine values (paths, URLs, slugs, env names): mono, with a sans placeholder. */
+const monoInputClass = "font-mono text-[13px] md:text-[13px] placeholder:font-sans";
+
+/**
+ * Under a control: its error while it has one, else its hint. Either way its
+ * id is the control's description id, so `describedBy` points at it.
+ */
+export const FieldHint = (h: H, id: string, error: string | null, hint: string | undefined) =>
+  error !== null
+    ? FieldError(h, { class: "text-[13px]" }).attr("id", fieldDescriptionId(id)).children(error)
+    : hint !== undefined &&
+      FieldDescription(h, { class: "text-[13px] text-pretty" })
+        .attr("id", fieldDescriptionId(id))
+        .children(hint);
 
 export const TextField = (
   h: H,
@@ -48,26 +71,31 @@ export const TextField = (
   },
 ) => {
   const error = errorOf(view.fields[options.field]);
-  return h.div.class("flex min-w-0 flex-col gap-2").children(
-    Input(h, {
-      id: options.id,
-      label: options.label,
-      required: options.required === true,
-      value: view.model.form.values[options.field],
-      invalid: error !== null,
-      hasExternalDescription: error !== null || options.hint !== undefined,
-      onUpdate: (value) => AutomationFormMessage.UpdatedField({ field: options.field, value }),
-    })
-      .attr("placeholder", options.placeholder)
-      .class(
-        cn(
-          options.mono === true &&
-            "font-mono text-[13px] placeholder:font-sans placeholder:text-sm",
+  const required = options.required === true;
+  return Field(h, { class: "min-w-0" })
+    .attr("data-invalid", error === null ? undefined : "true")
+    .children(
+      FieldLabel(h, { class: cn(required && requiredLabelClass) })
+        .attr("for", options.id)
+        .children(options.label),
+      Input(h, {
+        props: { value: view.model.form.values[options.field] },
+        onUpdate: ({ value }) =>
+          AutomationFormMessage.UpdatedField({ field: options.field, value }),
+        class: cn(
+          options.mono === true && monoInputClass,
           options.numeric === true && "tabular-nums",
         ),
-      ),
-    Description(h, options.id, error, options.hint),
-  );
+      }).attrs({
+        id: options.id,
+        placeholder: options.placeholder,
+        spellcheck: options.mono === true ? "false" : undefined,
+        autocomplete: "off",
+        "aria-required": required ? "true" : undefined,
+        ...describedBy(options.id, error, options.hint),
+      }),
+      FieldHint(h, options.id, error, options.hint),
+    );
 };
 
 export type Choice = { readonly value: string; readonly label: string };
@@ -87,36 +115,38 @@ export const SelectField = (
 ) => {
   const error = errorOf(view.fields[options.field]);
   const value = view.model.form.values[options.field];
-  return h.div.class(fieldWrapperClass, "min-w-0", options.className).children(
-    h.label
-      .attr("for", options.id)
-      .class(fieldLabelClass, options.required === true && requiredLabelClass)
-      .children(options.label),
-    h.select
-      .id(options.id)
-      .class(selectClass, "w-full")
-      .attrs({
-        ...describedBy(options.id, error, options.hint),
-        "aria-required": options.required === true ? "true" : undefined,
+  const required = options.required === true;
+  return Field(h, { class: cn("min-w-0", options.className) })
+    .attr("data-invalid", error === null ? undefined : "true")
+    .children(
+      FieldLabel(h, { class: cn(required && requiredLabelClass) })
+        .attr("for", options.id)
+        .children(options.label),
+      NativeSelect(h, {
+        value,
+        onChange: ({ value }) =>
+          AutomationFormMessage.UpdatedField({ field: options.field, value }),
       })
-      .value(value)
-      .on("change", ({ value }) =>
-        AutomationFormMessage.UpdatedField({ field: options.field, value }),
-      )
-      .children(
-        options.choices.map((choice) =>
-          h.option
-            .key(choice.value)
-            .attr("value", choice.value)
-            .selected(choice.value === value)
-            .children(choice.label),
+        .attrs({
+          id: options.id,
+          "aria-required": required ? "true" : undefined,
+          ...describedBy(options.id, error, options.hint),
+        })
+        .children(
+          options.choices.map((choice) =>
+            NativeSelectOption(h)
+              .key(choice.value)
+              .attr("value", choice.value)
+              .selected(choice.value === value)
+              .children(choice.label),
+          ),
         ),
-      ),
-    Description(h, options.id, error, options.hint),
-  );
+      FieldHint(h, options.id, error, options.hint),
+    );
 };
 
-export const Checkbox = (
+/** A checkbox and its label in a row; the label names it, and clicking it toggles it. */
+export const CheckboxField = (
   h: H,
   options: {
     readonly id: string;
@@ -125,61 +155,78 @@ export const Checkbox = (
     readonly onChange: (checked: boolean) => AutomationFormMessage;
   },
 ) =>
-  h.div.class("flex items-center gap-2.5").children(
-    h.input
-      .id(options.id)
-      .attr("type", "checkbox")
-      .class(checkboxClass)
-      .checked(options.checked)
-      .on("change", ({ checked }) => options.onChange(checked)),
-    h.label.attr("for", options.id).class("cursor-pointer text-sm").children(options.label),
+  Field(h, { orientation: "horizontal", class: "w-auto gap-2.5" }).children(
+    Checkbox(h, {
+      key: options.id,
+      props: { checked: options.checked, id: options.id },
+      onEmit: { Toggled: ({ checked }) => options.onChange(checked) },
+    }),
+    FieldLabel(h, { class: "cursor-pointer font-normal" })
+      .attr("for", options.id)
+      .children(options.label),
   );
 
 /**
- * One panel of the form: a fieldset whose legend is the panel's title, a line
- * on what it controls (the fieldset's description), then its fields. The
- * legend floats so it lays out inside the panel instead of on its border.
+ * One section of the form: a card named by its title (a group, described by
+ * the line under the title), then its fields.
  */
-export const Section = (
+export const Section = <A extends View.Children<AutomationFormMessage>>(
   h: H,
   options: { readonly id: string; readonly title: string; readonly description: string },
-  ...content: View.Children<AutomationFormMessage, never>
+  ...content: A
 ) =>
-  h.fieldset
-    .class(panelClass, "min-w-0")
-    .attr("aria-describedby", `${options.id}-description`)
+  Card(h, { class: "min-w-0 gap-0 py-0" })
+    .attrs({
+      role: "group",
+      "aria-labelledby": `${options.id}-title`,
+      "aria-describedby": `${options.id}-description`,
+    })
     .children(
-      h.legend
-        .class("float-left w-full px-5 pt-5 text-sm font-semibold text-foreground sm:px-6")
-        .children(options.title),
-      h.p
-        .id(`${options.id}-description`)
-        .class("clear-both px-5 pt-1 text-[13px] text-pretty text-muted-foreground sm:px-6")
-        .children(options.description),
-      h.div.class("flex flex-col gap-5 px-5 pt-5 pb-6 sm:px-6").children(...content),
+      CardHeader(h, { class: "gap-1 border-b border-border px-5 py-4 sm:px-6" }).children(
+        CardTitle(h).children(
+          h.h2
+            .id(`${options.id}-title`)
+            .class("text-sm font-semibold text-foreground")
+            .children(options.title),
+        ),
+        CardDescription(h, { class: "text-[13px] text-pretty" })
+          .attr("id", `${options.id}-description`)
+          .children(options.description),
+      ),
+      CardContent(h, { class: "flex flex-col gap-5 px-5 py-5 sm:px-6" }).children(...content),
     );
 
-/** A titled group inside a section, ruled off from what is above it. */
-export const Group = (
+/**
+ * A titled group inside a section, ruled off from what is above it. A legend
+ * is not a flex item of its fieldset, so its margin, not the gap, spaces it.
+ */
+export const Group = <A extends View.Children<AutomationFormMessage>>(
   h: H,
   legend: string,
-  ...content: View.Children<AutomationFormMessage, never>
+  ...content: A
 ) =>
-  h.fieldset
-    .class("-mx-5 min-w-0 border-t border-border px-5 pt-5 sm:-mx-6 sm:px-6")
+  h.div
+    .class("-mx-5 border-t border-border px-5 pt-5 sm:-mx-6 sm:px-6")
     .children(
-      h.legend
-        .class("float-left w-full text-[13px] font-semibold text-foreground")
-        .children(legend),
-      h.div.class("clear-both pt-4").children(...content),
+      FieldSet(h, { class: "min-w-0 gap-4" }).children(
+        FieldLegend(h, { variant: "label", class: "mb-4 font-semibold" }).children(legend),
+        ...content,
+      ),
     );
 
-/** A quiet label over a cluster of controls that has no single control to label. */
-export const ClusterLabel = (h: H, id: string, text: string) =>
-  h.p.id(id).class("text-[13px] font-medium text-foreground").children(text);
+/** A labelled cluster of controls that has no single control to label. */
+export const Cluster = <A extends View.Children<AutomationFormMessage>>(
+  h: H,
+  legend: string,
+  ...content: A
+) =>
+  FieldSet(h, { class: "min-w-0 gap-2.5" }).children(
+    FieldLegend(h, { variant: "label", class: "mb-2.5 text-[13px]" }).children(legend),
+    ...content,
+  );
 
-/** A key-value row's inputs: mono, a hair tighter than the page's fields. */
-const rowInputClass = cn(inputClass, "h-8 font-mono text-[13px]");
+/** A key-value row's inputs: mono, the hair-tight row height. */
+const rowInputClass = "h-8 font-mono text-[13px] md:text-[13px]";
 
 /**
  * One editable key-value list: a two-column grid (key | value) with each
@@ -206,7 +253,7 @@ export const KeyValueRows = (
         // The inputs carry their own names; the column heads are for the eye.
         h.div
           .attr("aria-hidden", "true")
-          .class(grid, "text-xs text-muted-foreground capitalize")
+          .class(grid, "font-mono text-xs text-muted-foreground uppercase")
           .children(h.span.children(options.columns.key), h.span.children(options.columns.value)),
         rows.map((row, index) => {
           const keyId = rowInputId(row.id, "key");
@@ -218,42 +265,41 @@ export const KeyValueRows = (
             .class(grid)
             .children(
               h.div.class("flex min-w-0 flex-col gap-1").children(
-                h.input
-                  .id(keyId)
-                  .class(rowInputClass)
-                  .attrs({
-                    "aria-label": `${label} ${options.columns.key}`,
-                    placeholder: options.placeholders.key,
-                    spellcheck: "false",
-                    autocomplete: "off",
-                    ...describedBy(keyId, keyError),
-                  })
-                  .value(row.key)
-                  .on("input", ({ value }) =>
+                Input(h, {
+                  props: { value: row.key },
+                  onUpdate: ({ value }) =>
                     AutomationFormMessage.UpdatedRow({ list, id: row.id, column: "key", value }),
-                  ),
-                Description(h, keyId, keyError, undefined),
-              ),
-              h.input
-                .class(rowInputClass)
-                .attrs({
-                  "aria-label": `${label} ${options.columns.value}`,
-                  placeholder: options.placeholders.value,
+                  class: rowInputClass,
+                }).attrs({
+                  id: keyId,
+                  "aria-label": `${label} ${options.columns.key}`,
+                  placeholder: options.placeholders.key,
                   spellcheck: "false",
                   autocomplete: "off",
-                })
-                .value(row.value)
-                .on("input", ({ value }) =>
+                  ...describedBy(keyId, keyError),
+                }),
+                FieldHint(h, keyId, keyError, undefined),
+              ),
+              Input(h, {
+                props: { value: row.value },
+                onUpdate: ({ value }) =>
                   AutomationFormMessage.UpdatedRow({ list, id: row.id, column: "value", value }),
-                ),
+                class: rowInputClass,
+              }).attrs({
+                "aria-label": `${label} ${options.columns.value}`,
+                placeholder: options.placeholders.value,
+                spellcheck: "false",
+                autocomplete: "off",
+              }),
               Button(h, {
                 variant: "ghost",
                 size: "icon-sm",
+                class: "size-8 text-muted-foreground",
                 props: { type: "button" },
                 onPress: AutomationFormMessage.ClickedRemoveRow({ list, id: row.id }),
               })
                 .attrs({ "aria-label": remove, title: remove })
-                .children(Icon(h, "x")),
+                .children(Icon(h, XIcon, { class: "size-3.5" })),
             );
         }),
       ),
@@ -263,7 +309,7 @@ export const KeyValueRows = (
         size: "sm",
         props: { type: "button" },
         onPress: AutomationFormMessage.ClickedAddRow({ list }),
-      }).children(Icon(h, "plus"), options.add),
+      }).children(Icon(h, PlusIcon, { class: "size-3.5" }), options.add),
     ),
   );
 };
@@ -323,12 +369,24 @@ export const RunSettings = (h: H, view: FormView) =>
         choices: DedupePolicy.literals.map((policy) => ({ value: policy, label: policy })),
       }),
     ),
-    Checkbox(h, {
-      id: "automation-enabled",
-      label: "Enabled (a disabled automation records its deliveries as ignored)",
-      checked: view.model.rows.enabled,
-      onChange: (enabled) => AutomationFormMessage.ToggledEnabled({ enabled }),
-    }),
+    Field(h, { orientation: "horizontal", class: "items-start gap-3" }).children(
+      Switch(h, {
+        props: { checked: view.model.rows.enabled },
+        onToggle: ({ checked }) => AutomationFormMessage.ToggledEnabled({ enabled: checked }),
+        class: "mt-0.5",
+      }).attrs({
+        id: "automation-enabled",
+        "aria-describedby": fieldDescriptionId("automation-enabled"),
+      }),
+      FieldContent(h).children(
+        FieldLabel(h, { class: "cursor-pointer" })
+          .attr("for", "automation-enabled")
+          .children("Enabled"),
+        FieldDescription(h, { class: "text-[13px]" })
+          .attr("id", fieldDescriptionId("automation-enabled"))
+          .children("A disabled automation records its deliveries as ignored."),
+      ),
+    ),
   );
 
 export const EnvRows = (h: H, view: FormView) =>

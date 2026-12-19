@@ -1,63 +1,73 @@
-import type { Html } from "effect/ui/html";
-import { Button as KitButton, type ButtonProps } from "effect/ui/kit";
+import { Button as ButtonPrimitive, type ButtonElement, type ButtonProps } from "effect/ui/kit";
+import { cva, type VariantProps } from "class-variance-authority";
+import { cn } from "@/lib/utils";
 
-import { cn, mergeClass } from "@/lib/utils";
+export const buttonVariants = cva(
+  // `data-disabled` too: a button disabled with `focusableWhenDisabled` has `aria-disabled` instead of `disabled`.
+  "focus-visible:border-ring focus-visible:ring-ring/50 aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive dark:aria-invalid:border-destructive/50 rounded-md border border-transparent bg-clip-padding text-sm font-medium focus-visible:ring-3 aria-invalid:ring-3 active:not-aria-[haspopup]:translate-y-px [&_svg:not([class*='size-'])]:size-4 group/button inline-flex shrink-0 items-center justify-center whitespace-nowrap transition-all outline-none select-none disabled:pointer-events-none disabled:opacity-50 data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0",
+  {
+    variants: {
+      variant: {
+        default: "bg-primary text-primary-foreground hover:bg-white",
+        outline:
+          "border-border bg-background hover:bg-muted hover:text-foreground dark:bg-background dark:border-input dark:hover:bg-accent aria-expanded:bg-muted aria-expanded:text-foreground",
+        secondary:
+          "bg-secondary text-secondary-foreground hover:bg-[color-mix(in_oklch,var(--secondary),var(--foreground)_5%)] aria-expanded:bg-secondary aria-expanded:text-secondary-foreground",
+        ghost:
+          "hover:bg-muted hover:text-foreground dark:hover:bg-muted/50 aria-expanded:bg-muted aria-expanded:text-foreground",
+        destructive:
+          "bg-destructive/10 hover:bg-destructive/20 focus-visible:ring-destructive/20 dark:focus-visible:ring-destructive/40 dark:bg-destructive/20 text-destructive focus-visible:border-destructive/40 dark:hover:bg-destructive/30",
+        link: "text-primary underline-offset-4 hover:underline",
+      },
+      size: {
+        default:
+          "h-8 gap-1.5 px-2.5 has-data-[icon=inline-end]:pr-2 has-data-[icon=inline-start]:pl-2",
+        xs: "h-6 gap-1 rounded-[min(var(--radius-md),10px)] px-2 text-xs in-data-[slot=button-group]:rounded-lg has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&_svg:not([class*='size-'])]:size-3",
+        sm: "h-7 gap-1 rounded-[min(var(--radius-md),12px)] px-2.5 text-[0.8rem] in-data-[slot=button-group]:rounded-lg has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&_svg:not([class*='size-'])]:size-3.5",
+        lg: "h-9 gap-1.5 px-2.5 has-data-[icon=inline-end]:pr-2 has-data-[icon=inline-start]:pl-2",
+        icon: "size-8",
+        "icon-xs":
+          "size-6 rounded-[min(var(--radius-md),10px)] in-data-[slot=button-group]:rounded-lg [&_svg:not([class*='size-'])]:size-3",
+        "icon-sm":
+          "size-7 rounded-[min(var(--radius-md),12px)] in-data-[slot=button-group]:rounded-lg",
+        "icon-lg": "size-9",
+      },
+    },
+    defaultVariants: {
+      variant: "default",
+      size: "default",
+    },
+  },
+);
 
-export type ButtonVariant = "default" | "destructive" | "outline" | "secondary" | "ghost" | "link";
+export type ButtonVariants = VariantProps<typeof buttonVariants>;
 
-export const buttonVariants: Record<ButtonVariant, string> = {
-  default:
-    "bg-primary text-primary-foreground hover:bg-white focus-visible:ring-ring disabled:bg-primary/60",
-  destructive:
-    "border-destructive/35 bg-destructive/10 text-destructive hover:border-destructive/60 hover:bg-destructive/15",
-  outline:
-    "border-border-strong bg-background text-foreground hover:border-white/25 hover:bg-hover aria-expanded:bg-hover",
-  secondary:
-    "border-border-strong bg-raised text-foreground hover:border-white/25 hover:bg-[#1a1a1a] aria-expanded:bg-[#1a1a1a]",
-  ghost:
-    "text-muted-foreground hover:bg-hover hover:text-foreground aria-expanded:bg-hover aria-expanded:text-foreground",
-  link: "h-auto! px-0! text-foreground underline-offset-4 hover:underline",
+export interface ButtonOptions<Msg, R> extends ButtonVariants {
+  /** Extra classes, merged with the variant's by `cn`. */
+  readonly class?: string | undefined;
+  /** A `<button>` builder to style, such as a part: `dialog.trigger(h.button)`. */
+  readonly element?: ButtonElement<Msg, R> | undefined;
+  readonly props?: ButtonProps | undefined;
+  /** The message a press sends. */
+  readonly onPress?: NoInfer<Msg> | undefined;
+}
+
+/**
+ * A button with shadcn/ui's variants and sizes, on the kit's `Button`.
+ *
+ * `Button(h, { variant: "outline", onPress: Message.ClickedSave() }).children("Save")`
+ * Style a part as a button by passing it as `element`:
+ * `Button(h, { variant: "outline", element: dialog.trigger(h.button) })`.
+ * The part keeps its own `data-slot`.
+ */
+export const Button = <Msg, R = never>(
+  h: { readonly button: ButtonElement<Msg> },
+  options: ButtonOptions<Msg, R> = {},
+): ButtonElement<Msg, R> => {
+  const button = ButtonPrimitive(h, {
+    element: options.element,
+    props: options.props,
+    onPress: options.onPress,
+  }).class(cn(buttonVariants({ variant: options.variant, size: options.size }), options.class));
+  return options.element === undefined ? button.attr("data-slot", "button") : button;
 };
-
-export type ButtonSize =
-  | "default"
-  | "xs"
-  | "sm"
-  | "lg"
-  | "icon"
-  | "icon-xs"
-  | "icon-sm"
-  | "icon-lg";
-
-export const buttonSizes: Record<ButtonSize, string> = {
-  default: "h-9 gap-2 px-3.5 text-sm",
-  xs: "h-6 gap-1 rounded-sm px-2 text-xs",
-  sm: "h-8 gap-1.5 px-3 text-[13px]",
-  lg: "h-10 gap-2 px-4 text-sm",
-  icon: "size-9",
-  "icon-xs": "size-6 rounded-sm",
-  "icon-sm": "size-8",
-  "icon-lg": "size-10",
-};
-
-const buttonBase =
-  "group/button inline-flex shrink-0 cursor-pointer items-center justify-center whitespace-nowrap rounded-md border border-transparent font-medium transition-[background-color,border-color,color,box-shadow] duration-150 outline-none select-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background active:not-aria-[haspopup]:translate-y-px aria-invalid:border-destructive [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 data-disabled:pointer-events-none data-disabled:opacity-50";
-
-export type ButtonStyle = Readonly<{ variant?: ButtonVariant; size?: ButtonSize }>;
-
-export const buttonClass = (style: ButtonStyle = {}) =>
-  cn(buttonBase, buttonVariants[style.variant ?? "default"], buttonSizes[style.size ?? "default"]);
-
-export type ButtonOptions<M> = ButtonStyle &
-  Readonly<{
-    props?: ButtonProps;
-    onPress?: M;
-  }>;
-
-export const Button = <M>(h: Html.H<M>, options: ButtonOptions<M> = {}) =>
-  KitButton(h, {
-    ...(options.props === undefined ? {} : { props: options.props }),
-    ...(options.onPress === undefined ? {} : { onPress: options.onPress }),
-  })
-    .attr("data-slot", "button")
-    .forward(mergeClass(buttonClass(options)));
