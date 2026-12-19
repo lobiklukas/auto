@@ -1,179 +1,61 @@
 /**
- * `step()`: a durable checkpoint for a workflow. The first attempt runs the
- * function and saves its JSON result under `$AUTO_STATE_DIR/steps/<name>.json`;
- * a later call for that name (a resumed attempt of the same run) returns the
- * saved result without running the function again.
+ * `step()` and `stepEffect()`: durable checkpoints for a workflow. The first
+ * attempt runs the work and saves its JSON result under
+ * `$AUTO_STATE_DIR/steps/<name>.json`; a later call for that name (a resumed
+ * attempt of the same run) returns the saved result without running the work
+ * again, and concurrent calls for the same step share the first run.
  */
-import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { dirname, resolve } from "node:path";
-import { Result, Schema } from "effect";
+import { Deferred, Effect, Exit, Option, Schema } from "effect";
+import {
+  asStepError,
+  codecOf,
+  decode,
+  decodeJson,
+  isSchema,
+  optionsOf,
+  readSaved,
+  saveAndLoad,
+  StepError,
+  StepName,
+  stepFile,
+  stepSubject,
+  stateDirOf,
+  validateStateDir,
+  type JsonCodec,
+  type SdkSchema,
+  type StepOptions,
+} from "./journal.ts";
+import { WorkflowContext } from "./run.ts";
 
-export class StepError extends Schema.TaggedError<StepError>()("StepError", {
-  message: Schema.String,
-}) {}
-
-/** A step's name: the `<name>` of `steps/<name>.json`, never a path. */
-export const StepName = Schema.String.pipe(
-  Schema.check(
-    Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$/, {
-      message:
-        'a step name is letters, digits, ".", "_" or "-", starting with a letter or digit, at most 120 characters',
-    }),
-  ),
-);
-export type StepName = typeof StepName.Type;
-
-/** Where `step()` keeps its journal. */
-export type StepOptions = {
-  /** The run's durable state dir; defaults to `AUTO_STATE_DIR` in `env`. */
-  readonly stateDir?: string;
-  /** The environment to read `AUTO_STATE_DIR` from (the process env by default). */
-  readonly env?: Readonly<Record<string, string | undefined>>;
-};
-
-/** A schema that decodes and encodes without services: what `step()` can use as its codec. */
-type StepSchema = Schema.ConstraintCodec<unknown, unknown, never, never>;
-
-/** The schema's canonical JSON codec: a JSON string in, the schema's decoded type out (and back). */
-type StepJsonCodec<A> = Schema.ConstraintCodec<A, string, never, never>;
+export { StepError, StepName, type StepOptions } from "./journal.ts";
 
 type StepRun = () => unknown | Promise<unknown>;
 
 const isStepRun = (value: unknown): value is StepRun => typeof value === "function";
 
-/** Schemas are callable too, so tell them apart by their protocol, not by `typeof`. */
-const isSchema = (value: unknown): value is StepSchema => Schema.isSchema(value);
-
-const isStepOptions = (value: unknown): value is StepOptions =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-
 /** Step promises in flight in this process, by step file: concurrent calls share one run. */
 const inFlight = new Map<string, Promise<unknown>>();
 
-const failureMessage = (error: unknown): string =>
-  error instanceof Error ? error.message : String(error);
-
-const isMissingFile = (error: unknown): boolean =>
-  typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT";
-
-const decode = <A>(what: string, schema: Schema.ConstraintDecoder<A>, input: unknown): A => {
-  const result = Schema.decodeUnknownResult(schema, { errors: "all" })(input);
-  if (Result.isFailure(result)) {
-    throw new StepError({ message: `invalid ${what}: ${result.failure.message}` });
-  }
-  return result.success;
-};
-
-const codecOf = <A>(schema: Schema.ConstraintCodec<A, unknown, never, never>): StepJsonCodec<A> =>
-  Schema.fromJsonString(Schema.toCodecJson(schema));
-
-const decodeJson = <A>(
-  stepName: string,
-  file: string,
-  codec: StepJsonCodec<A>,
-  json: string,
-): A => {
-  const result = Schema.decodeUnknownResult(codec, { errors: "all" })(json);
-  if (Result.isFailure(result)) {
-    throw new StepError({
-      message: `step "${stepName}": saved value in ${file} is invalid: ${result.failure.message}`,
-    });
-  }
-  return result.success;
-};
-
-const encodeJson = (
-  stepName: string,
-  file: string,
-  codec: StepJsonCodec<unknown>,
-  value: unknown,
-): string => {
-  const result = Schema.encodeUnknownResult(codec, { errors: "all" })(value);
-  if (Result.isFailure(result)) {
-    throw new StepError({
-      message: `step "${stepName}": result is not JSON-serialisable for ${file}: ${result.failure.message}`,
-    });
-  }
-  return result.success;
-};
-
-const stateDirOf = (stepName: string, options: StepOptions | undefined): string => {
-  const stateDir = options?.stateDir ?? (options?.env ?? process.env).AUTO_STATE_DIR;
-  if (stateDir === undefined) {
-    throw new StepError({
-      message: `step "${stepName}": AUTO_STATE_DIR is not set; run under auto or pass stateDir`,
-    });
-  }
-  if (stateDir.trim() === "") {
-    throw new StepError({
-      message: `step "${stepName}": the state dir is blank; set AUTO_STATE_DIR or pass a non-empty stateDir`,
-    });
-  }
-  return stateDir;
-};
-
-const optionsOf = (stepName: string, value: unknown): StepOptions | undefined => {
-  if (value === undefined) return undefined;
-  if (isStepOptions(value)) return value;
-  throw new StepError({ message: `step "${stepName}": options must be an object` });
-};
-
-const readSaved = async (stepName: string, file: string): Promise<string | undefined> => {
-  try {
-    return await readFile(file, "utf8");
-  } catch (error) {
-    if (isMissingFile(error)) return undefined;
-    throw new StepError({
-      message: `step "${stepName}": could not read ${file}: ${failureMessage(error)}`,
-    });
-  }
-};
-
-/** Writes `json` through a unique partial file and renames it into place. */
-const writeSaved = async (stepName: string, file: string, json: string): Promise<void> => {
-  const partial = `${file}.${process.pid}.${randomUUID()}.partial`;
-  try {
-    await mkdir(dirname(file), { recursive: true });
-  } catch (error) {
-    throw new StepError({
-      message: `step "${stepName}": could not create the directory for ${file}: ${failureMessage(error)}`,
-    });
-  }
-  try {
-    await writeFile(partial, json, "utf8");
-    await rename(partial, file);
-  } catch (error) {
-    await rm(partial, { force: true }).catch(() => undefined);
-    throw new StepError({
-      message: `step "${stepName}": could not write ${file}: ${failureMessage(error)}`,
-    });
-  }
-};
-
 const performStep = async (
   stepName: string,
-  schema: StepSchema | undefined,
+  schema: SdkSchema | undefined,
   run: StepRun,
   file: string,
 ): Promise<unknown> => {
+  const subject = stepSubject(stepName);
   const codec = codecOf(schema ?? Schema.Unknown);
-  const cached = await readSaved(stepName, file);
-  if (cached !== undefined) return decodeJson(stepName, file, codec, cached);
-
-  const value = await run();
-  const json = encodeJson(stepName, file, codec, value);
-  await writeSaved(stepName, file, json);
-  return decodeJson(stepName, file, codec, json);
+  const cached = await readSaved(subject, file);
+  if (cached !== undefined) return decodeJson(subject, file, codec, cached);
+  return saveAndLoad(subject, file, codec, await run());
 };
 
 const runStep = (
   stepName: string,
-  schema: StepSchema | undefined,
+  schema: SdkSchema | undefined,
   run: StepRun,
   options: StepOptions | undefined,
 ): Promise<unknown> => {
-  const file = resolve(stateDirOf(stepName, options), "steps", `${stepName}.json`);
+  const file = stepFile(stepName, stateDirOf(stepSubject(stepName), options));
   const pending = inFlight.get(file);
   if (pending !== undefined) return pending;
   const promise = performStep(stepName, schema, run, file).finally(() => {
@@ -192,7 +74,7 @@ const runStep = (
  */
 export function step<A>(
   name: string,
-  schema: Schema.ConstraintCodec<A, unknown, never, never>,
+  schema: SdkSchema<A>,
   run: () => A | Promise<A>,
   options?: StepOptions,
 ): Promise<A>;
@@ -212,24 +94,193 @@ export function step(
 
 export async function step(
   name: string,
-  schemaOrRun: StepSchema | StepRun,
+  schemaOrRun: SdkSchema | StepRun,
   runOrOptions?: StepRun | StepOptions,
   options?: StepOptions,
 ): Promise<unknown> {
   const stepName = decode(`step name "${name}"`, StepName, name);
+  const subject = stepSubject(stepName);
   if (isSchema(schemaOrRun)) {
     if (!isStepRun(runOrOptions)) {
-      throw new StepError({ message: `step "${stepName}": missing the function to run` });
+      throw new StepError({ message: `${subject}: missing the function to run` });
     }
-    return runStep(stepName, schemaOrRun, runOrOptions, optionsOf(stepName, options));
+    return runStep(stepName, schemaOrRun, runOrOptions, optionsOf(subject, options));
   }
   if (typeof runOrOptions === "function") {
     throw new StepError({
-      message: `step "${stepName}": the schema must come before the function to run`,
+      message: `${subject}: the schema must come before the function to run`,
     });
   }
   if (!isStepRun(schemaOrRun)) {
-    throw new StepError({ message: `step "${stepName}": missing the function to run` });
+    throw new StepError({ message: `${subject}: missing the function to run` });
   }
-  return runStep(stepName, undefined, schemaOrRun, optionsOf(stepName, runOrOptions));
+  return runStep(stepName, undefined, schemaOrRun, optionsOf(subject, runOrOptions));
+}
+
+/** A step invocation's Effect, before its schema and services are checked. */
+type StepRunEffect = Effect.Effect<unknown, unknown, unknown>;
+
+/** Step effects in flight in this process, by step file: concurrent calls share the first run's exit. */
+const stepRuns = new Map<string, Deferred.Deferred<Exit.Exit<unknown, unknown>, never>>();
+
+const attempt = <A>(f: () => A): Effect.Effect<A, StepError> =>
+  Effect.suspend(() => {
+    try {
+      return Effect.succeed(f());
+    } catch (error) {
+      return Effect.fail(asStepError(error));
+    }
+  });
+
+const attemptPromise = <A>(f: () => Promise<A>): Effect.Effect<A, StepError> =>
+  Effect.tryPromise({ try: f, catch: asStepError });
+
+type ParsedStepEffect = {
+  readonly stepName: string;
+  readonly codec: JsonCodec<unknown>;
+  readonly effect: StepRunEffect;
+  readonly options: StepOptions | undefined;
+};
+
+const parseStepEffect = (
+  name: string,
+  schemaOrEffect: SdkSchema | StepRunEffect,
+  effectOrOptions: StepRunEffect | StepOptions | undefined,
+  options: StepOptions | undefined,
+): ParsedStepEffect => {
+  const stepName = decode(`step name "${name}"`, StepName, name);
+  const subject = stepSubject(stepName);
+  if (isSchema(schemaOrEffect)) {
+    if (!Effect.isEffect(effectOrOptions)) {
+      throw new StepError({ message: `${subject}: missing the effect to run` });
+    }
+    return {
+      stepName,
+      codec: codecOf(schemaOrEffect),
+      effect: effectOrOptions,
+      options: optionsOf(subject, options),
+    };
+  }
+  if (Effect.isEffect(effectOrOptions)) {
+    throw new StepError({ message: `${subject}: the schema must come before the effect to run` });
+  }
+  if (!Effect.isEffect(schemaOrEffect)) {
+    throw new StepError({ message: `${subject}: missing the effect to run` });
+  }
+  return {
+    stepName,
+    codec: codecOf(Schema.Unknown),
+    effect: schemaOrEffect,
+    options: optionsOf(subject, effectOrOptions),
+  };
+};
+
+/**
+ * The state dir `stepEffect()` uses: `options.stateDir`, then
+ * `options.env.AUTO_STATE_DIR`, then the `WorkflowContext` the workflow runs
+ * under, then `process.env.AUTO_STATE_DIR`.
+ */
+const stateDirOfEffect = (
+  subject: string,
+  options: StepOptions | undefined,
+): Effect.Effect<string, StepError> =>
+  Effect.gen(function* () {
+    const explicit = options?.stateDir ?? options?.env?.AUTO_STATE_DIR;
+    if (explicit !== undefined) return yield* attempt(() => validateStateDir(subject, explicit));
+    const context = yield* Effect.serviceOption(WorkflowContext);
+    if (Option.isSome(context)) {
+      return yield* attempt(() => validateStateDir(subject, context.value.stateDir));
+    }
+    return yield* attempt(() => validateStateDir(subject, process.env.AUTO_STATE_DIR));
+  });
+
+const runStepEffectOnce = (
+  stepName: string,
+  file: string,
+  codec: JsonCodec<unknown>,
+  effect: StepRunEffect,
+): Effect.Effect<unknown, unknown, unknown> => {
+  const subject = stepSubject(stepName);
+  return Effect.gen(function* () {
+    const cached = yield* attemptPromise(() => readSaved(subject, file));
+    if (cached !== undefined) {
+      yield* Effect.annotateCurrentSpan({ "auto.step.cached": true });
+      return yield* attempt(() => decodeJson(subject, file, codec, cached));
+    }
+    yield* Effect.annotateCurrentSpan({ "auto.step.cached": false });
+    const value = yield* effect;
+    return yield* attemptPromise(() => saveAndLoad(subject, file, codec, value));
+  });
+};
+
+const sharedStepEffect = (
+  file: string,
+  run: () => Effect.Effect<unknown, unknown, unknown>,
+): Effect.Effect<unknown, unknown, unknown> =>
+  Effect.suspend(() => {
+    const pending = stepRuns.get(file);
+    if (pending !== undefined) {
+      return Deferred.await(pending).pipe(Effect.flatMap((exit) => exit));
+    }
+    const latch = Deferred.makeUnsafe<Exit.Exit<unknown, unknown>, never>();
+    stepRuns.set(file, latch);
+    return run().pipe(
+      Effect.onExit((exit) =>
+        Effect.sync(() => {
+          stepRuns.delete(file);
+          Deferred.doneUnsafe(latch, Effect.succeed(exit));
+        }),
+      ),
+    );
+  });
+
+/**
+ * `step()` for an Effect workflow: runs `effect` once per run under `name`,
+ * encodes its result to the schema's JSON form (plain JSON without a schema)
+ * and saves it in `<stateDir>/steps/<name>.json`; a resumed call returns the
+ * saved value without running the effect again, and concurrent calls for the
+ * same name share the first run's outcome (success or failure). Each step is
+ * an `auto.step.<name>` span with the `auto.step` and `auto.step.cached`
+ * attributes. The state dir is `options.stateDir`, `options.env.AUTO_STATE_DIR`,
+ * the run's `WorkflowContext.stateDir`, then `process.env.AUTO_STATE_DIR`.
+ * Fails with `StepError` on a bad name, missing or blank state dir,
+ * file-system, schema or non-JSON failure; the effect's own failure propagates
+ * and writes nothing.
+ */
+export function stepEffect<A, E, R>(
+  name: string,
+  schema: SdkSchema<A>,
+  effect: Effect.Effect<A, E, R>,
+  options?: StepOptions,
+): Effect.Effect<A, E | StepError, R>;
+export function stepEffect<A, E, R>(
+  name: string,
+  effect: Effect.Effect<A, E, R>,
+  options?: StepOptions,
+): Effect.Effect<A, E | StepError, R>;
+export function stepEffect(
+  name: string,
+  schemaOrEffect: SdkSchema | StepRunEffect,
+  effectOrOptions?: StepRunEffect | StepOptions,
+  options?: StepOptions,
+): Effect.Effect<unknown, unknown, unknown> {
+  return Effect.suspend(() => {
+    let step: ParsedStepEffect;
+    try {
+      step = parseStepEffect(name, schemaOrEffect, effectOrOptions, options);
+    } catch (error) {
+      return Effect.fail(asStepError(error));
+    }
+    const { stepName, codec, effect, options: stepOptions } = step;
+    return stateDirOfEffect(stepSubject(stepName), stepOptions).pipe(
+      Effect.map((stateDir) => stepFile(stepName, stateDir)),
+      Effect.flatMap((file) =>
+        sharedStepEffect(file, () => runStepEffectOnce(stepName, file, codec, effect)).pipe(
+          Effect.withSpan(`auto.step.${stepName}`, {
+            attributes: { "auto.step": stepName },
+          }),
+        ),
+      ),
+    );
+  });
 }

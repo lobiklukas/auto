@@ -97,3 +97,13 @@ The source of truth is `docs/plans/contract.md`; change it there first. In short
 - Steps: `step(name, schema?, fn)` from `@auto/sdk` saves the schema's JSON-encoded result in
   `$AUTO_STATE_DIR/steps/<name>.json` and reuses it on a resumed attempt; an SDK helper, not required by the
   platform (step files are not secret-masked).
+- Effect workflows: `runWorkflow(program, { env?, openTelemetry?, serviceName?, resultSchema? })` from
+  `@auto/sdk` provides the decoded `RunContext` as the `WorkflowContext` service, an `HttpClient`
+  (`effect/http/FetchHttpClient`), an `auto.workflow` span and writes the returned value to
+  `$AUTO_STATE_DIR/result.json`; `stepEffect(name, schema?, effect, options?)` is `step` for an Effect, adds
+  an `auto.step.<name>` span and resolves its state dir from `options`/`WorkflowContext`/`AUTO_STATE_DIR`.
+  With `OTEL_EXPORTER_OTLP_ENDPOINT` and `OTEL_TRACES_EXPORTER=otlp` / `OTEL_METRICS_EXPORTER=otlp` /
+  `OTEL_LOGS_EXPORTER=otlp` it exports Effect's traces, metrics and logs over OTLP/HTTP JSON and flushes
+  (bounded, 3 s) before the workflow settles; a malformed `OTEL_*` tuning variable disables export with a
+  warning rather than failing the run. OTLP bypasses the worker's secret masking (never log secrets) and auto
+  does not store OTLP telemetry.

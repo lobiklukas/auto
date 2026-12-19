@@ -51,7 +51,8 @@ repeat the step.
    is the JSON the workflow wrote to `$AUTO_STATE_DIR/result.json`, or `null`). Iterate here
    until it exits 0. Work that must not repeat when a lost run resumes on a later attempt can use
    `step(name, schema, fn)` from `@auto/sdk`, which saves the schema-encoded JSON result in
-   `$AUTO_STATE_DIR/steps/<name>.json` and returns the schema's decoded value thereafter.
+   `$AUTO_STATE_DIR/steps/<name>.json` and returns the schema's decoded value thereafter; an Effect
+   workflow uses `runWorkflow`/`stepEffect` instead (see **An Effect workflow** below).
 4. **Secrets**: `printf %s "$VALUE" | auto secrets set NAME` for every secret the spec names (bindings,
    the trigger's `tokenSecret`, `clientSecret`, `authToken`, and `notify.secret`). Values are never printed
    back.
@@ -107,6 +108,30 @@ on stdout (one JSON object per line when not a terminal).
 
 The run's `AUTO_EVENT` is `{ source: "sentry", issueId, shortId, project, url, environment, release, tags,
 title, culprit, level }`.
+
+## An Effect workflow
+
+Write the workflow as an Effect program and run it with `runWorkflow(program)` from `@auto/sdk`:
+`const context = yield* WorkflowContext` is the run context (`runId`, `attempt`, `automationName`, `event`,
+`stateDir`, …), `stepEffect(name, schema?, effect)` checkpoints a unit of work in
+`$AUTO_STATE_DIR/steps/<name>.json` (with an `auto.step.<name>` span; the state dir comes from options, the
+`WorkflowContext`, or `AUTO_STATE_DIR`) and returns the saved value on a resumed attempt, and the value the
+program returns is written to `$AUTO_STATE_DIR/result.json` (and shown as `result` by `auto run`).
+`Effect.withSpan`, `Effect.log` and `Metric` come free. See `examples/effect-auto/.auto/workflow.ts`; run it
+with `auto run examples/effect-auto`.
+
+To export traces, metrics and logs to an OTLP collector, set the standard variables in the automation's env
+(or `--env` for `auto run`): `OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318` plus
+`OTEL_TRACES_EXPORTER=otlp`, `OTEL_METRICS_EXPORTER=otlp` and/or `OTEL_LOGS_EXPORTER=otlp` (each signal
+exports only when its own exporter variable includes `otlp`), optionally `OTEL_SERVICE_NAME` and
+`OTEL_EXPORTER_OTLP_HEADERS`. `OTEL_SERVICE_NAME` is the `service.name` env knob (blank uses `auto-workflow`;
+`options.serviceName` overrides it; `OTEL_RESOURCE_ATTRIBUTES`' `service.name` is overridden by the SDK). A
+malformed `OTEL_*` tuning variable (e.g. `OTEL_EXPORTER_OTLP_TIMEOUT=5s`) disables export with a warning
+rather than failing the run, and flushes are bounded to 3 s so a hung collector cannot stall a workflow. A
+local collector is `docker run --rm -p 4318:4318 -p 16686:16686 jaegertracing/all-in-one`; open
+http://localhost:16686. `auto` does not store OTLP telemetry itself. Resource attributes carry `auto.run_id`,
+`auto.automation_id`, `auto.automation_name` and `auto.attempt`. OTLP export bypasses the worker's secret
+masking: never log secrets.
 
 ## A schedule automation
 
