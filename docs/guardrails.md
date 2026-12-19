@@ -12,6 +12,8 @@
   git fetch through that one command's env, never argv (visible in `ps`) or a stored git config. Like any
   container env they stay in the container's config (`docker inspect`) while it exists, readable by
   whoever holds the Docker socket.
+- OTLP export leaves the workflow process directly and is not masked: never log or emit secrets to
+  telemetry, and treat `OTEL_EXPORTER_OTLP_HEADERS` as a secret like any other.
 - The Docker socket is root on its host. The worker holds it, and so do every `docker: true` run and every
   `process` run on that worker (a child process keeps the worker's groups): on a socket-holding worker
   (the VM deploy) only `container` runs without `docker: true` are isolated. A container run's cleanup is

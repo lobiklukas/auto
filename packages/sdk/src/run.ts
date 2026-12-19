@@ -3,7 +3,7 @@
  * object, for a workflow that wants them decoded. Optional: the env contract
  * works without the SDK.
  */
-import { Result, Schema } from "effect";
+import { Context, Result, Schema } from "effect";
 import { Runtime } from "./runtime.ts";
 
 const NonEmpty = Schema.NonEmptyString;
@@ -50,6 +50,11 @@ export type RunContext<Event = unknown> = {
   /** The trigger's event (`AUTO_EVENT`), decoded with the given schema. */
   readonly event: Event;
 };
+
+/** The run as a `Context.Service`: `const context = yield* WorkflowContext`. */
+export class WorkflowContext extends Context.Service<WorkflowContext, RunContext>()(
+  "auto/sdk/WorkflowContext",
+) {}
 
 export class RunContextError extends Schema.TaggedError<RunContextError>()("RunContextError", {
   message: Schema.String,

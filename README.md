@@ -76,6 +76,90 @@ Schema also throws `StepError` naming the step and file rather than silently red
 delete the step file or use a new step name. Step files are not secret-masked: do not store secrets in
 step results.
 
+### Effect workflows
+
+`runWorkflow()` from `@auto/sdk` runs a workflow written as an Effect program: it decodes the run context
+and provides it as the `WorkflowContext` service, provides an `HttpClient` over `fetch`, wraps the
+program in an `auto.workflow` span, and writes the returned value to `$AUTO_STATE_DIR/result.json`
+(unless it is `undefined`). `stepEffect()` is the Effect version of `step()`: it adds an
+`auto.step.<name>` span (`auto.step` and `auto.step.cached` attributes) and returns the saved journal
+value on a resumed attempt without running the effect again (concurrent calls for the same step share the
+first run's outcome, success or failure).
+
+```ts
+import { Effect, Schema } from "effect";
+import { runWorkflow, stepEffect, WorkflowContext } from "@auto/sdk";
+
+const Greeting = Schema.Struct({ greeting: Schema.String });
+
+const program = Effect.gen(function* () {
+  const context = yield* WorkflowContext;
+  const greeted = yield* stepEffect(
+    "greet",
+    Greeting,
+    Effect.succeed({ greeting: `hello, ${context.automationName}` }).pipe(
+      Effect.withSpan("greet.work"),
+    ),
+  );
+  return { greeted, runId: context.runId, attempt: context.attempt };
+});
+
+await runWorkflow(program);
+```
+
+`examples/effect-auto/.auto/` is the deterministic Effect example: `stepEffect` with a Schema, a nested
+`Effect.withSpan`, `Effect.log` and a `Metric.counter`. `runWorkflow(program, options?)` takes `env` (the
+`AUTO_*` and `OTEL_*` environment, replacing `process.env` without mutating it, and the program's
+`ConfigProvider` for `Config`), `openTelemetry` (default `true`), `serviceName` (default
+`OTEL_SERVICE_NAME`, then `auto-workflow`) and `resultSchema` (encodes the result to JSON and decodes it
+back). `stepEffect` resolves its state dir from `options.stateDir`, `options.env.AUTO_STATE_DIR`, the run's
+`WorkflowContext.stateDir` (so it works inside `runWorkflow`) or `process.env.AUTO_STATE_DIR`. The program
+may use `WorkflowContext` and `HttpClient`; provide any other service before calling `runWorkflow`. A
+failure is logged with `Effect.logError`, the exporters are flushed (for at most 3 s), and the returned
+promise rejects with the error, so a top-level `await runWorkflow(program)` exits non-zero. A result that
+is not JSON-serialisable (or does not match `resultSchema`) rejects with `StepError` and writes no
+`result.json`.
+
+#### OpenTelemetry
+
+Effect 4 ships OpenTelemetry export: when the standard `OTEL_*` variables are set, `runWorkflow` sends
+Effect's traces, metrics and logs straight to an OTLP/HTTP collector, and flushes them before the
+workflow settles (success or failure):
+
+| Variable                      | Value                                                                                      |
+| ----------------------------- | ------------------------------------------------------------------------------------------ |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | Collector base URL, e.g. `http://localhost:4318` (`/v1/traces`, `/v1/metrics`, `/v1/logs`) |
+| `OTEL_TRACES_EXPORTER=otlp`   | Export spans: `Effect.withSpan`, `stepEffect` and your program's spans                     |
+| `OTEL_METRICS_EXPORTER=otlp`  | Export metrics (`Metric.counter`, …)                                                       |
+| `OTEL_LOGS_EXPORTER=otlp`     | Export logs (`Effect.log`, …)                                                              |
+| `OTEL_SERVICE_NAME`           | `service.name` resource attribute (default `auto-workflow`)                                |
+| `OTEL_EXPORTER_OTLP_HEADERS`  | Extra headers, e.g. `Authorization=Bearer …`                                               |
+
+Each signal exports only when the endpoint is set and its own `OTEL_*_EXPORTER` includes `otlp`: an
+endpoint alone sends nothing. Set the variables on the automation's `env` (or bind secrets and reference
+them by name). `examples/effect-auto` runs without any of them. The program runs inside an
+`auto.workflow` root span (named `auto.workflow <automationName>` when the automation has a name); the
+resource carries `service.name` and the run's `auto.run_id`, `auto.automation_id`, `auto.automation_name`
+and `auto.attempt`.
+
+`OTEL_SERVICE_NAME` is the env knob for `service.name`: unset or blank uses `auto-workflow`, and an explicit
+`options.serviceName` takes precedence over it. The SDK always sets `service.name` on the resource, so
+`OTEL_RESOURCE_ATTRIBUTES=service.name=…` is overridden. Each flush waits at most 3 s, so a collector that
+accepts a request and never answers cannot hang the workflow, and a malformed `OTEL_*` tuning variable
+(e.g. `OTEL_EXPORTER_OTLP_TIMEOUT=5s`) disables OTLP export with a warning instead of failing the run.
+
+A local collector:
+
+```sh
+docker run --rm -p 4318:4318 -p 16686:16686 jaegertracing/all-in-one
+```
+
+Then open the Jaeger UI at http://localhost:16686 (or send to Grafana Tempo). `auto` does not store OTLP
+telemetry itself yet: visualise it in your collector.
+
+OTLP export goes directly from the workflow process to the collector and bypasses the worker's secret
+masking of logs and results: do not log or emit secrets.
+
 ### Runtimes
 
 | `runtime`   | Where the commands run                                                                    |
@@ -324,24 +408,24 @@ the server keeps serving. Requests are answered in order, so a slow tool call de
 
 ## Layout
 
-| Path                       | What                                                                                                                         |
-| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `src/domain/`              | Effect Schema contracts: `Automation`, `Trigger`, `Secret`, `Delivery`, `Run`, executor protocol, ids                        |
-| `src/core/`                | Services (`Automations`, `Secrets`, `Runs`, `RunQueue`, `Deliveries`, `Notifier`), scheduler, store contracts, memory stores |
-| `src/http/`, `src/api.ts`  | Portable Effect HTTP routes, one module per resource, and the error → status mapping                                         |
-| `src/executor/`            | The executor worker: pull loop, workspace (local dir or mirror + checkout), process/container runtimes                       |
-| `src/platform/d1/`         | The stores' SQL over D1's statement API; `node:sqlite` driver and boot migrations for SQLite                                 |
-| `src/platform/cloudflare/` | Alchemy stack: D1, API Worker (`waitUntil` background), Website edge, dev executor                                           |
-| `src/platform/bun/`        | Self-hosted Bun server: API + built UI, SQLite, background fibers, lease-expiry timer                                        |
-| `src/client/`              | `AutoClient`: the typed API client over `effect/http` `HttpClient`, shared by the UI and the CLI                             |
-| `src/cli/`                 | The `auto` CLI (Effect CLI): commands in `commands/`, local runs on the executor's modules                                   |
-| `src/ui/`                  | Effect UI app: automations and their form, runs with live logs, secrets, deliveries, login                                   |
-| `packages/sdk/`            | `@auto/sdk` — `defineConfig`, the config schema, `runContext()` and `step()`                                                 |
-| `packages/sandbox*`        | Kept sandbox runtime seam (`SandboxRuntime`, in-process and Kubernetes implementations)                                      |
-| `migrations/`              | SQL migrations (applied by Alchemy to D1, and by the Bun server to SQLite at boot)                                           |
-| `test/`                    | Integration tests: the Alchemy dev stack, and the self-hosted server + worker, each running a workflow                       |
-| `deploy/vm/`               | Single-VM deployment: compose (server, worker, Caddy), `.env.example`, runbook; image from `Dockerfile`                      |
-| `e2e/`                     | Playwright tests over the built UI and the in-process API                                                                    |
+| Path                       | What                                                                                                                                               |
+| -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/domain/`              | Effect Schema contracts: `Automation`, `Trigger`, `Secret`, `Delivery`, `Run`, executor protocol, ids                                              |
+| `src/core/`                | Services (`Automations`, `Secrets`, `Runs`, `RunQueue`, `Deliveries`, `Notifier`), scheduler, store contracts, memory stores                       |
+| `src/http/`, `src/api.ts`  | Portable Effect HTTP routes, one module per resource, and the error → status mapping                                                               |
+| `src/executor/`            | The executor worker: pull loop, workspace (local dir or mirror + checkout), process/container runtimes                                             |
+| `src/platform/d1/`         | The stores' SQL over D1's statement API; `node:sqlite` driver and boot migrations for SQLite                                                       |
+| `src/platform/cloudflare/` | Alchemy stack: D1, API Worker (`waitUntil` background), Website edge, dev executor                                                                 |
+| `src/platform/bun/`        | Self-hosted Bun server: API + built UI, SQLite, background fibers, lease-expiry timer                                                              |
+| `src/client/`              | `AutoClient`: the typed API client over `effect/http` `HttpClient`, shared by the UI and the CLI                                                   |
+| `src/cli/`                 | The `auto` CLI (Effect CLI): commands in `commands/`, local runs on the executor's modules                                                         |
+| `src/ui/`                  | Effect UI app: automations and their form, runs with live logs, secrets, deliveries, login                                                         |
+| `packages/sdk/`            | `@auto/sdk` — `defineConfig`, the config schema, `runContext()`, `step()`, and the Effect helpers `runWorkflow()`/`stepEffect()`/`WorkflowContext` |
+| `packages/sandbox*`        | Kept sandbox runtime seam (`SandboxRuntime`, in-process and Kubernetes implementations)                                                            |
+| `migrations/`              | SQL migrations (applied by Alchemy to D1, and by the Bun server to SQLite at boot)                                                                 |
+| `test/`                    | Integration tests: the Alchemy dev stack, and the self-hosted server + worker, each running a workflow                                             |
+| `deploy/vm/`               | Single-VM deployment: compose (server, worker, Caddy), `.env.example`, runbook; image from `Dockerfile`                                            |
+| `e2e/`                     | Playwright tests over the built UI and the in-process API                                                                                          |
 
 ## Run it
 

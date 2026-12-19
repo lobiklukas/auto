@@ -478,3 +478,35 @@ resumed attempt alike without calling `fn` again, throwing `StepError` on a bad 
 system error, corrupt file, schema or non-JSON failure. It is an SDK convention only: the platform does not read or
 require these files, and they are not secret-masked. Both helpers add no npm dependency beyond `effect`; `step` uses
 Node's `node:fs` and `node:crypto` builtins.
+
+`@auto/sdk` also exports the Effect integration: `WorkflowContext` (a `Context.Service` yielding the decoded
+`RunContext`), `runWorkflow(program, { env?, openTelemetry?, serviceName?, resultSchema? })` and
+`stepEffect(name, schema?, effect, options?)`. `runWorkflow` decodes the run context (rejecting with
+`RunContextError` when the `AUTO_*` variables are missing or malformed), provides `WorkflowContext` and a
+fetch-backed `HttpClient`, wraps the program in an `auto.workflow` span (`auto.workflow <automationName>` when
+the name is non-empty) with `auto.run_id`, `auto.automation_id`, `auto.automation_name` and `auto.attempt`
+attributes, writes the returned value to `$AUTO_STATE_DIR/result.json` unless it is `undefined` (`resultSchema`
+encodes it to JSON and decodes it back; plain JSON otherwise; a non-JSON or schema-invalid result rejects with
+`StepError` and writes no file), logs a failure with `Effect.logError` and rejects the returned promise with the
+error. `env` replaces the process env for the run context, the `OTEL_*` configuration and the program's
+`ConfigProvider` without mutating `process.env`.
+
+When the standard `OTEL_*` variables are set (`OTEL_EXPORTER_OTLP_ENDPOINT` and `OTEL_TRACES_EXPORTER=otlp`,
+`OTEL_METRICS_EXPORTER=otlp`, `OTEL_LOGS_EXPORTER=otlp`, plus `OTEL_SERVICE_NAME` and
+`OTEL_EXPORTER_OTLP_HEADERS`), `runWorkflow` exports Effect's traces, metrics and logs over OTLP/HTTP JSON to
+the collector, with resource attributes `service.name` (the `serviceName` option, then `OTEL_SERVICE_NAME`, then
+`auto-workflow`; unset or blank falls back, and the SDK's explicit `service.name` overrides
+`OTEL_RESOURCE_ATTRIBUTES`) and `auto.run_id`, `auto.automation_id`, `auto.automation_name`, `auto.attempt`,
+flushing the exporters (each flush bounded to 3 s) before settling on success or failure; each signal exports
+only when its own exporter variable includes `otlp`. A malformed `OTEL_*` tuning variable disables OTLP export
+with a warning instead of failing the run. OTLP export leaves the workflow process directly and bypasses the
+worker's log and result secret masking — workflows must not emit secrets. `auto` does not store or serve OTLP
+telemetry.
+
+`stepEffect` has `step()`'s journal, schema, name and state-dir rules (concurrent calls for the same step
+share the first run's outcome, success or failure), resolves its state dir from `options.stateDir`,
+`options.env.AUTO_STATE_DIR`, the run's `WorkflowContext.stateDir` or `process.env.AUTO_STATE_DIR`, wraps the
+step in an `auto.step.<name>` span with `auto.step` and `auto.step.cached` attributes, fails with `StepError` on
+the same conditions, and propagates the effect's own failure without writing anything. The Effect helpers add
+no npm dependency beyond `effect` either; OTLP export uses Effect's built-in `effect/observability` and
+`effect/http/FetchHttpClient`.
