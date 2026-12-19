@@ -69,7 +69,7 @@ type LocalRunInput<R> = {
   readonly onLogs: (chunks: ReadonlyArray<LogChunkInput>) => Effect.Effect<void, never, R>;
 };
 
-type LocalRunResult = Outcome & { readonly runId: string; readonly stateDir: string };
+export type LocalRunResult = Outcome & { readonly runId: string; readonly stateDir: string };
 
 const localClaim = Effect.fn("cli.localClaim")(function* <R>(input: LocalRunInput<R>) {
   const now = yield* nowIso;

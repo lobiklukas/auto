@@ -30,7 +30,7 @@ printf %s "$AUTO_ADMIN_TOKEN" | auto login --url https://auto.example.com --toke
 
 Done when `login` exits 0. Never put the token itself on the command line: `--token -` reads it from
 stdin (or set `AUTO_TOKEN`). `AUTO_URL` replaces the saved profile and `AUTO_TOKEN` its token; `--profile`
-picks another saved one. Skip this step for `init`, `validate` and `run`: they need no server. A
+picks another saved one. Skip this step for `init`, `validate`, `run` and `dev`: they need no server. A
 command that does need one resolves the connection before it reads its own input, so while logged out it
 exits 4 before it would report a bad flag value or file (2).
 
@@ -64,6 +64,12 @@ repeat the step.
    a body already received: `auto deliveries replay <dlv_…>`.
 7. **Watch**: `auto runs wait <run_…>` (exit code = outcome), then `auto runs logs <run_…>`; or
    `auto runs logs <run_…> -f` to stream until the run ends. Done when `runs wait` exits 0.
+
+While editing a workflow, `auto dev <repo> [--auto-dir …] --event <repo>/<auto-dir>/event.json` is the
+optional iteration command. It takes the same flags as `run` and needs no server: it runs once, watches
+the repository and re-runs on every save, interrupting a run still in flight; Ctrl-C stops it. Workflow
+output goes to stderr, and each completed run prints `{ runId, status, exitCode, error, result, stateDir }`
+on stdout (one JSON object per line when not a terminal).
 
 ## A Sentry automation
 

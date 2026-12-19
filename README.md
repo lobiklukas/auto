@@ -190,6 +190,7 @@ exit code means the same in every command:
 | `init <dir> [--auto-dir .auto] [--template http\|sentry-fix]`                | Scaffolds `auto.config.ts`, `workflow.ts`, `event.json`, `automation.json` |
 | `validate <dir> [--auto-dir]`                                                | Loads and decodes `auto.config` with the executor's loader                 |
 | `run <dir> [--auto-dir] [--event <file\|->] [--env K=V]… [--secret NAME]…`   | Runs the workflow once, locally, through the executor's `executeRun`       |
+| `dev <dir> [--auto-dir] [--event <file\|->] [--env K=V]… [--secret NAME]…`   | Runs locally, then watches and re-runs on changes; Ctrl-C stops it         |
 | `automations list\|get <a>\|delete <a>`                                      | `<a>` is an id or a name                                                   |
 | `automations apply -f <spec.json\|->`                                        | Creates or updates by name; `unchanged` when the spec already matches      |
 | `automations secrets <a> [--add NAME]… [--remove NAME]…`                     | Changes which secrets the automation receives                              |
@@ -204,7 +205,10 @@ exit code means the same in every command:
 `--token` it uses `AUTO_TOKEN`, else asks on a terminal. `AUTO_URL` replaces the saved profile (and
 `AUTO_TOKEN` its token); `--profile` or `AUTO_PROFILE` selects another one. `runs wait` and `runs logs -f`
 ride out a few failed polls (no answer, a 5xx) before they give up. `apply`, `secrets set` and
-`automations secrets` read, then write: they are not atomic against a concurrent change. An automation spec is an `AutomationInput` whose `secrets` may be bare names:
+`automations secrets` read, then write: they are not atomic against a concurrent change. `dev` runs until
+interrupted: workflow output goes to stderr, each completed run prints one JSON object per line on stdout
+(or the same summary fields on a terminal), and a change during a run stops that run before the next starts.
+An automation spec is an `AutomationInput` whose `secrets` may be bare names:
 
 ```json
 {

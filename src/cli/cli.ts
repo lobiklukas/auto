@@ -6,6 +6,7 @@ import { Effect, Stdio } from "effect";
 import { CliError, CliOutput, Command } from "effect/cli";
 import { automations } from "./commands/automations.ts";
 import { deliveries } from "./commands/deliveries.ts";
+import { dev } from "./commands/dev.ts";
 import { init } from "./commands/init.ts";
 import { login } from "./commands/login.ts";
 import { run } from "./commands/run.ts";
@@ -27,6 +28,7 @@ const autoCommand = Command.make("auto").pipe(
     init,
     validate,
     run,
+    dev,
     automations,
     secrets,
     trigger,
