@@ -50,6 +50,32 @@ a typed object for a workflow that wants them.
 `examples/hello-auto/.auto/` is the deterministic example: trigger it with `{"name":"auto"}` and it
 prints `hola, auto!`.
 
+### Checkpointed steps
+
+`step()` from `@auto/sdk` runs a unit of work once per run and reuses its saved result on a resumed
+attempt (a run whose worker was lost, retried as attempt 2, 3, …):
+
+```ts
+import { step } from "@auto/sdk";
+import { Schema } from "effect";
+
+const Triage = Schema.Struct({ app: Schema.String, testFile: Schema.String });
+const triage = await step("triage", Triage, async () => {
+  // ...work that should not run twice
+  return { app, testFile };
+});
+```
+
+The first call runs the function, encodes its result to the schema's JSON form and saves it in
+`$AUTO_STATE_DIR/steps/triage.json`; a later call for the same name in the same run reads that file and
+returns the schema's decoded value without calling the function again, so the first call and a resumed
+attempt return the identical decoded value (a `Date` field round-trips through `Schema.DateFromMillis`).
+Without a Schema the value is plain JSON returned as `unknown`: `undefined`, `Date`, non-finite numbers,
+functions and other non-JSON values throw `StepError`. A corrupt file or a value that does not match the
+Schema also throws `StepError` naming the step and file rather than silently redoing the work; to recover,
+delete the step file or use a new step name. Step files are not secret-masked: do not store secrets in
+step results.
+
 ### Runtimes
 
 | `runtime`   | Where the commands run                                                                    |
@@ -261,7 +287,7 @@ the server keeps serving. Requests are answered in order, so a slow tool call de
 | `src/client/`              | `AutoClient`: the typed API client over `effect/http` `HttpClient`, shared by the UI and the CLI        |
 | `src/cli/`                 | The `auto` CLI (Effect CLI): commands in `commands/`, local runs on the executor's modules              |
 | `src/ui/`                  | Effect UI app: automations and their form, runs with live logs, secrets, deliveries, login              |
-| `packages/sdk/`            | `@auto/sdk` — `defineConfig`, the config schema and `runContext()`                                      |
+| `packages/sdk/`            | `@auto/sdk` — `defineConfig`, the config schema, `runContext()` and `step()`                            |
 | `packages/sandbox*`        | Kept sandbox runtime seam (`SandboxRuntime`, in-process and Kubernetes implementations)                 |
 | `migrations/`              | SQL migrations (applied by Alchemy to D1, and by the Bun server to SQLite at boot)                      |
 | `test/`                    | Integration tests: the Alchemy dev stack, and the self-hosted server + worker, each running a workflow  |

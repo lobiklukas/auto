@@ -365,5 +365,12 @@ letters, digits, `_`, `.` or `-`); the schema refuses anything else. A container
 run as `sh -c`, the container idles on `tail -f /dev/null`), plus `stat` with `docker: true` and `chown` with `cache`.
 
 `@auto/sdk` also exports `runContext({ event?, env? })`: the `AUTO_*` variables and the event (decoded with an optional
-Schema) as a typed `RunContext`, throwing `RunContextError` when they are missing or malformed. It has no dependency
-beyond `effect`.
+Schema) as a typed `RunContext`, throwing `RunContextError` when they are missing or malformed.
+
+`@auto/sdk` also exports `step(name, schema?, fn, options?)`: a durable checkpoint helper that runs `fn` once per run,
+saves the schema's JSON-encoded result (plain JSON without a schema) in `$AUTO_STATE_DIR/steps/<name>.json` (the name
+matches `^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$`) and returns the schema's decoded value on the first call and on a
+resumed attempt alike without calling `fn` again, throwing `StepError` on a bad name, missing or blank state dir, file
+system error, corrupt file, schema or non-JSON failure. It is an SDK convention only: the platform does not read or
+require these files, and they are not secret-masked. Both helpers add no npm dependency beyond `effect`; `step` uses
+Node's `node:fs` and `node:crypto` builtins.

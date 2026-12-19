@@ -79,3 +79,6 @@ The source of truth is `docs/plans/contract.md`; change it there first. In short
 - Workflow env: plain env, secret bindings, then `AUTO_EVENT`, `AUTO_RUN_ID`, `AUTO_AUTOMATION_ID`,
   `AUTO_AUTOMATION_NAME`, `AUTO_WORKDIR`, `AUTO_AUTO_DIR`, `AUTO_RUNTIME`, `AUTO_ATTEMPT`, `AUTO_STATE_DIR`,
   `AUTO_PORT_BASE`, `AUTO_URL`. Secret values are masked as `***` in logs.
+- Steps: `step(name, schema?, fn)` from `@auto/sdk` saves the schema's JSON-encoded result in
+  `$AUTO_STATE_DIR/steps/<name>.json` and reuses it on a resumed attempt; an SDK helper, not required by the
+  platform (step files are not secret-masked).

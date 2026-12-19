@@ -3,6 +3,7 @@ import { Runtime } from "./runtime.ts";
 
 export { Runtime } from "./runtime.ts";
 export { RunContextError, RunEnv, runContext, type RunContext } from "./run.ts";
+export { StepError, StepName, step, type StepOptions } from "./steps.ts";
 
 export const DEFAULT_TIMEOUT = "60s";
 export const MAX_TIMEOUT_MS = 12 * 60 * 60 * 1000;
