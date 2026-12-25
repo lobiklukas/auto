@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { serveApi } from "./api.ts";
-import { createSecret, expectAccessible, expectToast } from "./support.ts";
+import { createAutomation, createSecret, expectAccessible, expectToast } from "./support.ts";
 
 test("binds secrets in the form, then edits the automation into a Sentry trigger", async ({
   page,
@@ -133,4 +133,45 @@ test("keeps the submit in view beside a long preview", async ({ page }) => {
   await expect(create).toBeInViewport({ ratio: 1 });
   await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
   await expect(create).toBeInViewport({ ratio: 1 });
+});
+
+test("waits for a new automation's first event, and follows it until one gets through", async ({
+  page,
+}) => {
+  await serveApi(page);
+  await createSecret(page, "HOOK_TOKEN", "s3cret");
+  const id = await createAutomation(page, "hooked", async (form) => {
+    await form.getByLabel("Token secret").selectOption("HOOK_TOKEN");
+  });
+  const send = (query: string) =>
+    page.evaluate(
+      async (path) => (await fetch(path, { method: "POST", body: '{"name":"Ada"}' })).status,
+      `/hooks/${id}${query}`,
+    );
+
+  const status = page
+    .getByRole("main")
+    .getByRole("status")
+    .filter({ hasText: /event|request/ });
+  await expect(status).toContainText("Waiting for the first event");
+  await expectAccessible(page);
+
+  // Nothing is reloaded from here on: the page follows by itself.
+  expect(await send("")).toBe(401);
+  await expect(status).toContainText("The last request was refused");
+  await expect(status).toContainText("token required");
+  await expectAccessible(page);
+
+  expect(await send("?token=s3cret")).toBe(202);
+  await expect(status).toContainText("First event received");
+  const runs = page.getByRole("table", { name: "Recent runs of hooked" });
+  await expect(runs.locator("[data-run-id]")).toHaveCount(1);
+  await expectAccessible(page);
+  await status.getByRole("link", { name: "View run" }).click();
+  await expect(page).toHaveURL(/\/runs\/run_\w+$/);
+
+  // Once connected, a later visit has nothing to say about it.
+  await page.goto(`./automations/${id}`);
+  await expect(runs).toBeVisible();
+  await expect(status).toHaveCount(0);
 });

@@ -1,7 +1,8 @@
 /**
  * One automation: its health (the last run, the strip of its recent runs and
  * the newest runs), its webhook with a curl example (or, for Sentry, its
- * filters), and its configuration, environment and secrets. Run now, Edit
+ * filters), and its configuration, environment and secrets. Until an event has
+ * reached it the webhook comes first, saying what to do. Run now, Edit
  * and a menu (copy the webhook URL, deliveries, delete) sit in the header.
  */
 import { DateTime, Layer, Option, Schema } from "effect";
@@ -65,8 +66,9 @@ import {
   TOKEN_HEADER,
 } from "../../../domain/Trigger.ts";
 import { GetAutomation } from "../../automations/GetAutomation.ts";
+import { FirstEvent, GetFirstEvent, type HookSource } from "../../deliveries/FirstEvent.ts";
 import { AppRoute } from "../../routes.ts";
-import { ListRuns } from "../../runs/ListRuns.ts";
+import { ListRuns, RefreshRuns } from "../../runs/ListRuns.ts";
 import {
   automationActionResultCases,
   CopyHookUrl,
@@ -84,6 +86,7 @@ import {
   RunNowSheet,
   TriggerBadge,
 } from "./automationViews.ts";
+import { FirstEventPanel } from "./firstEventViews.ts";
 
 const AppNavigation = Router.navigable(AppRoute);
 
@@ -102,6 +105,7 @@ export const AutomationMessage = UiSchema.TaggedEnum({
   PickedDelete: { name: Schema.String },
   ClickedKeepAutomation: {},
   ConfirmedDeleteAutomation: { id: AutomationId, name: Schema.String },
+  ChangedFirstEvent: { event: FirstEvent },
 });
 export type AutomationMessage = typeof AutomationMessage.Type;
 
@@ -111,6 +115,8 @@ export const AutomationModel = Schema.Struct({
   /** The name Delete waits on a confirmation for. */
   confirmingDelete: Schema.NullOr(Schema.String),
   deleteError: Schema.NullOr(Schema.String),
+  /** This visit began before the first event: its arrival is worth telling. */
+  awaitedFirstEvent: Schema.Boolean,
 });
 export type AutomationModel = typeof AutomationModel.Type;
 
@@ -428,8 +434,13 @@ const TriggerDetails = (h: H, automation: Automation) => {
   }
 };
 
-const TriggerCard = (h: H, automation: Automation) => {
+/** The trigger's kind when something else has to call it; null for a schedule. */
+const hookSourceOf = ({ trigger }: Automation): HookSource | null =>
+  trigger.kind === "schedule" ? null : trigger.kind;
+
+const TriggerCard = (h: H, automation: Automation, firstEvent: FirstEvent | null) => {
   const { trigger } = automation;
+  const source = hookSourceOf(automation);
   return Card(h, { class: "gap-4" })
     .attr("aria-labelledby", "trigger-title")
     .children(
@@ -439,7 +450,12 @@ const TriggerCard = (h: H, automation: Automation) => {
           .class("text-sm font-semibold tracking-[-0.01em]")
           .children(trigger.kind === "schedule" ? "Schedule" : "Webhook"),
       ),
-      CardContent(h, { class: "flex flex-col gap-4" }).children(TriggerDetails(h, automation)),
+      CardContent(h, { class: "flex flex-col gap-4" }).children(
+        firstEvent !== null &&
+          source !== null &&
+          FirstEventPanel(h, automation, source, firstEvent),
+        TriggerDetails(h, automation),
+      ),
     );
 };
 
@@ -576,6 +592,7 @@ const NotFound = (h: H, error: AutoClientError) =>
 type AutomationData = {
   readonly automation: AsyncResult.AsyncResult<Automation, AutoClientError>;
   readonly runs: AsyncResult.AsyncResult<ReadonlyArray<Run>, AutoClientError>;
+  readonly firstEvent: AsyncResult.AsyncResult<FirstEvent, AutoClientError>;
   readonly deleting: boolean;
 };
 
@@ -587,6 +604,14 @@ const automationView = (h: H, model: AutomationModel, data: AutomationData) => {
   }
   const automation = loaded.value;
   const last = Option.getOrElse(AsyncResult.value(data.runs), () => [])[0];
+  const event = Option.getOrNull(AsyncResult.value(data.firstEvent));
+  // Connecting the sender comes first until it is done, and stays up for the rest of that visit.
+  const connecting =
+    event !== null &&
+    event._tag !== "Unknown" &&
+    (event._tag !== "Arrived" || model.awaitedFirstEvent);
+  const trigger = TriggerCard(h, automation, connecting ? event : null).key("trigger");
+  const recentRuns = RecentRuns(h, automation, data.runs).key("runs");
   return h.div.class("flex flex-col").children(
     Header(h, model, automation, last),
     model.deleteError !== null && ErrorAlert(h, "mb-6").children(model.deleteError),
@@ -595,7 +620,7 @@ const automationView = (h: H, model: AutomationModel, data: AutomationData) => {
       .children(
         h.div
           .class("flex min-w-0 flex-col gap-6")
-          .children(RecentRuns(h, automation, data.runs), TriggerCard(h, automation)),
+          .children(connecting ? [trigger, recentRuns] : [recentRuns, trigger]),
         h.div
           .class("flex min-w-0 flex-col gap-4")
           .children(
@@ -631,6 +656,20 @@ export const AutomationPageNoDeps = Html.component({
   queries: {
     automation: { query: GetAutomation, args: ({ props }) => ({ id: props.id }) },
     runs: { query: ListRuns, args: ({ props }) => ({ automationId: props.id }) },
+    firstEvent: {
+      query: GetFirstEvent,
+      args: ({ queries }) => {
+        const automation = Option.getOrNull(AsyncResult.value(queries.automation));
+        const source = automation === null ? null : hookSourceOf(automation);
+        return automation === null || source === null
+          ? undefined
+          : { automationId: automation.id, source };
+      },
+      onChange: (result) =>
+        AsyncResult.isSuccess(result)
+          ? AutomationMessage.ChangedFirstEvent({ event: result.value })
+          : undefined,
+    },
   },
 }).make({
   init: (): AutomationModel => ({
@@ -638,8 +677,15 @@ export const AutomationPageNoDeps = Html.component({
     runNowOpen: false,
     confirmingDelete: null,
     deleteError: null,
+    awaitedFirstEvent: false,
   }),
   update: {
+    ChangedFirstEvent: ($, { event }) => {
+      if (event._tag === "Unknown") return $.model;
+      if (event._tag !== "Arrived") return $.evolve({ awaitedFirstEvent: true });
+      // Its run is new to the list, which only polls while one it knows is unfinished.
+      return $.model.awaitedFirstEvent ? $.run(RefreshRuns.make().pipe(Command.asNoop)) : $.model;
+    },
     ClickedRunNow: ($) => $.evolve({ runNowOpen: true, menuOpen: false }),
     RequestedCloseRunNow: ($) => $.evolve({ runNowOpen: false }),
     QueuedRunNow: ($, { response }) => {
@@ -676,11 +722,20 @@ export const AutomationPageNoDeps = Html.component({
     automationView(h, model, {
       automation: h.queries.automation,
       runs: h.queries.runs,
+      firstEvent: h.queries.firstEvent,
       deleting: h.isRunning(DeleteAutomation),
     }),
 });
 
 /** The page with its Commands and queries provided; they need `AutoClient`. */
 export const AutomationPage = AutomationPageNoDeps.pipe(
-  Component.provide(Layer.mergeAll(GetAutomation.layer, ListRuns.layer, DeleteAutomation.layer)),
+  Component.provide(
+    Layer.mergeAll(
+      GetAutomation.layer,
+      ListRuns.layer,
+      GetFirstEvent.layer,
+      RefreshRuns.layer,
+      DeleteAutomation.layer,
+    ),
+  ),
 );

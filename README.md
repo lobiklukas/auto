@@ -336,7 +336,8 @@ To set it up (the CLI way is in [`.pi/skills/auto/SKILL.md`](.pi/skills/auto/SKI
    `auto secrets set`), named as the trigger's `clientSecret` and `authToken` (e.g.
    `SENTRY_CLIENT_SECRET`, `SENTRY_AUTH_TOKEN`). Bind the token to the automation too if the workflow
    calls Sentry itself.
-4. The **Deliveries** page (or `auto deliveries list`) shows each webhook: `accepted` with its run,
+4. The automation's page waits for the first webhook and says when it arrives, or why it was refused.
+   The **Deliveries** page (or `auto deliveries list`) shows each webhook: `accepted` with its run,
    `ignored` with the filter that said no (`levels: warning is not one of error, fatal`), `rejected` for
    a bad signature, `failed` when Sentry's API could not be read (replay it once fixed).
 

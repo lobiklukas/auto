@@ -10,6 +10,8 @@ automation does, shows its `automation.json` and the CLI command that applies it
 
 - `form-validate`: an empty submit shows "Name is required" and "Repository is required" with `aria-invalid`.
 - `form-create`: a valid submit creates the automation, toasts "Created X" and opens `/automations/<id>`.
+- `first-event`: until an HTTP or Sentry automation's first event, its page puts the webhook first with a
+  `[data-first-event]` status (`Waiting`, `Checking`, `Refused`, then `Arrived`) that follows without a reload.
 - `form-env`: "Add variable" adds a KEY/value row; the key is validated.
 - `form-name`: a new automation is named after its repository until "Name" is typed in.
 - `form-secrets`: "Add a secret" binds one as a row; "Env name for X" renames the variable, "Remove X" unbinds it.
