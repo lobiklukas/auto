@@ -162,11 +162,11 @@ masking of logs and results: do not log or emit secrets.
 
 ### Runtimes
 
-| `runtime`   | Where the commands run                                                                    |
-| ----------- | ----------------------------------------------------------------------------------------- |
-| `process`   | A host shell of the worker's user, with the worker's env (minus `AUTO_*`). Not a sandbox. |
-| `container` | One Docker container per attempt; `setup` and `run` are `docker exec` steps in it         |
-| `sandbox`   | Declared in the schema; the executor refuses it with a clear error                        |
+| `runtime`   | Where the commands run                                                                      |
+| ----------- | ------------------------------------------------------------------------------------------- |
+| `process`   | A host shell of the worker's user, with the worker's env (minus `AUTO_*`). Not a sandbox.   |
+| `container` | One Docker container per attempt; `setup` and `run` are `docker exec` steps in it           |
+| `sandbox`   | One Kubernetes pod per attempt under GKE Sandbox (gVisor); steps are `kubectl exec`ed in it |
 
 A `process` run also gets whatever the worker holds, the Docker socket included: on a worker with the
 socket (the VM deploy) it is root on the host.
@@ -211,6 +211,32 @@ export default defineConfig({
 
 `examples/hello-auto/.auto-container/` runs the hello example in `oven/bun:1.4.5`;
 `examples/compose-auto/` starts a compose project with `docker: true`.
+
+A sandbox run takes an `image` and optional `resources` (no `dockerfile`, `docker` or `cache`):
+
+```ts
+export default defineConfig({
+  runtime: "sandbox",
+  image: "oven/bun:1.4.5", // pulled by the cluster; needs sh, tail and tar
+  resources: { cpus: 2, memory: "4g" }, // optional; else the worker's AUTO_SANDBOX_CPU / _MEMORY
+  run: "bun run .auto/workflow.ts",
+});
+```
+
+- The worker needs `kubectl` and `AUTO_SANDBOX_NAMESPACE` (plus `AUTO_SANDBOX_KUBE_CONTEXT` or a
+  `KUBECONFIG`); without the namespace it refuses `sandbox`. `deploy/gke/` sets up a GKE Autopilot cluster
+  for it with Alchemy.
+- The pod runs with `runtimeClassName: gvisor`, so the workflow's syscalls go to gVisor's user-space
+  kernel, not the node's. It has no service-account token, no host path, no Docker socket, and the GKE
+  stack's NetworkPolicy denies ingress, the metadata server and private address ranges.
+- The worker copies the workspace (and a checkout's git mirror) and `AUTO_STATE_DIR` into the pod at
+  their host paths, so `AUTO_WORKDIR` and `AUTO_STATE_DIR` match. When the attempt ends it copies
+  `AUTO_STATE_DIR` back (regular files and directories only, at most 128 MiB), then deletes the pod.
+  Changes to the workspace are not copied back.
+- The env reaches the pod through a `0600` file on a memory volume written over stdin, never argv or the
+  pod spec, so values may hold line breaks.
+- `auto.config` is still loaded on the worker host, as for every runtime: its top-level code is not
+  sandboxed.
 
 ### Repositories
 
@@ -454,17 +480,22 @@ Configuration (all optional in local dev):
 | `AUTO_SECRET_KEY`     | Base64 32-byte AES-GCM key for secrets; unset = secrets cannot be used                     |
 | `AUTO_LEASE_MS`       | Run lease length, 3000..3600000 (default 60000); workers heartbeat every third of it       |
 
-| Executor worker         | Meaning                                                                        |
-| ----------------------- | ------------------------------------------------------------------------------ |
-| `AUTO_URL`              | The server to pull from (required)                                             |
-| `AUTO_EXECUTOR_TOKEN`   | Sent as the bearer token                                                       |
-| `AUTO_WORKER_ID`        | Default `<hostname>-<pid>`                                                     |
-| `AUTO_WORKER_SLOTS`     | Runs at once, 1..64 (default 2)                                                |
-| `AUTO_STATE_ROOT`       | Parent of each run's `AUTO_STATE_DIR` and `checkouts/` (default `.auto-state`) |
-| `AUTO_MIRRORS_DIR`      | One bare git mirror per repository URL (default `<AUTO_STATE_ROOT>/mirrors`)   |
-| `AUTO_STATE_RETENTION`  | How long a finished run's dirs are kept, at least `1 day` (default `7 days`)   |
-| `AUTO_PORT_RANGE_START` | Slot `n` gets `AUTO_PORT_BASE = start + n × 100`, 1..59136 (default 20000)     |
-| `AUTO_POLL_INTERVAL`    | Claim interval, e.g. `500 millis` (default `1 second`)                         |
+| Executor worker                                                  | Meaning                                                                               |
+| ---------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| `AUTO_URL`                                                       | The server to pull from (required)                                                    |
+| `AUTO_EXECUTOR_TOKEN`                                            | Sent as the bearer token                                                              |
+| `AUTO_WORKER_ID`                                                 | Default `<hostname>-<pid>`                                                            |
+| `AUTO_WORKER_SLOTS`                                              | Runs at once, 1..64 (default 2)                                                       |
+| `AUTO_STATE_ROOT`                                                | Parent of each run's `AUTO_STATE_DIR` and `checkouts/` (default `.auto-state`)        |
+| `AUTO_MIRRORS_DIR`                                               | One bare git mirror per repository URL (default `<AUTO_STATE_ROOT>/mirrors`)          |
+| `AUTO_STATE_RETENTION`                                           | How long a finished run's dirs are kept, at least `1 day` (default `7 days`)          |
+| `AUTO_PORT_RANGE_START`                                          | Slot `n` gets `AUTO_PORT_BASE = start + n × 100`, 1..59136 (default 20000)            |
+| `AUTO_POLL_INTERVAL`                                             | Claim interval, e.g. `500 millis` (default `1 second`)                                |
+| `AUTO_SANDBOX_NAMESPACE`                                         | Kubernetes namespace for `sandbox` pods; unset = `sandbox` is refused                 |
+| `AUTO_SANDBOX_KUBE_CONTEXT`                                      | kubectl context for sandbox pods (default: kubectl's current context)                 |
+| `AUTO_SANDBOX_RUNTIME_CLASS`                                     | Pod `runtimeClassName` (default `gvisor`; `none` = no isolation, local clusters only) |
+| `AUTO_SANDBOX_START_TIMEOUT`                                     | How long a pod may take to start, e.g. `5 minutes` (default `10 minutes`)             |
+| `AUTO_SANDBOX_CPU` / `AUTO_SANDBOX_MEMORY` / `AUTO_SANDBOX_DISK` | Pod resources when the config sets none (default `1`, `2Gi`, `10Gi`)                  |
 
 Verify:
 

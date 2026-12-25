@@ -16,6 +16,9 @@ Read `README.md` and `docs/` first. This is the `auto` automation orchestrator (
     driver and boot migrations. Both hosts use it; do not fork the SQL per platform.
   - `cloudflare/`: the Alchemy stack, the API Worker and the Website edge. Alchemy/Cloudflare imports
     stay here (and in `alchemy.run.ts` and `test/stack.test.ts`).
+  - `gke/`: the optional Alchemy stack (`gke.alchemy.run.ts`) for `sandbox` runs: a GKE Autopilot cluster,
+    the sandbox namespace, its NetworkPolicy and the worker's RBAC. GCP/Kubernetes Alchemy imports stay
+    here. Runbook: `deploy/gke/README.md`.
   - `bun/`: the self-hosted server (`main.ts`). Only `main.ts` imports `@effect/platform-bun`; the rest
     takes an `HttpServer` and platform services so tests run it on Node.
   - `serverConfig.ts`: the settings both hosts share.
@@ -33,7 +36,10 @@ Read `README.md` and `docs/` first. This is the `auto` automation orchestrator (
   and `http/testing.ts`.
 - `src/ui/` is the Effect UI app; it talks to the API over HTTP only. See `src/ui/AGENTS.md` when present
   and `node_modules/effect/ai-docs/src/90_ui/`.
-- `packages/sandbox*` is a kept runtime seam from the old repo; it is not wired into the executor yet.
+- `packages/sandbox*` is a kept runtime seam from the old repo; it is not wired into the executor. The
+  executor's `sandbox` runtime is `src/executor/runtime/sandbox.ts` over `src/executor/kube/` (kubectl).
+- Never run `kubectl` against a context you did not create: tests use a fake `Kubectl`, and a live check
+  uses an explicit throwaway kind context.
 
 ## Using auto
 
@@ -64,7 +70,10 @@ The source of truth is `docs/plans/contract.md`; change it there first. In short
   timeout? (max 12h), image?, dockerfile?, resources?, docker?, cache? }`. The executor runs `process` (host
   shell) and `container` (one Docker container per attempt, `docker exec` steps, env via a `0600` env file,
   workspace/state/mirror mounted at their host paths, cleanup by the `auto.run` label and compose projects
-  named `auto-<runId>*`); `sandbox` is refused.
+  named `auto-<runId>*`) and `sandbox` (one GKE Sandbox pod per attempt, `runtimeClassName: gvisor`, in
+  `AUTO_SANDBOX_NAMESPACE`, refused without it; workspace/mirror/state copied in by tar over `kubectl exec
+  -i`, env via a `0600` file written over stdin, `AUTO_STATE_DIR` copied back and the pod deleted when the
+  attempt ends). A sandbox config takes `image` and `resources` only.
 - Workspaces: a local path runs in place; a git URL gets a checkout (kept across attempts) that is a
   `clone --shared` of a bare mirror under `AUTO_MIRRORS_DIR` (read-only in containers), with `origin` the
   repo URL; a `GIT_TOKEN`/`GH_TOKEN` secret authenticates https fetches per command and is never stored.

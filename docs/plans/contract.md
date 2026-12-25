@@ -342,7 +342,36 @@ project named `auto-<runId>` or `auto-<runId>-<suffix>` (label `com.docker.compo
 networks; a workflow names its compose projects `auto-$AUTO_RUN_ID[-suffix]`. Anything else a `docker: true` workflow
 starts (plain `docker run`, `docker build`, volumes) is the workflow's to remove. At start and every hour the worker
 also removes the resources of runs whose containers carry its `auto.worker` label but which it no longer holds.
-`sandbox` is refused with a clear error.
+
+The `sandbox` runtime runs each attempt in one Kubernetes pod under GKE Sandbox (gVisor): `runtimeClassName: gvisor`
+(`AUTO_SANDBOX_RUNTIME_CLASS`; `none` leaves it out and isolates nothing, for a local cluster only), in the namespace
+`AUTO_SANDBOX_NAMESPACE`, through `kubectl` with the worker's base env (so `KUBECONFIG` carries over) and the context
+`AUTO_SANDBOX_KUBE_CONTEXT` (kubectl's current one when unset). A worker without `AUTO_SANDBOX_NAMESPACE` refuses
+`sandbox` with a clear error. The pod is `auto-run-<id>-<attempt>` (the run id with `-` for `_`), labelled
+`auto.run=<runId>`, `auto.worker=<workerId>` (made a valid label value) and `app.kubernetes.io/managed-by=auto`, with
+`restartPolicy: Never`, no service-account token, no service links, and `activeDeadlineSeconds` of the timeout plus
+the start timeout plus 30 minutes, so a pod a crashed worker left stops on its own. Its one container idles on
+`tail -f /dev/null` as the image's user, with CPU, memory and `ephemeral-storage` requests equal to their limits:
+`resources` from the config, else `AUTO_SANDBOX_CPU` (default `1`) and `AUTO_SANDBOX_MEMORY` (default `2Gi`); disk
+`AUTO_SANDBOX_DISK` (default `10Gi`). Empty-dir volumes are mounted at the workspace's, `AUTO_STATE_DIR`'s and (for a
+checkout) the mirror's host paths, so `AUTO_WORKDIR` and `AUTO_STATE_DIR` hold inside and out, and a memory volume at
+`/run/auto`. The worker waits for the pod to run (`AUTO_SANDBOX_START_TIMEOUT`, default 10 minutes; an image that
+cannot be pulled or a container that cannot be created fails the run at once), deleting an earlier attempt's pod
+first. It copies the workspace, the mirror and the state dir in (a `tar` over `kubectl exec -i`, extracted in the pod
+with its user as owner), and writes the env as `export KEY='value'` lines to the `0600` file `/run/auto/env` through
+stdin (never argv or the pod spec, so a value may hold a line break). Each step is `kubectl exec`ed as `sh -c` in the
+workspace after sourcing that file. The env starts empty (the image's and the pod's own env stay), then the plain env,
+the secret bindings and the `AUTO_*` contract. When the attempt ends for any reason the worker copies `AUTO_STATE_DIR`
+back, then deletes the pod. It reads that copy itself (a tar from the pod is untrusted): regular files and
+directories only (symlinks, links and devices are skipped), no absolute or `..` path, at most 128 MiB; a copy that
+fails keeps the host's previous state dir and logs a `system` line. Changes to the workspace stay in the pod: a
+resumed attempt starts again from the host's checkout, so durable state belongs in `AUTO_STATE_DIR`; a worker that
+dies mid-attempt loses the state written in that attempt. GKE Sandbox allows no hostPath and no privileged
+container, so a sandbox has no Docker socket and no cache volumes. Egress is what the cluster's NetworkPolicy allows
+(the GKE stack in `src/platform/gke/` denies ingress, the metadata server and private ranges). At start and every
+hour the worker also deletes the pods of runs that carry its `auto.worker` label but which it no longer holds. The
+run's `auto.config` is still loaded on the worker host (by `bun`, as for every runtime), so its top-level code is not
+sandboxed.
 
 **Workspaces.** A local `repo` path runs in place. A git URL is fetched into one bare mirror per URL under the worker's
 mirrors root (`AUTO_MIRRORS_DIR`, default `<stateRoot>/mirrors`; never garbage-collected), under a lock, and the run gets
@@ -448,19 +477,25 @@ Common = { setup?: string, run: string, timeout?: string }  // e.g. "30s", "5m",
 
 AutoConfig =                                        // one shape per runtime ("isolate" is removed, never implemented)
   | { runtime: "process", ...Common }               // a host process
-  | { runtime: "sandbox", ...Common }               // refused by the executor
+  | { runtime: "sandbox", ...Common, image: string, resources?: Resources }   // one GKE Sandbox pod
   | { runtime: "container", ...Common, ...Container, image: string }
   | { runtime: "container", ...Common, ...Container, dockerfile: string }
 
+Resources = { cpus?: number, memory?: string }     // limits, e.g. { cpus: 2, memory: "12g" }
+
 Container = {
-  resources?: { cpus?: number, memory?: string },   // limits, e.g. { cpus: 2, memory: "12g" }
+  resources?: Resources,
   docker?: boolean,                                 // mount the Docker socket (compose, testcontainers)
   cache?: string[],                                 // "name:/abs/path" → volume auto-cache-<automationId>-<name>
 }
 ```
 
-The shapes are exclusive: a container config has exactly one of `image` and `dockerfile`, and a `process` or
-`sandbox` config none of the container fields; the schema (and the `defineConfig` type) refuses anything else.
+The shapes are exclusive: a container config has exactly one of `image` and `dockerfile`, a `sandbox` config an
+`image` and optional `resources` but no `dockerfile`, `docker` or `cache`, and a `process` config none of these
+fields; the schema (and the `defineConfig` type) refuses anything else. A sandbox's `memory` is given in Kubernetes
+units (`12g` is `12Gi`, `512m` is `512Mi`, a bare number is bytes) and its `cpus` in millicores. A sandbox's image
+needs `sh`, `tail` and `tar` and is pulled by the cluster (a `dockerfile` would need a registry: build and push it
+yourself).
 
 A `dockerfile` (a path inside the repository) is built with its own directory as the context, tagged
 `auto-image:<hash of that directory and the Dockerfile's name>`, and not rebuilt while the directory is unchanged; an

@@ -12,7 +12,9 @@ import type { ClaimedRun, LogChunkInput, ResolvedSecret } from "../domain/Execut
 import type { Run } from "../domain/Run.ts";
 import { ExecutorClient, type Outcome } from "../executor/client.ts";
 import { DockerCliLive } from "../executor/docker/cli.ts";
+import { KubectlLive } from "../executor/kube/cli.ts";
 import { executeRun } from "../executor/execute.ts";
+import { sandboxSettingsConfig } from "../executor/kube/settings.ts";
 import { MirrorsLive } from "../executor/mirrors.ts";
 import { MIRRORS_DIR, runStateDir } from "../executor/runDirs.ts";
 import { RuntimesLive } from "../executor/runtimes.ts";
@@ -55,6 +57,8 @@ export const localSettings = (input: LocalSettingsInput) =>
         dockerTimeout: Duration.minutes(1),
         configTimeout: Duration.minutes(1),
         baseEnv: baseEnvOf(process.env),
+        // A malformed AUTO_SANDBOX_* setting is the operator's to fix before any run.
+        sandbox: yield* Effect.orDie(sandboxSettingsConfig),
       });
     }),
   );
@@ -141,7 +145,7 @@ export const runLocally = Effect.fn("cli.runLocally")(function* <R>(input: Local
   yield* executeRun(claimed, 0, claimedAt).pipe(
     Effect.provide(
       Layer.mergeAll(WorkspacesLive, RuntimesLive, Layer.succeed(ExecutorClient, client)).pipe(
-        Layer.provide(Layer.merge(MirrorsLive, DockerCliLive)),
+        Layer.provide(Layer.mergeAll(MirrorsLive, DockerCliLive, KubectlLive)),
       ),
     ),
   );

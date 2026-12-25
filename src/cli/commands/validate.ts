@@ -4,6 +4,7 @@ import { Duration, Effect, Layer, Path, Schema } from "effect";
 import { Command } from "effect/cli";
 import { loadAutoConfig } from "../../executor/autoConfig.ts";
 import { DockerCliLive } from "../../executor/docker/cli.ts";
+import { KubectlLive } from "../../executor/kube/cli.ts";
 import { Runtimes, RuntimesLive } from "../../executor/runtimes.ts";
 import { localSettings } from "../localRun.ts";
 import { emit, fields } from "../output.ts";
@@ -38,7 +39,7 @@ export const validate = Command.make(
     },
     Effect.provide(
       RuntimesLive.pipe(
-        Layer.provide(DockerCliLive),
+        Layer.provide(Layer.merge(DockerCliLive, KubectlLive)),
         Layer.provideMerge(localSettings({ apiUrl: "", stateRoot: ".auto-state" })),
       ),
     ),

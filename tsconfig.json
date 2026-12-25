@@ -24,6 +24,7 @@
     "test",
     "packages/sdk/src",
     "alchemy.run.ts",
+    "gke.alchemy.run.ts",
     "vite.config.ts",
     "vitest.config.ts",
     "playwright.config.ts"

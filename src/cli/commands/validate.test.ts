@@ -46,10 +46,10 @@ describe("auto validate", () => {
 
       yield* fs.writeFileString(
         configFile,
-        'export default { runtime: "sandbox", run: "true" };\n',
+        'export default { runtime: "sandbox", image: "node:24", run: "true" };\n',
       );
       const sandbox = jsonOf(ValidateOutput, yield* runAuto(["validate", repo]));
-      assert.match(sandbox.warnings[0] ?? "", /runtime "sandbox" is not supported/);
+      assert.match(sandbox.warnings[0] ?? "", /runtime "sandbox" is not enabled on this worker/);
     }).pipe(Effect.provide(cliTestLayer())),
   );
 });
