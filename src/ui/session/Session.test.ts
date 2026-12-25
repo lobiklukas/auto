@@ -12,6 +12,7 @@ describe("endsSession", () => {
     expect(endsSession(answer("http://auto.test/api/runs?limit=5", 401))).toBe(true);
     expect(endsSession(answer("/api/automations", 403))).toBe(false);
     expect(endsSession(answer("/api/session", 401))).toBe(false);
+    expect(endsSession(answer("/api/auth/sign-in/social", 401))).toBe(false);
     expect(endsSession(answer("/hooks/aut_00000000000000000000000000", 401))).toBe(false);
   });
 });

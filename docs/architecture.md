@@ -90,8 +90,14 @@ requests, gives in-flight ones 20 s (`REQUEST_DRAIN` in `main.ts`) and backgroun
   `ignored` and advances) and `runScheduleTicker` repeats every 15 seconds. `ScheduleStore.claimSlot` is one
   atomic compare-and-advance statement over `schedule_state`, so two tickers never double-fire; `Automations.patch`
   advances the slot when a schedule trigger changes, and `AutomationStore.remove` deletes the automation's row.
+- `Team` (`src/core/team.ts`): members, roles and invitations, and which addresses may sign up; `Mailer`
+  (`src/core/mailer.ts`) sends its emails through Resend over `HttpClient`, or is off.
+- `SignIn` (`src/http/signIn.ts`): the seam to the sign-in library. `src/platform/signIn/betterAuth.ts` implements it
+  with Better Auth for both hosts, over D1 or the server's own SQLite connection, without transactions on either (one
+  held across awaits would take in the stores' statements). `requireViewer` (`src/http/auth.ts`) turns a request into
+  a `CurrentViewer`. Better Auth adds the `auth_users` rows, `TeamStore` reads and changes them.
 - Stores (`src/core/stores.ts`): `AutomationStore`, `SecretStore`, `RunStore`, `RunLogStore`, `RunSpanStore`,
-  `DeliveryStore`, `NotificationStore`, `ScheduleStore`. The operations that race are single store operations (one SQL statement or D1
+  `DeliveryStore`, `NotificationStore`, `ScheduleStore`, `TeamStore`. The operations that race are single store operations (one SQL statement or D1
   batch): `AutomationStore.remove` deletes the automation and cancels its queued runs;
   `RunStore.enqueue` inserts only while the automation exists (and applies dedupe); `RunStore.claim`
   returns each run with its automation; `cancel` and `expireLeases`; `heartbeat`, `finish` and
@@ -131,6 +137,9 @@ requests, gives in-flight ones 20 s (`REQUEST_DRAIN` in `main.ts`) and backgroun
   executor and a lost worker costs only its lease.
 - **Leases are settled lazily** on every claim, and on a timer on the self-hosted server; the attempt
   budget (`maxAttempts`) bounds restarts.
-- **Auth at the edge of the API**: admin token or session cookie for `/api/*`, executor token for
+- **One server, one team**: a user's role is a field of the user, and signing in with an invited, verified address is
+  how an invitation is accepted. So there is no "signed in but not a member" state, and Better Auth's organization
+  plugin is not used (see [`research/users-and-auth.md`](research/users-and-auth.md)).
+- **Auth at the edge of the API**: admin token or a user's session for `/api/*`, executor token for
   `/api/executor/*`; hooks are verified by their trigger. With no tokens at all auth is off (local dev);
   the executor routes otherwise fail closed without their token, since a claim carries decrypted secrets.

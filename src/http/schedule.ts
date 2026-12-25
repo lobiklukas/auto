@@ -3,10 +3,10 @@ import { Effect } from "effect";
 import { Scheduler } from "../core/scheduler.ts";
 import { ScheduleTickResult } from "../domain/Schedule.ts";
 import { PATTERNS } from "../routes.ts";
-import { adminRoute } from "./auth.ts";
+import { userRoute } from "./auth.ts";
 import { json } from "./respond.ts";
 
-const tick = adminRoute(
+const tick = userRoute(
   "POST",
   PATTERNS.scheduleTick,
   Effect.gen(function* () {

@@ -137,6 +137,7 @@ describe("SQLite migrations at boot", () => {
         "0004_notifications.sql",
         "0005_schedule.sql",
         "0006_run_spans.sql",
+        "0007_team.sql",
       ]);
 
       const first = yield* Effect.scoped(openMigratedSqlite(filename));
@@ -167,6 +168,7 @@ describe("SQLite migrations at boot", () => {
         "0004_notifications.sql",
         "0005_schedule.sql",
         "0006_run_spans.sql",
+        "0007_team.sql",
       ]);
       yield* expectUpgradedRows.pipe(
         Effect.provide(Layer.suspend(() => d1Stores(sqliteD1Client(db)))),

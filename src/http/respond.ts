@@ -22,11 +22,19 @@ import type { NotificationStorageError } from "../domain/Notification.ts";
 import type { ScheduleStorageError } from "../domain/Schedule.ts";
 import type { InvalidRunState, LeaseLost, RunNotFound, RunStorageError } from "../domain/Run.ts";
 import type {
+  AlreadyMember,
+  Forbidden,
+  InvitationNotFound,
+  MemberNotFound,
+  TeamStorageError,
+} from "../domain/Team.ts";
+import type {
   SecretInUse,
   SecretNameTaken,
   SecretNotFound,
   SecretStorageError,
 } from "../domain/Secret.ts";
+import type { SignInError } from "./signIn.ts";
 
 /** The caller is not authenticated for this route. */
 export class Unauthorized extends Schema.TaggedError<Unauthorized>()("Unauthorized", {
@@ -56,6 +64,12 @@ export type ApiError =
   | DeliveryStorageError
   | NotificationStorageError
   | ScheduleStorageError
+  | MemberNotFound
+  | InvitationNotFound
+  | AlreadyMember
+  | Forbidden
+  | TeamStorageError
+  | SignInError
   | Unauthorized;
 
 /** What a route handler may fail with: a domain error or an undecodable request. */
@@ -94,6 +108,8 @@ const errorResponse = (error: RouteError): Effect.Effect<HttpServerResponse.Http
     case "Unauthorized":
     case "HookRejected":
       return errorJson(401, error._tag, error.message);
+    case "Forbidden":
+      return errorJson(403, error._tag, error.message);
     case "AutomationNotFound":
       return errorJson(404, error._tag, `automation not found: ${error.id}`);
     case "SecretNotFound":
@@ -102,6 +118,12 @@ const errorResponse = (error: RouteError): Effect.Effect<HttpServerResponse.Http
       return errorJson(404, error._tag, `run not found: ${error.id}`);
     case "DeliveryNotFound":
       return errorJson(404, error._tag, `delivery not found: ${error.id}`);
+    case "MemberNotFound":
+      return errorJson(404, error._tag, `member not found: ${error.id}`);
+    case "InvitationNotFound":
+      return errorJson(404, error._tag, `invitation not found: ${error.id}`);
+    case "AlreadyMember":
+      return errorJson(409, error._tag, `${error.email} is already in the team`);
     case "SecretNameTaken":
       return errorJson(409, error._tag, `a secret named ${error.name} already exists`);
     case "SecretInUse":
@@ -121,6 +143,8 @@ const errorResponse = (error: RouteError): Effect.Effect<HttpServerResponse.Http
     case "DeliveryStorageError":
     case "NotificationStorageError":
     case "ScheduleStorageError":
+    case "TeamStorageError":
+    case "SignInError":
     case "TriggerFailed":
       return errorJson(500, error._tag, error.message);
   }

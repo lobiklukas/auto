@@ -5,13 +5,13 @@ import { Secrets } from "../core/secrets.ts";
 import { SecretId } from "../domain/Ids.ts";
 import { Secret, SecretInput, SecretUpdate } from "../domain/Secret.ts";
 import { PATTERNS } from "../routes.ts";
-import { adminRoute } from "./auth.ts";
+import { userRoute } from "./auth.ts";
 import { json, ok } from "./respond.ts";
 
 const IdPath = Schema.Struct({ id: SecretId });
 const SecretList = Schema.Array(Secret);
 
-const list = adminRoute(
+const list = userRoute(
   "GET",
   PATTERNS.secrets,
   Effect.gen(function* () {
@@ -20,7 +20,7 @@ const list = adminRoute(
   }),
 );
 
-const create = adminRoute(
+const create = userRoute(
   "POST",
   PATTERNS.secrets,
   Effect.gen(function* () {
@@ -30,7 +30,7 @@ const create = adminRoute(
   }),
 );
 
-const get = adminRoute(
+const get = userRoute(
   "GET",
   PATTERNS.secret,
   Effect.gen(function* () {
@@ -40,7 +40,7 @@ const get = adminRoute(
   }),
 );
 
-const update = adminRoute(
+const update = userRoute(
   "PATCH",
   PATTERNS.secret,
   Effect.gen(function* () {
@@ -51,7 +51,7 @@ const update = adminRoute(
   }),
 );
 
-const remove = adminRoute(
+const remove = userRoute(
   "DELETE",
   PATTERNS.secret,
   Effect.gen(function* () {

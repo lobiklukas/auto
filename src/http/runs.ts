@@ -13,7 +13,7 @@ import {
 } from "../domain/Run.ts";
 import { RunSpanPage, SpanCursor, SpanPageLimit } from "../domain/Span.ts";
 import { PATTERNS } from "../routes.ts";
-import { adminRoute } from "./auth.ts";
+import { userRoute } from "./auth.ts";
 import { json } from "./respond.ts";
 
 const IdPath = Schema.Struct({ id: RunId });
@@ -37,7 +37,7 @@ const SpansQuery = Schema.Struct({
   limit: Schema.optional(Schema.NumberFromString.pipe(Schema.decodeTo(SpanPageLimit))),
 });
 
-const list = adminRoute(
+const list = userRoute(
   "GET",
   PATTERNS.runs,
   Effect.gen(function* () {
@@ -47,7 +47,7 @@ const list = adminRoute(
   }),
 );
 
-const get = adminRoute(
+const get = userRoute(
   "GET",
   PATTERNS.run,
   Effect.gen(function* () {
@@ -57,7 +57,7 @@ const get = adminRoute(
   }),
 );
 
-const logs = adminRoute(
+const logs = userRoute(
   "GET",
   PATTERNS.runLogs,
   Effect.gen(function* () {
@@ -67,7 +67,7 @@ const logs = adminRoute(
   }),
 );
 
-const spans = adminRoute(
+const spans = userRoute(
   "GET",
   PATTERNS.runSpans,
   Effect.gen(function* () {
@@ -77,7 +77,7 @@ const spans = adminRoute(
   }),
 );
 
-const cancel = adminRoute(
+const cancel = userRoute(
   "POST",
   PATTERNS.runCancel,
   Effect.gen(function* () {
@@ -87,7 +87,7 @@ const cancel = adminRoute(
   }),
 );
 
-const retry = adminRoute(
+const retry = userRoute(
   "POST",
   PATTERNS.runRetry,
   Effect.gen(function* () {

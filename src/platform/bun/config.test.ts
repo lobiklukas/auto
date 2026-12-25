@@ -14,7 +14,7 @@ describe("SelfHostedConfig", () => {
       expect(Exit.isSuccess(exit)).toBe(true);
       if (Exit.isFailure(exit)) return;
       expect(exit.value).toMatchObject({ host: "127.0.0.1", port: 8080, dbPath: "data/auto.db" });
-      expect(Option.isNone(exit.value.publicUrl)).toBe(true);
+      expect(Option.isNone(exit.value.server.publicUrl)).toBe(true);
     }),
   );
 
@@ -33,7 +33,7 @@ describe("SelfHostedConfig", () => {
         port: 9000,
         dbPath: "/srv/auto/data/auto.db",
       });
-      expect(Option.map(exit.value.publicUrl, (url) => url.origin)).toEqual(
+      expect(Option.map(exit.value.server.publicUrl, (url) => url.origin)).toEqual(
         Option.some("https://auto.example.com"),
       );
     }),

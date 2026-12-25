@@ -50,11 +50,13 @@ const config = (dbPath: string): SelfHostedConfig => ({
     executorToken: Option.some(Redacted.make("executor-token")),
     secretKey: Option.none(),
     leaseMs: DEFAULT_LEASE_MS,
+    publicUrl: Option.some(new URL("https://auto.example.test")),
+    resend: Option.none(),
+    signIn: Option.none(),
   },
   host: "127.0.0.1",
   port: 0,
   dbPath,
-  publicUrl: Option.some(new URL("https://auto.example.test")),
 });
 
 const serving = (paths: { readonly uiRoot: string; readonly dbPath: string }) =>

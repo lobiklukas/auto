@@ -461,15 +461,35 @@ errors; a tool call that fails against the API returns `isError: true` with `{ e
 the server keeps serving. Requests are answered in order, so a slow tool call delays the next request
 (including a following `ping`).
 
+## Users and sign-in
+
+By default the admin token is the only way in. To let other people sign in with their own account, set on the server:
+
+| Variable                                             | Meaning                                                                                                 |
+| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `AUTO_AUTH_SECRET`                                   | Turns user sign-in on; at least 32 characters (`openssl rand -hex 32`)                                  |
+| `AUTO_ADMIN_TOKEN`, `AUTO_PUBLIC_URL`                | Required with it: the way in for the first owner, and where providers return                            |
+| `AUTO_GOOGLE_CLIENT_ID`, `AUTO_GOOGLE_CLIENT_SECRET` | Sign in with Google; callback `$AUTO_PUBLIC_URL/api/auth/callback/google`                               |
+| `AUTO_GITHUB_CLIENT_ID`, `AUTO_GITHUB_CLIENT_SECRET` | Sign in with GitHub; callback `$AUTO_PUBLIC_URL/api/auth/callback/github`                               |
+| `AUTO_RESEND_API_KEY`, `AUTO_EMAIL_FROM`             | Invitation emails and sign-in links through Resend, e.g. `auto <auto@example.com>` on a verified domain |
+
+Then log in with the admin token, open **Team** and invite yourself as an owner. Log out and sign in with that address.
+
+Only invited addresses can sign up, and the provider must have verified them. The team shares everything on the
+server: every member can use, and so run code with, every secret. Admins and owners also manage the team. Without
+Resend nobody is emailed: send people the server's address yourself. The CLI and CI keep using the admin token. The
+rules are in [the contract](docs/plans/contract.md#team-and-sign-in-srcdomainteamts).
+
 ## Layout
 
 | Path                       | What                                                                                                                                               |
 | -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `src/domain/`              | Effect Schema contracts: `Automation`, `Trigger`, `Secret`, `Delivery`, `Run`, executor protocol, ids                                              |
+| `src/domain/`              | Effect Schema contracts: `Automation`, `Trigger`, `Secret`, `Delivery`, `Run`, `Team`, executor protocol, ids                                      |
 | `src/core/`                | Services (`Automations`, `Secrets`, `Runs`, `RunQueue`, `Deliveries`, `Notifier`), scheduler, store contracts, memory stores                       |
 | `src/http/`, `src/api.ts`  | Portable Effect HTTP routes, one module per resource, and the error → status mapping                                                               |
 | `src/executor/`            | The executor worker: pull loop, workspace (local dir or mirror + checkout), process/container runtimes                                             |
 | `src/platform/d1/`         | The stores' SQL over D1's statement API; `node:sqlite` driver and boot migrations for SQLite                                                       |
+| `src/platform/signIn/`     | User sign-in with Better Auth, shared by both hosts                                                                                                |
 | `src/platform/cloudflare/` | Alchemy stack: D1, API Worker (`waitUntil` background), Website edge, dev executor                                                                 |
 | `src/platform/bun/`        | Self-hosted Bun server: API + built UI, SQLite, background fibers, lease-expiry timer                                                              |
 | `src/client/`              | `AutoClient`: the typed API client over `effect/http` `HttpClient`, shared by the UI and the CLI                                                   |
@@ -507,6 +527,7 @@ Configuration (all optional in local dev):
 | `AUTO_ADMIN_TOKEN`    | Bearer token (or `auto_session` cookie) for `/api/*`; unset = open, warned                 |
 | `AUTO_EXECUTOR_TOKEN` | Bearer token for `/api/executor/*`; unset = closed (open only with no admin token), warned |
 | `AUTO_SECRET_KEY`     | Base64 32-byte AES-GCM key for secrets; unset = secrets cannot be used                     |
+| `AUTO_AUTH_SECRET` …  | User sign-in, see [Users and sign-in](#users-and-sign-in); unset = off                     |
 | `AUTO_LEASE_MS`       | Run lease length, 3000..3600000 (default 60000); workers heartbeat every third of it       |
 
 | Executor worker         | Meaning                                                                        |

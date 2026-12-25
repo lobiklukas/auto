@@ -8,8 +8,11 @@ import { AutomationId, DeliveryId, RunId } from "../domain/Ids.ts";
 import { RunStatus } from "../domain/Run.ts";
 
 export const AppRoute = Route.union({
-  /** Health at a glance: what runs now, what failed, which automations need attention. */
-  Overview: Route.make("/"),
+  /**
+   * Health at a glance: what runs now, what failed, which automations need attention. A refused
+   * sign-in comes back here with its `error` code, which the login page explains.
+   */
+  Overview: Route.make("/", { search: { error: Schema.optional(Schema.String) } }),
   /** Every automation as a table. */
   Automations: Route.make("/automations"),
   NewAutomation: Route.make("/automations/new"),
@@ -23,6 +26,8 @@ export const AppRoute = Route.union({
   /** One run with its logs and event. */
   Run: Route.make("/runs/:id", { params: { id: RunId } }),
   Secrets: Route.make("/secrets"),
+  /** The members and invitations. */
+  Team: Route.make("/team"),
   /** The hook requests, of one automation when `automation` is set; `delivery` selects one. */
   Deliveries: Route.make("/deliveries", {
     search: { automation: Schema.optional(AutomationId), delivery: Schema.optional(DeliveryId) },
