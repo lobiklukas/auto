@@ -9,7 +9,8 @@ import { Effect, Option, Stdio, Stream } from "effect";
 import { Flag, GlobalFlag } from "effect/cli";
 import type { HookResponse } from "../domain/Delivery.ts";
 import type { LogStream } from "../domain/Run.ts";
-import type { LocalRunResult } from "./localRun.ts";
+import type { LocalRun } from "./localRun.ts";
+import { traceText } from "./traceText.ts";
 
 /** Parsed so that help lists it and the parser accepts it; `jsonOutput` decides. */
 export const JsonFlag = GlobalFlag.Setting("json")({
@@ -107,9 +108,9 @@ export const fields = (entries: ReadonlyArray<readonly [string, string]>): strin
 export const orDash = (value: string | number | null | undefined): string =>
   value === null || value === undefined ? "-" : String(value);
 
-/** The fields `auto run` and `auto dev` print for a local run's result. */
-export const localRunText = (outcome: LocalRunResult): string =>
-  fields([
+/** What `auto run` and `auto dev` print for a local run: its result, after its trace when it has one. */
+export const localRunText = ({ result: outcome, spans }: LocalRun): string => {
+  const result = fields([
     ["run", outcome.runId],
     ["status", outcome.status],
     ["exit code", orDash(outcome.exitCode)],
@@ -119,6 +120,8 @@ export const localRunText = (outcome: LocalRunResult): string =>
       : [["result", JSON.stringify(outcome.result) ?? "null"] as const]),
     ["state", outcome.stateDir],
   ]);
+  return spans.length === 0 ? result : `${traceText(spans)}\n\n${result}`;
+};
 
 /** A hook's or a manual run's answer: the delivery and the run it queued. */
 export const hookResponseText = (response: HookResponse): string =>

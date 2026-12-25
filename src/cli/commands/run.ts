@@ -16,7 +16,7 @@ export const run = Command.make(
   Effect.fn("cli.run")(function* (input) {
     const { event, env, secrets, apiUrl } = yield* resolveLocalRunInput(input);
     const json = yield* jsonOutput;
-    const result = yield* runLocally({
+    const ran = yield* runLocally({
       repo: input.dir,
       autoDir: input.autoDir,
       event,
@@ -29,7 +29,8 @@ export const run = Command.make(
           discard: true,
         }).pipe(Effect.ignore),
     }).pipe(Effect.provide(localSettings({ apiUrl, stateRoot: input.stateRoot })));
-    yield* emit(result, localRunText);
+    const { result } = ran;
+    yield* emit(result, () => localRunText(ran));
     if (result.status !== "succeeded") {
       return yield* runNotSucceeded({ id: result.runId, ...result });
     }

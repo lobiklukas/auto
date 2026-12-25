@@ -29,6 +29,7 @@ import {
   RunListLimit,
   RunStatus,
 } from "../domain/Run.ts";
+import { SpanCursor } from "../domain/Span.ts";
 import { type InvalidInput, type NotFound, failureOf } from "./failures.ts";
 import { findAutomation } from "./lookup.ts";
 
@@ -221,6 +222,23 @@ const runsLogs = defineTool({
   run: (input, client) => client.getRunLogs(input.run, input.after ?? 0),
 });
 
+const runsTrace = defineTool({
+  name: "runs_trace",
+  title: "Get run trace",
+  description:
+    "Read the OpenTelemetry spans a run's workflow recorded, after a sequence number (default 0). " +
+    "Each span has `spanId`, `parentSpanId`, `name`, `startMs`, `durationMs`, `status`, `attributes` " +
+    "(`gen_ai.*` for model and tool calls) and `events`. Read again after the last `seq` while it is " +
+    "below `lastSeq`.",
+  args: Schema.Struct({
+    run: runArg,
+    after: Schema.optionalKey(SpanCursor).annotate({
+      description: "Start after this span sequence number (default 0)",
+    }),
+  }),
+  run: (input, client) => client.getRunSpans(input.run, input.after ?? 0),
+});
+
 const runsCancel = defineTool({
   name: "runs_cancel",
   title: "Cancel run",
@@ -320,6 +338,7 @@ export const tools: ReadonlyArray<McpTool> = [
   runsList,
   runsGet,
   runsLogs,
+  runsTrace,
   runsCancel,
   runsRetry,
   deliveriesList,

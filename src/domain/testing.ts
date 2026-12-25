@@ -4,6 +4,7 @@ import { Automation } from "./Automation.ts";
 import { Delivery } from "./Delivery.ts";
 import { Run, RunLogChunk, type RunStatus } from "./Run.ts";
 import { Secret } from "./Secret.ts";
+import { RunSpan } from "./Span.ts";
 
 export const automationJson = {
   id: "aut_00000000000000000000000000",
@@ -76,6 +77,30 @@ export const testLogChunk = (
     stream,
     text,
     at: "2026-01-01T00:00:00.500Z",
+  });
+
+/** A span named `name` with the id `spanId`, from `startMs` after 2026-01-01T00:00:00Z. */
+export const testSpan = (
+  seq: number,
+  spanId: string,
+  fields: Partial<Omit<typeof RunSpan.Encoded, "seq" | "spanId">> = {},
+): RunSpan =>
+  Schema.decodeUnknownSync(RunSpan)({
+    runId: "run_00000000000000000000000000",
+    seq,
+    attempt: 1,
+    traceId: "trace-1",
+    spanId,
+    parentSpanId: null,
+    name: spanId,
+    kind: "internal",
+    durationMs: 100,
+    status: "unset",
+    statusMessage: null,
+    attributes: {},
+    events: [],
+    ...fields,
+    startMs: Date.UTC(2026, 0, 1) + (fields.startMs ?? 0),
   });
 
 export const testDelivery = (run: Run | null): Delivery =>

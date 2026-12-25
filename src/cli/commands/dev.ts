@@ -42,8 +42,8 @@ export const dev = Command.make(
             Effect.forEach(chunks, writeLogToStderr, { discard: true }).pipe(Effect.ignore),
         }).pipe(Effect.provide(localSettings({ apiUrl, stateRoot }))),
       // Output that cannot be written is dropped, as in `auto run`'s log callback.
-      onResult: (result) =>
-        (json ? writeStdout(`${JSON.stringify(result)}\n`) : emit(result, localRunText)).pipe(
+      onResult: (ran) =>
+        (json ? writeStdout(`${JSON.stringify(ran.result)}\n`) : emit(ran, localRunText)).pipe(
           Effect.ignore,
         ),
       onDefect: (message) =>

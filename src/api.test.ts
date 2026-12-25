@@ -5,7 +5,7 @@ import { AutomationStore } from "./core/stores.ts";
 import { Automation } from "./domain/Automation.ts";
 import { Delivery, HookResponse } from "./domain/Delivery.ts";
 import { ScheduleTickResult } from "./domain/Schedule.ts";
-import { testAutomation } from "./domain/testing.ts";
+import { testAutomation, testSpan } from "./domain/testing.ts";
 import {
   ClaimResponse,
   HeartbeatResponse,
@@ -15,6 +15,7 @@ import {
 import { Notification } from "./domain/Notification.ts";
 import { Run, RunLogPage } from "./domain/Run.ts";
 import { Secret } from "./domain/Secret.ts";
+import { RunSpanPage } from "./domain/Span.ts";
 import { ErrorBody } from "./http/respond.ts";
 import { apiAuthLayer, type Fetch, inProcessApi } from "./http/testing.ts";
 import { apiPaths } from "./routes.ts";
@@ -659,5 +660,53 @@ describe("auto API", () => {
       expect(replayed).toMatchObject({ status: "accepted", body: { n: 2 } });
       expect(replayed.runId).not.toBe(accepted.run?.id);
     }).pipe(Effect.provide(withAuth({ admin: ADMIN }))),
+  );
+
+  it.effect("stores a run's spans for its worker and serves them page by page", () =>
+    Effect.gen(function* () {
+      const fetch = yield* inProcessApi;
+      const automation = yield* expectJson(fetch, "POST", "/api/automations", 201, Automation, {
+        ...admin,
+        body: { name: "traced", repo: "examples/hello-auto" },
+      });
+      yield* send(fetch, "POST", `/hooks/${automation.id}`, { body: {} });
+      const claim = { body: { workerId: "w1", slots: 1 }, ...executor };
+      const { runs } = yield* expectJson(
+        fetch,
+        "POST",
+        "/api/executor/claim",
+        200,
+        ClaimResponse,
+        claim,
+      );
+      const id = runs[0]?.run.id ?? "";
+      const { runId: _runId, seq: _seq, attempt: _attempt, ...span } = testSpan(1, "a");
+      const spans = [span, { ...span, spanId: "b" }];
+      const path = `/api/executor/runs/${id}/spans`;
+      const lease = { workerId: "w1", attempt: 1 };
+
+      yield* expectJson(fetch, "POST", path, 401, ErrorBody, { body: { ...lease, spans } });
+      yield* expectJson(fetch, "POST", path, 400, ErrorBody, {
+        ...executor,
+        body: { ...lease, spans: [{ ...span, durationMs: -1 }] },
+      });
+      yield* expectJson(fetch, "POST", path, 409, ErrorBody, {
+        ...executor,
+        body: { ...lease, attempt: 2, spans },
+      });
+      const stored = yield* send(fetch, "POST", path, { ...executor, body: { ...lease, spans } });
+      expect([stored.status, JSON.parse(stored.text)]).toEqual([200, { lastSeq: 2 }]);
+
+      const read = (query: string) =>
+        expectJson(fetch, "GET", `/api/runs/${id}/spans${query}`, 200, RunSpanPage, admin);
+      expect(yield* read("")).toEqual({
+        spans: spans.map((each, index) => ({ runId: id, seq: index + 1, attempt: 1, ...each })),
+        lastSeq: 2,
+        done: false,
+      });
+      expect((yield* read("?after=1&limit=1")).spans.map((each) => each.spanId)).toEqual(["b"]);
+      yield* expectJson(fetch, "GET", `/api/runs/${id}/spans?limit=501`, 400, ErrorBody, admin);
+      yield* expectJson(fetch, "GET", `/api/runs/${id}/spans`, 401, ErrorBody);
+    }).pipe(Effect.provide(withAuth({ admin: ADMIN, executor: EXECUTOR }))),
   );
 });

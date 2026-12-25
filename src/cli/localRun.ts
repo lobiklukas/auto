@@ -1,7 +1,7 @@
 /**
  * `auto validate` and `auto run` on the executor's own modules: the same
  * `auto.config` loader, workspace, runtime, env contract and `executeRun`, with
- * an `ExecutorClient` that hands the logs and the outcome to the CLI instead
+ * an `ExecutorClient` that hands the logs, the trace and the outcome to the CLI instead
  * of a server.
  */
 import { Clock, Duration, Effect, Layer, Option, Path, Ref } from "effect";
@@ -10,6 +10,7 @@ import { nowIso } from "../core/time.ts";
 import type { Automation, EnvVar } from "../domain/Automation.ts";
 import type { ClaimedRun, LogChunkInput, ResolvedSecret } from "../domain/Executor.ts";
 import type { Run } from "../domain/Run.ts";
+import type { Span } from "../domain/Span.ts";
 import { ExecutorClient, type Outcome } from "../executor/client.ts";
 import { DockerCliLive } from "../executor/docker/cli.ts";
 import { executeRun } from "../executor/execute.ts";
@@ -71,6 +72,9 @@ type LocalRunInput<R> = {
 
 export type LocalRunResult = Outcome & { readonly runId: string; readonly stateDir: string };
 
+/** How a local run ended, and the trace it recorded (secrets masked). */
+export type LocalRun = { readonly result: LocalRunResult; readonly spans: ReadonlyArray<Span> };
+
 const localClaim = Effect.fn("cli.localClaim")(function* <R>(input: LocalRunInput<R>) {
   const now = yield* nowIso;
   const automation: Automation = {
@@ -126,12 +130,15 @@ export const runLocally = Effect.fn("cli.runLocally")(function* <R>(input: Local
   const claimed = yield* localClaim(input);
   const claimedAt = yield* Clock.currentTimeMillis;
   const outcome = yield* Ref.make(Option.none<Outcome>());
+  const spans = yield* Ref.make<ReadonlyArray<Span>>([]);
   const client = ExecutorClient.of({
     claim: () => Effect.succeed([]),
     heartbeat: () =>
       nowIso.pipe(Effect.map((leaseExpiresAt) => ({ cancelRequested: false, leaseExpiresAt }))),
     appendLogs: (_run, chunks) =>
       input.onLogs(chunks).pipe(Effect.provide(logContext), Effect.as({ lastSeq: 0 })),
+    appendSpans: (_run, recorded) =>
+      Ref.update(spans, (all) => [...all, ...recorded]).pipe(Effect.as({ lastSeq: 0 })),
     finish: (_run, finished) =>
       Effect.gen(function* () {
         yield* Ref.set(outcome, Option.some(finished));
@@ -154,5 +161,6 @@ export const runLocally = Effect.fn("cli.runLocally")(function* <R>(input: Local
     runId: claimed.run.id,
     stateDir: runStateDir(path, settings.stateRoot, claimed.run.id),
   };
-  return result;
+  const run: LocalRun = { result, spans: yield* Ref.get(spans) };
+  return run;
 });

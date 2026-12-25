@@ -16,9 +16,10 @@ import { RunMessage } from "./RunModel.ts";
 type H = Html.H<RunMessage>;
 
 /** A black well with a header strip. */
-const wellClass = "overflow-hidden rounded-lg border border-border bg-background";
-const wellHeaderClass = "flex h-10 items-center gap-3 border-b border-border bg-card pr-1.5 pl-3";
-const wellTitleClass = "flex items-center gap-2 text-[13px] font-medium text-foreground";
+export const wellClass = "overflow-hidden rounded-lg border border-border bg-background";
+export const wellHeaderClass =
+  "flex h-10 items-center gap-3 border-b border-border bg-card pr-1.5 pl-3";
+export const wellTitleClass = "flex items-center gap-2 text-[13px] font-medium text-foreground";
 
 type LogLine = {
   readonly key: string;

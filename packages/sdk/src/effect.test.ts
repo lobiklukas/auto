@@ -559,4 +559,82 @@ describe("runWorkflow telemetry", () => {
       }),
     15_000,
   );
+
+  it("records every span in the trace file, with no collector configured", () =>
+    withStateDir(async (stateDir) => {
+      const file = join(stateDir, "traces-2.jsonl");
+      const env = { ...runEnv(stateDir), AUTO_TRACE_FILE: file };
+      const program = Effect.gen(function* () {
+        yield* Effect.log("on the span");
+        return yield* Effect.fail(new Error("boom"));
+      }).pipe(Effect.withSpan("inner"));
+
+      await expect(runWorkflow(program, { env })).rejects.toThrow("boom");
+
+      const recorded = await readFile(file, "utf8");
+      expect(decodeTraces([{ path: "/v1/traces", body: recorded.split("\n")[0] ?? "" }])).toEqual([
+        expect.objectContaining({ name: "inner" }),
+      ]);
+      expect(recorded).toContain("on the span");
+      expect(recorded).toContain(`"name":"auto.workflow ${AUTOMATION_NAME}"`);
+      expect(recorded.trimEnd().split("\n")).toHaveLength(2);
+    }));
+
+  it("records the same span ids for the collector and the trace file", () =>
+    withStateDir(async (stateDir) => {
+      const collector = await startCollector();
+      const file = join(stateDir, "traces-2.jsonl");
+      try {
+        const env = {
+          ...runEnv(stateDir),
+          AUTO_TRACE_FILE: file,
+          OTEL_EXPORTER_OTLP_ENDPOINT: collector.endpoint,
+          OTEL_TRACES_EXPORTER: "otlp",
+        };
+        const program = Effect.void.pipe(
+          Effect.withSpan("child", { attributes: { answer: 42 } }),
+          Effect.withSpan("parent"),
+        );
+        await runWorkflow(program, { env });
+
+        const idsIn = (text: string) =>
+          [...text.matchAll(/"traceId":"(\w+)","spanId":"(\w+)"(?:,"parentSpanId":"(\w+)")?/g)]
+            .map(([, ...ids]) => ids.join(" "))
+            .sort();
+        const recorded = await readFile(file, "utf8");
+        const exported = collector.posts.map((post) => post.body).join("\n");
+        expect(idsIn(recorded)).toHaveLength(3);
+        expect(idsIn(recorded)).toEqual(idsIn(exported));
+        expect(recorded).toContain('"key":"answer"');
+        expect(exported).toContain('"key":"answer"');
+      } finally {
+        await collector.close();
+      }
+    }));
+
+  it("records the trace when the OTEL_* settings are malformed, and none when telemetry is off", () =>
+    withStateDir(async (stateDir) => {
+      const file = join(stateDir, "traces-2.jsonl");
+      const env = { ...runEnv(stateDir), AUTO_TRACE_FILE: file };
+
+      await runWorkflow(Effect.succeed("done"), { env, openTelemetry: false });
+      expect(await fileExists(file)).toBe(false);
+
+      await runWorkflow(Effect.succeed("done"), {
+        env: {
+          ...env,
+          OTEL_EXPORTER_OTLP_ENDPOINT: "http://127.0.0.1:9",
+          OTEL_TRACES_EXPORTER: "otlp",
+          OTEL_EXPORTER_OTLP_TIMEOUT: "5s",
+          OTEL_RESOURCE_ATTRIBUTES: "%zz",
+        },
+      });
+      expect(await readFile(file, "utf8")).toContain("auto.workflow");
+    }));
+
+  it("runs the workflow when the trace file cannot be written", () =>
+    withStateDir(async (stateDir) => {
+      const env = { ...runEnv(stateDir), AUTO_TRACE_FILE: join(stateDir, "missing", "t.jsonl") };
+      expect(await runWorkflow(Effect.succeed("done"), { env })).toBe("done");
+    }));
 });

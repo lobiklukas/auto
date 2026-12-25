@@ -5,6 +5,7 @@ export { Runtime } from "./runtime.ts";
 export { RunContextError, RunEnv, runContext, WorkflowContext, type RunContext } from "./run.ts";
 export { StepError, StepName, step, stepEffect, type StepOptions } from "./steps.ts";
 export { runWorkflow, type WorkflowOptions } from "./effect.ts";
+export { trace, type SpanAttributes, type TraceOptions, type TraceSpan } from "./trace.ts";
 
 export const DEFAULT_TIMEOUT = "60s";
 export const MAX_TIMEOUT_MS = 12 * 60 * 60 * 1000;

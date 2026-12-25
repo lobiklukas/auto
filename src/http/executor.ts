@@ -10,6 +10,8 @@ import {
   HeartbeatResponse,
   LogsRequest,
   LogsResponse,
+  SpansRequest,
+  SpansResponse,
 } from "../domain/Executor.ts";
 import { RunId } from "../domain/Ids.ts";
 import { Run } from "../domain/Run.ts";
@@ -51,6 +53,17 @@ const logs = executorRoute(
   }),
 );
 
+const spans = executorRoute(
+  "POST",
+  PATTERNS.executorSpans,
+  Effect.gen(function* () {
+    const { pathParams, body } = yield* HttpRouter.schemaJson(RunRequest(SpansRequest));
+    const queue = yield* RunQueue;
+    const { spans: recorded, ...lease } = body;
+    return yield* json(SpansResponse, yield* queue.appendSpans(pathParams.id, lease, recorded));
+  }),
+);
+
 const finish = executorRoute(
   "POST",
   PATTERNS.executorFinish,
@@ -61,4 +74,4 @@ const finish = executorRoute(
   }),
 );
 
-export const executorRoutes = Layer.mergeAll(claim, heartbeat, logs, finish);
+export const executorRoutes = Layer.mergeAll(claim, heartbeat, logs, spans, finish);

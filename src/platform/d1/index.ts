@@ -5,6 +5,7 @@ import {
   DeliveryStore,
   NotificationStore,
   RunLogStore,
+  RunSpanStore,
   RunStore,
   ScheduleStore,
   SecretStore,
@@ -14,6 +15,7 @@ import { makeD1AutomationStore } from "./automations.ts";
 import { makeD1DeliveryStore } from "./deliveries.ts";
 import { makeD1NotificationStore } from "./notifications.ts";
 import { makeD1RunLogStore } from "./runLogs.ts";
+import { makeD1RunSpanStore } from "./runSpans.ts";
 import { makeD1RunStore } from "./runs.ts";
 import type { D1Client } from "./query.ts";
 import { makeD1ScheduleStore } from "./schedule.ts";
@@ -25,6 +27,7 @@ export const d1Stores = (raw: D1Client): Layer.Layer<Stores> =>
     Layer.succeed(SecretStore, makeD1SecretStore(raw)),
     Layer.succeed(RunStore, makeD1RunStore(raw)),
     Layer.succeed(RunLogStore, makeD1RunLogStore(raw)),
+    Layer.succeed(RunSpanStore, makeD1RunSpanStore(raw)),
     Layer.succeed(DeliveryStore, makeD1DeliveryStore(raw)),
     Layer.succeed(NotificationStore, makeD1NotificationStore(raw)),
     Layer.succeed(ScheduleStore, makeD1ScheduleStore(raw)),

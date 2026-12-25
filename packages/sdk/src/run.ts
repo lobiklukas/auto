@@ -22,7 +22,8 @@ export const RunEnv = Schema.Struct({
   AUTO_RUNTIME: Runtime,
   AUTO_STATE_DIR: NonEmpty,
   AUTO_PORT_BASE: PositiveIntFromString,
-  AUTO_URL: NonEmpty,
+  /** Empty when `auto run` has no server configured. */
+  AUTO_URL: Schema.String,
   AUTO_EVENT: Schema.String,
 });
 export type RunEnv = typeof RunEnv.Type;
@@ -45,7 +46,7 @@ export type RunContext<Event = unknown> = {
   readonly stateDir: string;
   /** The first of 100 ports no other run on the worker uses. */
   readonly portBase: number;
-  /** The auto server's base URL. */
+  /** The auto server's base URL; "" for a local `auto run` without one. */
   readonly apiUrl: string;
   /** The trigger's event (`AUTO_EVENT`), decoded with the given schema. */
   readonly event: Event;

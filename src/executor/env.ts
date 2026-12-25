@@ -11,6 +11,7 @@ export type WorkflowEnvInput = {
   readonly autoDir: string;
   readonly runtime: Runtime;
   readonly stateDir: string;
+  readonly traceFile: string;
   readonly portBase: number;
   readonly apiUrl: string;
 };
@@ -33,6 +34,7 @@ export const workflowEnv = (input: WorkflowEnvInput): Record<string, string> => 
     AUTO_RUNTIME: input.runtime,
     AUTO_ATTEMPT: String(run.attempt),
     AUTO_STATE_DIR: input.stateDir,
+    AUTO_TRACE_FILE: input.traceFile,
     AUTO_PORT_BASE: String(input.portBase),
     AUTO_URL: input.apiUrl,
   };

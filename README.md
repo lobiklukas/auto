@@ -37,6 +37,7 @@ environment, along with the operator-defined env variables (e.g. `GREETING`), it
 | `AUTO_STATE_DIR`                             | A directory kept across the attempts of one run (durable state)       |
 | `AUTO_PORT_BASE`                             | The first of 100 ports no other run on the same worker uses           |
 | `AUTO_URL`                                   | The server's base URL                                                 |
+| `AUTO_TRACE_FILE`                            | Where to append OpenTelemetry spans (see [Traces](#traces))           |
 
 It reports by printing to stdout/stderr and exiting 0 or non-zero. To report a structured result, write any
 JSON value (at most 32 KiB) to `$AUTO_STATE_DIR/result.json`; the executor reads it when the attempt ends
@@ -120,7 +121,10 @@ promise rejects with the error, so a top-level `await runWorkflow(program)` exit
 is not JSON-serialisable (or does not match `resultSchema`) rejects with `StepError` and writes no
 `result.json`.
 
-#### OpenTelemetry
+#### Sending telemetry to a collector
+
+auto shows a run's trace without any of this (see [Traces](#traces)). To send it elsewhere too, along with
+metrics and logs, use Effect's OpenTelemetry export:
 
 Effect 4 ships OpenTelemetry export: when the standard `OTEL_*` variables are set, `runWorkflow` sends
 Effect's traces, metrics and logs straight to an OTLP/HTTP collector, and flushes them before the
@@ -154,11 +158,60 @@ A local collector:
 docker run --rm -p 4318:4318 -p 16686:16686 jaegertracing/all-in-one
 ```
 
-Then open the Jaeger UI at http://localhost:16686 (or send to Grafana Tempo). `auto` does not store OTLP
-telemetry itself yet: visualise it in your collector.
+Then open the Jaeger UI at http://localhost:16686. The spans have the same ids there and in auto. Other places
+that take OTLP/HTTP:
+
+- [motel](https://github.com/kitlangton/motel), a local viewer (`bunx @kitlangton/motel`):
+  `OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:27686`.
+- [Sentry](https://docs.sentry.io/concepts/otlp/direct/traces/): `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` set to the
+  project's OTLP traces URL, and a secret bound as `OTEL_EXPORTER_OTLP_TRACES_HEADERS` with
+  `x-sentry-auth=sentry sentry_key=<public key>`.
+
+`auto` stores spans only, not metrics or OTLP logs.
 
 OTLP export goes directly from the workflow process to the collector and bypasses the worker's secret
 masking of logs and results: do not log or emit secrets.
+
+### Traces
+
+Every run page shows the OpenTelemetry spans the workflow recorded as a waterfall: what ran inside what, for
+how long, and what failed. `auto runs trace <id>` prints the same tree, and `auto run` prints it after a
+local run, with no server. Nothing has to be configured:
+
+- **Effect:** `runWorkflow()` records every span of the program: `Effect.withSpan`, `Effect.fn`,
+  `stepEffect`, and Effect's own modules such as `effect/ai`. `Effect.log` lines appear as events on their span.
+- **Plain Node or Bun:** wrap work in `trace()`. A nested call is a child span, and a throw is the span's error.
+  `step()` is traced too.
+
+  ```ts
+  import { trace } from "@auto/sdk";
+
+  const files = await trace("list files", { attributes: { dir: "docs" } }, async (span) => {
+    const files = await readdir("docs");
+    span.setAttributes({ count: files.length });
+    return files;
+  });
+  ```
+
+- **Any other language:** append OTLP/JSON to the file `AUTO_TRACE_FILE` names, one
+  `{"resourceSpans":[…]}` object per line (the
+  [OpenTelemetry file exporter](https://opentelemetry.io/docs/specs/otel/protocol/file-exporter/) format).
+
+Spans with OpenTelemetry's `gen_ai.*` attributes are shown as what an agent did: `gen_ai.operation.name` `invoke_agent`,
+`chat` or `execute_tool`, with the model, its tokens, and messages and tool input/output as readable text.
+
+`examples/agent-auto` is an agent that calls several tools, written with Effect (`.auto`) and without
+(`.auto-node`). Its model is scripted, so it needs no API key:
+
+```sh
+auto run examples/agent-auto                          # the trace in the terminal
+auto run examples/agent-auto --auto-dir .auto-node
+mise run trace:demo                                   # both on a throwaway server, with links to their pages
+```
+
+The worker masks secret values in a trace as it does in logs. Prompts and tool results are stored as they are
+otherwise: do not put personal data in span attributes. At most 5 000 spans of an attempt are kept, and long
+values are cut (see [the contract](docs/plans/contract.md)). A trace that is incomplete says so in the run's log.
 
 ### Runtimes
 
@@ -358,6 +411,7 @@ exit code means the same in every command:
 | `notifications list [--automation] [--run] [--limit]`                        | Run notification attempts, newest first (`sent` or `failed` with reason)                                  |
 | `runs list [--automation] [--status] [--limit]\|get\|cancel\|retry <id>`     |                                                                                                           |
 | `runs logs <id> [-f] [--after <seq>]` / `runs wait <id>`                     | Follow logs until the run ends / wait and exit with its outcome                                           |
+| `runs trace <id>`                                                            | Print the spans the workflow recorded, as a tree                                                          |
 | `mcp`                                                                        | Serves the API as an MCP server over stdio (for coding agents)                                            |
 
 `login --token -` reads the admin token from stdin, which keeps it out of shell history and `ps`; without

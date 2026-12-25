@@ -72,6 +72,7 @@ const TOOL_NAMES = [
   "runs_list",
   "runs_get",
   "runs_logs",
+  "runs_trace",
   "runs_cancel",
   "runs_retry",
   "deliveries_list",

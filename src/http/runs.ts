@@ -1,4 +1,4 @@
-/** Run routes: list, detail, logs, cancel, retry. */
+/** Run routes: list, detail, logs, trace, cancel, retry. */
 import { Effect, Layer, Schema } from "effect";
 import * as HttpRouter from "effect/http/HttpRouter";
 import { Runs } from "../core/runs.ts";
@@ -11,6 +11,7 @@ import {
   RunLogPage,
   RunStatus,
 } from "../domain/Run.ts";
+import { RunSpanPage, SpanCursor, SpanPageLimit } from "../domain/Span.ts";
 import { PATTERNS } from "../routes.ts";
 import { adminRoute } from "./auth.ts";
 import { json } from "./respond.ts";
@@ -28,6 +29,12 @@ const LogsQuery = Schema.Struct({
   id: RunId,
   after: Schema.optional(Schema.NumberFromString.pipe(Schema.decodeTo(LogCursor))),
   limit: Schema.optional(Schema.NumberFromString.pipe(Schema.decodeTo(LogPageLimit))),
+});
+
+const SpansQuery = Schema.Struct({
+  id: RunId,
+  after: Schema.optional(Schema.NumberFromString.pipe(Schema.decodeTo(SpanCursor))),
+  limit: Schema.optional(Schema.NumberFromString.pipe(Schema.decodeTo(SpanPageLimit))),
 });
 
 const list = adminRoute(
@@ -60,6 +67,16 @@ const logs = adminRoute(
   }),
 );
 
+const spans = adminRoute(
+  "GET",
+  PATTERNS.runSpans,
+  Effect.gen(function* () {
+    const { id, after, limit } = yield* HttpRouter.schemaParams(SpansQuery);
+    const runs = yield* Runs;
+    return yield* json(RunSpanPage, yield* runs.spans(id, { after, limit }));
+  }),
+);
+
 const cancel = adminRoute(
   "POST",
   PATTERNS.runCancel,
@@ -80,4 +97,4 @@ const retry = adminRoute(
   }),
 );
 
-export const runRoutes = Layer.mergeAll(list, get, logs, cancel, retry);
+export const runRoutes = Layer.mergeAll(list, get, logs, spans, cancel, retry);

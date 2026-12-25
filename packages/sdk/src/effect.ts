@@ -1,8 +1,9 @@
 /**
  * The Effect runner of `@auto/sdk`: `runWorkflow()` runs an Effect program with
  * the run context as the `WorkflowContext` service, an `HttpClient` over
- * `fetch`, an `auto.workflow` root span and Effect's traces, metrics and logs
- * exported over OTLP when the standard `OTEL_*` variables ask for it.
+ * `fetch`, an `auto.workflow` root span, its spans in the run's trace, and Effect's
+ * traces, metrics and logs exported over OTLP when the standard `OTEL_*`
+ * variables ask for it.
  */
 import { Cause, ConfigProvider, Effect, Exit, Layer, Schema, Scope } from "effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -18,6 +19,7 @@ import {
   type StepError,
 } from "./journal.ts";
 import { runContext, WorkflowContext, type RunContext } from "./run.ts";
+import { traceFileLayer, traceFileOf } from "./traceFile.ts";
 
 export { WorkflowContext } from "./run.ts";
 
@@ -27,7 +29,10 @@ export type WorkflowOptions<A = unknown> = {
    * program's `ConfigProvider` (the process env by default).
    */
   readonly env?: Readonly<Record<string, string | undefined>>;
-  /** Export Effect's telemetry over OTLP when `OTEL_*` configures it; default `true`. */
+  /**
+   * Record the spans in the run's trace (`AUTO_TRACE_FILE`), and export Effect's
+   * telemetry over OTLP when `OTEL_*` configures a collector; default `true`.
+   */
   readonly openTelemetry?: boolean;
   /**
    * The OTLP `service.name`; defaults to `OTEL_SERVICE_NAME`, then
@@ -96,8 +101,9 @@ const withTelemetryFallback = <Services>(
  * Runs an Effect workflow as the workflow's main program: decodes the run
  * context (rejecting with `RunContextError` when the `AUTO_*` variables are
  * missing or malformed), provides `WorkflowContext` and `HttpClient`, wraps the
- * program in an `auto.workflow` root span, exports traces/metrics/logs over
- * OTLP when `OTEL_*` configures a collector, flushes the exporters (bounded,
+ * program in an `auto.workflow` root span, records every span in the run's trace
+ * (`AUTO_TRACE_FILE`, shown by auto), exports traces/metrics/logs over OTLP
+ * when `OTEL_*` configures a collector, flushes the exporters (bounded,
  * 3 s) before settling and writes the returned value to
  * `$AUTO_STATE_DIR/result.json` unless it is `undefined`. A failure is logged,
  * flushed and rejects the promise.
@@ -129,7 +135,8 @@ export async function runWorkflow<A, E>(
     FetchHttpClient.layer,
     ConfigProvider.layer(ConfigProvider.fromEnvRecord({ ...env })),
   );
-  const telemetry =
+  const traceFile = options?.openTelemetry === false ? undefined : traceFileOf(env);
+  const collector =
     options?.openTelemetry === false
       ? Layer.mergeAll(dependencies, OtlpExporter.layerFlusher)
       : withTelemetryFallback(
@@ -139,6 +146,10 @@ export async function runWorkflow<A, E>(
           ),
           Layer.mergeAll(dependencies, OtlpExporter.layerFlusher),
         );
+  const telemetry =
+    traceFile === undefined
+      ? collector
+      : Layer.provideMerge(traceFileLayer(traceFile, { serviceName, attributes }), collector);
   const layer = Layer.mergeAll(Layer.succeed(WorkflowContext, context), telemetry);
 
   const flush = Effect.gen(function* () {

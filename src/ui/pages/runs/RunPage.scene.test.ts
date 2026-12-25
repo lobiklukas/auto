@@ -7,7 +7,7 @@ import { toast, ToastProvider } from "@/components/ui/sonner";
 import { AutoClientError } from "../../../client/AutoClient.ts";
 import { DeliveryId } from "../../../domain/Ids.ts";
 import type { Run } from "../../../domain/Run.ts";
-import { testAutomation, testLogChunk, testRun } from "../../../domain/testing.ts";
+import { testAutomation, testLogChunk, testRun, testSpan } from "../../../domain/testing.ts";
 import { AppRoute } from "../../routes.ts";
 import type { FollowedRun } from "../../runs/FollowRun.ts";
 import { CancelRun, CopyText, RetryRun } from "./commands.ts";
@@ -16,11 +16,12 @@ import { RunMessage } from "./RunModel.ts";
 
 const automation = testAutomation();
 
-const followed = (run: Run, logs: FollowedRun["logs"] = [], done = true): FollowedRun => ({
-  run,
-  logs,
-  done,
-});
+const followed = (
+  run: Run,
+  logs: FollowedRun["logs"] = [],
+  done = true,
+  spans: FollowedRun["spans"] = [],
+): FollowedRun => ({ run, logs, spans, done });
 
 /** A scene of `run`'s page past the automations' load. */
 const sceneOf = (run: Run) =>
@@ -188,6 +189,63 @@ describe("RunPage", () => {
         .click(HtmlLocator.role("button", { name: "Wrap lines" }))
         .expect(HtmlLocator.role("button", { name: "Wrap lines" }))
         .toHaveAttribute("aria-pressed", "false");
+    }),
+  );
+
+  it.effect("shows the trace, and one span's details at a time", () =>
+    Effect.gen(function* () {
+      const run = testRun({ status: "succeeded" });
+      const s = yield* sceneOf(run);
+      const model = testSpan(1, "model", {
+        parentSpanId: "agent",
+        name: "chat gpt",
+        startMs: 10,
+        attributes: {
+          "gen_ai.operation.name": "chat",
+          "gen_ai.request.model": "gpt",
+          "gen_ai.usage.input_tokens": 1200,
+          "gen_ai.usage.output_tokens": 30,
+          "gen_ai.output.messages": JSON.stringify([
+            {
+              role: "assistant",
+              parts: [
+                { type: "text", content: "Let me look." },
+                { type: "tool_call", name: "read", arguments: { file: "a.md" } },
+              ],
+            },
+          ]),
+        },
+      });
+      const tool = testSpan(2, "tool", {
+        parentSpanId: "agent",
+        name: "execute_tool read",
+        startMs: 60,
+        durationMs: 5,
+        status: "error",
+        statusMessage: "no such file",
+        attributes: { "gen_ai.tool.name": "read", "gen_ai.tool.call.arguments": '{"file":"a.md"}' },
+      });
+      s.loaded("run", followed(run))
+        .expect(HtmlLocator.role("heading", { name: "Trace" }))
+        .toBeAbsent()
+        .loaded("run", followed(run, [], true, [model, tool, testSpan(3, "agent")]))
+        .expect(HtmlLocator.role("heading", { name: "Trace" }))
+        .toExist()
+        .expect(Locator.text("3 spans · 1 model call · 1 tool call · 1,200 tokens in, 30 out"))
+        .toExist()
+        .click(HtmlLocator.role("button", { name: /chat gpt/ }))
+        .expect(HtmlLocator.role("button", { name: /chat gpt/ }))
+        .toHaveAttribute("aria-expanded", "true")
+        .expect(HtmlLocator.role("group", { name: "Details of chat gpt" }))
+        .toHaveText(/assistant:\s+Let me look\.\s+→ read\(\{"file":"a\.md"\}\)/)
+        .click(HtmlLocator.role("button", { name: /execute_tool read/ }))
+        .expect(HtmlLocator.role("group", { name: "Details of chat gpt" }))
+        .toBeAbsent()
+        .expect(HtmlLocator.role("group", { name: "Details of execute_tool read" }))
+        .toHaveText(/no such file/)
+        .click(HtmlLocator.role("button", { name: /execute_tool read/ }))
+        .expect(HtmlLocator.role("group", { name: "Details of execute_tool read" }))
+        .toBeAbsent();
     }),
   );
 

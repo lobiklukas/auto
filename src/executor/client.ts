@@ -1,4 +1,4 @@
-/** The executor protocol over HTTP: claim, heartbeat, logs, finish. */
+/** The executor protocol over HTTP: claim, heartbeat, logs, spans, finish. */
 import { Context, Duration, Effect, flow, Layer, Option, Schema, SchemaIssue } from "effect";
 import type * as HttpBody from "effect/http/HttpBody";
 import * as HttpClient from "effect/http/HttpClient";
@@ -14,9 +14,12 @@ import {
   type LogChunkInput,
   LogsRequest,
   LogsResponse,
+  SpansRequest,
+  SpansResponse,
 } from "../domain/Executor.ts";
 import type { RunId } from "../domain/Ids.ts";
 import { LeaseLost, Run } from "../domain/Run.ts";
+import type { Span } from "../domain/Span.ts";
 import { apiPaths } from "../routes.ts";
 import { ExecutorSettings, WorkerSettings } from "./settings.ts";
 
@@ -47,6 +50,10 @@ export type ExecutorClientShape = {
     run: RunAttempt,
     chunks: ReadonlyArray<LogChunkInput>,
   ) => Effect.Effect<LogsResponse, LeaseLost | ExecutorClientError>;
+  readonly appendSpans: (
+    run: RunAttempt,
+    spans: ReadonlyArray<Span>,
+  ) => Effect.Effect<SpansResponse, LeaseLost | ExecutorClientError>;
   readonly finish: (
     run: RunAttempt,
     outcome: Outcome,
@@ -180,6 +187,18 @@ export const ExecutorClientLive: Layer.Layer<
       );
     });
 
+    const appendSpans = Effect.fn("ExecutorClient.appendSpans")(function* (
+      run: RunAttempt,
+      spans: ReadonlyArray<Span>,
+    ) {
+      return yield* post(
+        apiPaths.executorSpans(run.id),
+        HttpClientRequest.schemaBodyJson(SpansRequest)({ workerId, attempt: run.attempt, spans }),
+        SpansResponse,
+        lost(run),
+      );
+    });
+
     const finish = Effect.fn("ExecutorClient.finish")(function* (
       run: RunAttempt,
       outcome: Outcome,
@@ -196,6 +215,6 @@ export const ExecutorClientLive: Layer.Layer<
       );
     });
 
-    return ExecutorClient.of({ claim, heartbeat, appendLogs, finish });
+    return ExecutorClient.of({ claim, heartbeat, appendLogs, appendSpans, finish });
   }),
 );

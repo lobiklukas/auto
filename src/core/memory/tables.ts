@@ -2,10 +2,11 @@ import { Context, Layer, Ref } from "effect";
 import type { Automation } from "../../domain/Automation.ts";
 import type { Notification } from "../../domain/Notification.ts";
 import type { Run, RunLogChunk } from "../../domain/Run.ts";
+import type { RunSpan } from "../../domain/Span.ts";
 import type { LeaseInput, LogChunkRecord } from "../stores.ts";
 
 /**
- * The rows the memory automation, run and log stores share, in one Ref, so an
+ * The rows the memory automation, run, log and span stores share, in one Ref, so an
  * operation that spans them (delete an automation and cancel its queued runs,
  * claim runs with their automations, append logs for the lease holder) is one
  * `Ref.modify`, as atomic as the D1 batch it mirrors.
@@ -14,6 +15,7 @@ export type Tables = {
   readonly automations: ReadonlyMap<string, Automation>;
   readonly runs: ReadonlyMap<string, Run>;
   readonly logs: ReadonlyMap<string, ReadonlyArray<RunLogChunk>>;
+  readonly spans: ReadonlyMap<string, ReadonlyArray<RunSpan>>;
   readonly notifications: ReadonlyMap<string, Notification>;
   /** The latest claimed schedule slot per automation id (ISO UTC). */
   readonly schedule: ReadonlyMap<string, string>;
@@ -29,6 +31,7 @@ export class MemoryTables extends Context.Service<MemoryTables, Ref.Ref<Tables>>
       automations: new Map(),
       runs: new Map(),
       logs: new Map(),
+      spans: new Map(),
       notifications: new Map(),
       schedule: new Map(),
     }),

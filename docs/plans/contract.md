@@ -252,6 +252,38 @@ RunLogChunk = { runId, seq: number (1..), stream: "stdout" | "stderr" | "system"
 `system` chunks are the executor's own lines (checkout, image, setup, config errors, attempt restarts). A terminal reason the
 server decides (a claimed run that cannot start, an expired lease) goes in the run's `error` only, never in its logs.
 
+## Trace (`src/domain/Span.ts`)
+
+The OpenTelemetry spans a run's workflow recorded, shown on the run page and by `auto runs trace`.
+
+```ts
+RunSpan = { runId, seq: number (1..), attempt: number,
+            traceId, spanId, parentSpanId: string | null,
+            name, kind: "internal" | "server" | "client" | "producer" | "consumer",
+            startMs: number,                  // Unix time in milliseconds, with a fraction (microseconds)
+            durationMs: number,
+            status: "unset" | "ok" | "error", statusMessage: string | null,
+            attributes: Record<string, unknown>,
+            events: { name, timeMs: number, attributes }[] }
+```
+
+A workflow records a trace by appending OTLP/JSON to the file `AUTO_TRACE_FILE` names (`$AUTO_STATE_DIR/traces-<attempt>.jsonl`):
+one `TracesData` / `ExportTraceServiceRequest` object (`{ resourceSpans }`) per line, the OpenTelemetry file exporter's
+format, so any language can write it. `@auto/sdk` does it for `runWorkflow` and `trace()`. The file needs no network and
+no token, so it works in every container.
+
+- The worker follows the file while the attempt runs, decodes the lines, masks secret values (names, attribute keys and
+  values, events, status messages) and ships the spans under the run's lease, the last ones before `finish`. Only ended
+  spans are written, so a parent arrives after its children; readers show a span whose parent is unknown as a root.
+- It only reads a regular, non-symlink file. A line that is not OTLP/JSON is skipped; a line over 4 MiB ends the
+  attempt's trace; at most 5 000 spans of an attempt are shipped. Each says so once in a `system` log line.
+- A string is cut at 8 192 chars; a span still over 32 KiB of JSON loses its attributes and events and gets
+  `auto.truncated: true`. Resource, scope and links are not stored.
+- Shipping is at-least-once and a span is stored once per `(run, traceId, spanId)`: the first write wins.
+- A tracing problem never fails a run. The trace file itself is not masked; it is pruned with the state dir.
+
+Stored as `run_spans(run_id, seq, attempt, trace_id, span_id, span)` (migration `0006_run_spans.sql`), `span` the rest as JSON.
+
 ### Lifecycle
 
 ```text
@@ -284,11 +316,12 @@ cancelled            │                              └▶ cancelled if cancel
 POST /api/executor/claim                 { workerId, slots: number }                              → { runs: ClaimedRun[] }
 POST /api/executor/runs/:id/heartbeat    { workerId, attempt }                                    → { cancelRequested, leaseExpiresAt }
 POST /api/executor/runs/:id/logs         { workerId, attempt, chunks: { stream, text }[] }        → { lastSeq }
+POST /api/executor/runs/:id/spans        { workerId, attempt, spans: Span[] }                     → { lastSeq }   (at most 100 spans)
 POST /api/executor/runs/:id/finish       { workerId, attempt, status: "succeeded"|"failed"|"cancelled", exitCode, error, result } → Run
                                          // result is optional on the wire: an older worker that omits it decodes to null
 ```
 
-A lease is the run's claim: `(workerId, attempt)`. Heartbeat, logs and finish act only while the run is `running` under
+A lease is the run's claim: `(workerId, attempt)`. Heartbeat, logs, spans and finish act only while the run is `running` under
 that exact lease, else they answer `409 LeaseLost`. So a worker that lost a lease and re-claimed the same run (a new
 attempt) cannot keep the old attempt's process alive, write into its logs or finish it. The worker also fences itself:
 when no heartbeat sent within the last `leaseMs` was answered (the server unreachable), it stops the process without
@@ -296,7 +329,7 @@ reporting, since the server may already have given the run to another attempt. T
 from when it was sent.
 
 A log chunk's `text` is at most 16 384 chars (`400 InvalidRequest` otherwise); a worker splits longer output. A worker
-drops a log batch the server refuses with a `4xx` other than `409`, and retries a finish only on no answer or a `5xx`.
+drops a log or span batch the server refuses with a `4xx` other than `409`, and retries a finish only on no answer or a `5xx`.
 
 ```ts
 ClaimedRun = {
@@ -314,7 +347,8 @@ self-hosted mode, on a timer every half lease. A worker masks every secret value
 The worker sets this env for the workflow process (in addition to the plain env and the secret bindings):
 `AUTO_EVENT`, `AUTO_RUN_ID`, `AUTO_AUTOMATION_ID`, `AUTO_AUTOMATION_NAME`, `AUTO_WORKDIR`, `AUTO_AUTO_DIR`,
 `AUTO_RUNTIME`, `AUTO_ATTEMPT`, `AUTO_STATE_DIR` (persistent per run across attempts), `AUTO_PORT_BASE` (a block of
-100 ports unique among the worker's running runs), `AUTO_URL` (the server's base URL).
+100 ports unique among the worker's running runs), `AUTO_URL` (the server's base URL), `AUTO_TRACE_FILE` (where the
+workflow appends its spans, see Trace).
 
 A workflow reports a structured result by writing any JSON value to `$AUTO_STATE_DIR/result.json` (at most
 32 KiB). The worker reads it when the attempt ends (a failed, timed-out or cancelled run may have one too)
@@ -379,6 +413,7 @@ DELETE /api/secrets/:id                                → { ok }   (409 SecretI
 GET    /api/runs?automationId=&status=&limit=          → Run[]   (newest first, limit 1..500, default 50)
 GET    /api/runs/:id                                   → Run
 GET    /api/runs/:id/logs?after=<seq>&limit=           → { chunks: RunLogChunk[], lastSeq, done: boolean }  (after ≥ 0, limit 1..2000, default 500)
+GET    /api/runs/:id/spans?after=<seq>&limit=          → { spans: RunSpan[], lastSeq, done: boolean }  (after ≥ 0, limit 1..500, default 200)
 POST   /api/runs/:id/cancel                            → Run
 POST   /api/runs/:id/retry                             → 201 Run   (a new run with the same event, dedupe skipped)
 
@@ -423,14 +458,14 @@ decode (including a field rule or a limit out of range) is `400` with code `Inva
 
 ## Core services (portable: `src/core/`)
 
-- `Automations`, `Secrets`, `Runs`, `Deliveries`, `RunQueue` (claim/heartbeat/logs/finish/expire), `Notifier` (POST
+- `Automations`, `Secrets`, `Runs`, `Deliveries`, `RunQueue` (claim/heartbeat/logs/spans/finish/expire), `Notifier` (POST
   the run notification on every settled `failed`/`interrupted` run, recording every attempt), `Notifications` (list
   the attempts).
 - `Scheduler` (`src/core/scheduler.ts`): `tick(now?)` claims due schedule slots and records their
   deliveries/runs, and `runScheduleTicker` repeats it every 15 seconds (the Bun server forks it; the Cloudflare
   Worker wires it to a `* * * * *` Cron Trigger).
 - Stores: `AutomationStore`, `SecretStore`, `RunStore` (+ `claim` and `expireLeases` as store operations, because they
-  must be atomic), `RunLogStore`, `DeliveryStore`, `NotificationStore`, `ScheduleStore` (+ `claimSlot` as one atomic
+  must be atomic), `RunLogStore`, `RunSpanStore`, `DeliveryStore`, `NotificationStore`, `ScheduleStore` (+ `claimSlot` as one atomic
   compare-and-advance statement over `schedule_state`). Memory adapters for tests; one SQL adapter in
   `src/platform/d1/` over D1 (Workers) or a SQLite file through `node:sqlite` (self-hosted Bun).
 - `SecretCipher` (encrypt/decrypt) and `Background` (run an effect after the response: `waitUntil` on Workers, a fiber
@@ -491,6 +526,16 @@ encodes it to JSON and decodes it back; plain JSON otherwise; a non-JSON or sche
 error. `env` replaces the process env for the run context, the `OTEL_*` configuration and the program's
 `ConfigProvider` without mutating `process.env`.
 
+`runWorkflow` also appends every ended, sampled span to `AUTO_TRACE_FILE` when it is set (see Trace), with or without a
+collector; the write is synchronous, so a crash or `process.exit` loses only spans that had not ended. With a
+collector configured both get the same span ids. `openTelemetry: false` turns both off.
+
+`trace(name, options?, fn)` is the same for a plain Node or Bun workflow: it runs `fn(span)` inside a span that is a
+child of the enclosing `trace()` or `step()` (followed through `await` with `AsyncLocalStorage`), returns its result and
+records a throw as the span's error. `span` has `setAttributes`, `addEvent`, `traceId` and `spanId`; `options` are
+`kind`, `attributes` and `env`. `step()` records an `auto.step.<name>` span as `stepEffect` does. Without
+`AUTO_TRACE_FILE` they only run `fn`. They write to auto only, not to an `OTEL_*` collector.
+
 When the standard `OTEL_*` variables are set (`OTEL_EXPORTER_OTLP_ENDPOINT` and `OTEL_TRACES_EXPORTER=otlp`,
 `OTEL_METRICS_EXPORTER=otlp`, `OTEL_LOGS_EXPORTER=otlp`, plus `OTEL_SERVICE_NAME` and
 `OTEL_EXPORTER_OTLP_HEADERS`), `runWorkflow` exports Effect's traces, metrics and logs over OTLP/HTTP JSON to
@@ -500,8 +545,8 @@ the collector, with resource attributes `service.name` (the `serviceName` option
 flushing the exporters (each flush bounded to 3 s) before settling on success or failure; each signal exports
 only when its own exporter variable includes `otlp`. A malformed `OTEL_*` tuning variable disables OTLP export
 with a warning instead of failing the run. OTLP export leaves the workflow process directly and bypasses the
-worker's log and result secret masking — workflows must not emit secrets. `auto` does not store or serve OTLP
-telemetry.
+worker's log and result secret masking — workflows must not emit secrets to a collector.
+`auto` stores the spans of the trace file, not metrics or OTLP logs.
 
 `stepEffect` has `step()`'s journal, schema, name and state-dir rules (concurrent calls for the same step
 share the first run's outcome, success or failure), resolves its state dir from `options.stateDir`,
