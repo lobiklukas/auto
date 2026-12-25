@@ -42,6 +42,20 @@ export const NotificationId = Schema.String.pipe(
 );
 export type NotificationId = typeof NotificationId.Type;
 
+/** Invitation ids (`inv_`). */
+export const InvitationId = Schema.String.pipe(
+  Schema.check(Schema.isPattern(new RegExp(`^inv_${ID_BODY}$`))),
+  Schema.brand("InvitationId"),
+);
+export type InvitationId = typeof InvitationId.Type;
+
+/** A user's id: opaque, minted by the sign-in library, so not of the shape above. */
+export const UserId = Schema.String.pipe(
+  Schema.check(Schema.isBetweenLength(1, 64)),
+  Schema.brand("UserId"),
+);
+export type UserId = typeof UserId.Type;
+
 /** ISO 8601, UTC (the shape `Date.prototype.toISOString` produces). */
 export const Timestamp = Schema.String.pipe(
   Schema.check(Schema.isPattern(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/)),

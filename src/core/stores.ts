@@ -11,9 +11,11 @@ import type { Delivery, DeliveryStatus, DeliveryStorageError } from "../domain/D
 import {
   type AutomationId,
   type DeliveryId,
+  type InvitationId,
   type RunId,
   SecretId,
   Timestamp,
+  type UserId,
 } from "../domain/Ids.ts";
 import type { Notification, NotificationStorageError } from "../domain/Notification.ts";
 import type { ScheduleState, ScheduleStorageError } from "../domain/Schedule.ts";
@@ -27,6 +29,7 @@ import type {
 } from "../domain/Run.ts";
 import { SecretName, type SecretStorageError } from "../domain/Secret.ts";
 import type { RunSpan, Span } from "../domain/Span.ts";
+import type { Invitation, Member, Role, TeamStorageError } from "../domain/Team.ts";
 
 export type AutomationStoreShape = {
   readonly insert: (automation: Automation) => Effect.Effect<void, AutomationStorageError>;
@@ -305,6 +308,33 @@ export class ScheduleStore extends Context.Service<ScheduleStore, ScheduleStoreS
   "auto/ScheduleStore",
 ) {}
 
+/** The members are the sign-in library's users: it adds them, this store reads and changes them. */
+export type TeamStoreShape = {
+  /** By name. */
+  readonly listMembers: () => Effect.Effect<ReadonlyArray<Member>, TeamStorageError>;
+  readonly getMember: (id: UserId) => Effect.Effect<Member | undefined, TeamStorageError>;
+  readonly findMember: (email: string) => Effect.Effect<Member | undefined, TeamStorageError>;
+  readonly setRole: (id: UserId, role: Role) => Effect.Effect<void, TeamStorageError>;
+  /** With their sessions and linked accounts. */
+  readonly removeMember: (id: UserId) => Effect.Effect<void, TeamStorageError>;
+  /** Those expiring after `now`, newest first. */
+  readonly listInvitations: (
+    now: string,
+  ) => Effect.Effect<ReadonlyArray<Invitation>, TeamStorageError>;
+  readonly getInvitation: (
+    id: InvitationId,
+  ) => Effect.Effect<Invitation | undefined, TeamStorageError>;
+  readonly findInvitation: (
+    email: string,
+    now: string,
+  ) => Effect.Effect<Invitation | undefined, TeamStorageError>;
+  /** Replaces the address's invitation, if it has one. */
+  readonly putInvitation: (invitation: Invitation) => Effect.Effect<void, TeamStorageError>;
+  readonly removeInvitation: (id: InvitationId) => Effect.Effect<void, TeamStorageError>;
+};
+
+export class TeamStore extends Context.Service<TeamStore, TeamStoreShape>()("auto/TeamStore") {}
+
 /** Every store a platform provides. */
 export type Stores =
   | AutomationStore
@@ -314,4 +344,5 @@ export type Stores =
   | RunSpanStore
   | DeliveryStore
   | NotificationStore
-  | ScheduleStore;
+  | ScheduleStore
+  | TeamStore;

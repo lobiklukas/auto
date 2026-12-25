@@ -14,12 +14,31 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { Automation, AutomationInput, AutomationPatch } from "../domain/Automation.ts";
 import { Delivery, type DeliveryStatus, HookResponse, ManualRunInput } from "../domain/Delivery.ts";
-import type { AutomationId, DeliveryId, RunId, SecretId } from "../domain/Ids.ts";
+import type {
+  AutomationId,
+  DeliveryId,
+  InvitationId,
+  RunId,
+  SecretId,
+  UserId,
+} from "../domain/Ids.ts";
 import { Notification } from "../domain/Notification.ts";
 import { Run, RunLogPage, type RunStatus } from "../domain/Run.ts";
 import { Secret, SecretInput, SecretUpdate } from "../domain/Secret.ts";
 import { SessionLogin } from "../domain/Session.ts";
 import { MAX_SPAN_PAGE_LIMIT, type RunSpan, RunSpanPage } from "../domain/Span.ts";
+import {
+  CreatedInvitation,
+  EmailAddress,
+  Invitation,
+  InvitationInput,
+  Member,
+  MemberUpdate,
+  type Role,
+  SignInMethods,
+  SocialProvider,
+  Viewer,
+} from "../domain/Team.ts";
 import { apiPaths, type ListQueryParams } from "../routes.ts";
 
 export class AutoClientError extends Schema.TaggedError<AutoClientError>()("AutoClientError", {
@@ -51,6 +70,25 @@ const SecretList = Schema.Array(Secret);
 const RunList = Schema.Array(Run);
 const DeliveryList = Schema.Array(Delivery);
 const NotificationList = Schema.Array(Notification);
+const MemberList = Schema.Array(Member);
+const InvitationList = Schema.Array(Invitation);
+
+/** Better Auth's bodies for the two sign-ins; it redirects back to `callbackURL`, or with `?error=`. */
+const SocialSignIn = Schema.Struct({
+  provider: SocialProvider,
+  callbackURL: Schema.String,
+  errorCallbackURL: Schema.String,
+  disableRedirect: Schema.Boolean,
+});
+const SocialSignInResponse = Schema.Struct({ url: Schema.String });
+const EmailSignIn = Schema.Struct({
+  email: EmailAddress,
+  callbackURL: Schema.String,
+  errorCallbackURL: Schema.String,
+});
+const EmailSignInResponse = Schema.Struct({ status: Schema.Boolean });
+/** Where a refused sign-in lands: the overview's route takes `?error=`. */
+const SIGN_IN_ERROR_PATH = "/";
 
 /** The list filters with the automation's id and the status typed. */
 export type ListQuery<Status> = ListQueryParams & {
@@ -74,7 +112,29 @@ export type HookPayload = {
 export interface AutoClientService {
   /** Exchanges the admin token for the HttpOnly session cookie (`POST /api/session`). */
   readonly login: (token: Redacted.Redacted<string>) => Effect.Effect<void, AutoClientError>;
-  /** Expires the session cookie. */
+  /** The ways to sign in as a user; none when the server has only the admin token. */
+  readonly signInMethods: () => Effect.Effect<SignInMethods, AutoClientError>;
+  /** The provider's page to send the browser to; it comes back to `returnTo` (a path) signed in. */
+  readonly signInWith: (
+    provider: SocialProvider,
+    returnTo: string,
+  ) => Effect.Effect<string, AutoClientError>;
+  /** Emails a sign-in link that opens `returnTo`, if the address is a member's or an invited one. */
+  readonly emailSignInLink: (
+    email: EmailAddress,
+    returnTo: string,
+  ) => Effect.Effect<void, AutoClientError>;
+  /** Who this client is to the server. */
+  readonly viewer: () => Effect.Effect<Viewer, AutoClientError>;
+  readonly listMembers: () => Effect.Effect<ReadonlyArray<Member>, AutoClientError>;
+  readonly setMemberRole: (id: UserId, role: Role) => Effect.Effect<Member, AutoClientError>;
+  /** Ends their sessions too. */
+  readonly removeMember: (id: UserId) => Effect.Effect<void, AutoClientError>;
+  readonly listInvitations: () => Effect.Effect<ReadonlyArray<Invitation>, AutoClientError>;
+  /** Invites the address, replacing an invitation it already has, and emails it. */
+  readonly invite: (input: InvitationInput) => Effect.Effect<CreatedInvitation, AutoClientError>;
+  readonly revokeInvitation: (id: InvitationId) => Effect.Effect<void, AutoClientError>;
+  /** Ends the user's session and expires the admin token's cookie. */
   readonly logout: () => Effect.Effect<void, AutoClientError>;
   readonly listAutomations: () => Effect.Effect<ReadonlyArray<Automation>, AutoClientError>;
   readonly getAutomation: (id: AutomationId) => Effect.Effect<Automation, AutoClientError>;
@@ -267,6 +327,56 @@ export const makeAutoClient = (options: AutoClientOptions) =>
       ),
       logout: Effect.fn("AutoClient.logout")(() =>
         send(HttpClientRequest.delete(apiPaths.session()), OkResponse).pipe(Effect.asVoid),
+      ),
+      signInMethods: Effect.fn("AutoClient.signInMethods")(() =>
+        send(HttpClientRequest.get(apiPaths.signIn()), SignInMethods),
+      ),
+      signInWith: Effect.fn("AutoClient.signInWith")((provider, returnTo) =>
+        sendBody(
+          HttpClientRequest.post(apiPaths.authSocial()),
+          SocialSignIn,
+          {
+            provider,
+            callbackURL: returnTo,
+            errorCallbackURL: SIGN_IN_ERROR_PATH,
+            disableRedirect: true,
+          },
+          SocialSignInResponse,
+        ).pipe(Effect.map(({ url }) => url)),
+      ),
+      emailSignInLink: Effect.fn("AutoClient.emailSignInLink")((email, returnTo) =>
+        sendBody(
+          HttpClientRequest.post(apiPaths.authMagicLink()),
+          EmailSignIn,
+          { email, callbackURL: returnTo, errorCallbackURL: SIGN_IN_ERROR_PATH },
+          EmailSignInResponse,
+        ).pipe(Effect.asVoid),
+      ),
+      viewer: Effect.fn("AutoClient.viewer")(() =>
+        send(HttpClientRequest.get(apiPaths.session()), Viewer),
+      ),
+      listMembers: Effect.fn("AutoClient.listMembers")(() =>
+        send(HttpClientRequest.get(apiPaths.members()), MemberList),
+      ),
+      setMemberRole: Effect.fn("AutoClient.setMemberRole")((id, role) =>
+        sendBody(HttpClientRequest.patch(apiPaths.member(id)), MemberUpdate, { role }, Member),
+      ),
+      removeMember: Effect.fn("AutoClient.removeMember")((id) =>
+        send(HttpClientRequest.delete(apiPaths.member(id)), OkResponse).pipe(Effect.asVoid),
+      ),
+      listInvitations: Effect.fn("AutoClient.listInvitations")(() =>
+        send(HttpClientRequest.get(apiPaths.invitations()), InvitationList),
+      ),
+      invite: Effect.fn("AutoClient.invite")((input) =>
+        sendBody(
+          HttpClientRequest.post(apiPaths.invitations()),
+          InvitationInput,
+          input,
+          CreatedInvitation,
+        ),
+      ),
+      revokeInvitation: Effect.fn("AutoClient.revokeInvitation")((id) =>
+        send(HttpClientRequest.delete(apiPaths.invitation(id)), OkResponse).pipe(Effect.asVoid),
       ),
       listAutomations: Effect.fn("AutoClient.listAutomations")(() =>
         send(HttpClientRequest.get(apiPaths.automations()), AutomationList),

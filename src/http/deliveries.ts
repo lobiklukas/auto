@@ -7,7 +7,7 @@ import { AutomationNotFound } from "../domain/Automation.ts";
 import { AutomationId, DeliveryId } from "../domain/Ids.ts";
 import { Delivery, DeliveryListLimit, DeliveryStatus, HookResponse } from "../domain/Delivery.ts";
 import { PATTERNS } from "../routes.ts";
-import { adminRoute, publicRoute } from "./auth.ts";
+import { userRoute, publicRoute } from "./auth.ts";
 import { json } from "./respond.ts";
 
 const IdPath = Schema.Struct({ id: DeliveryId });
@@ -19,7 +19,7 @@ const ListQuery = Schema.Struct({
   limit: Schema.optional(Schema.NumberFromString.pipe(Schema.decodeTo(DeliveryListLimit))),
 });
 
-const list = adminRoute(
+const list = userRoute(
   "GET",
   PATTERNS.deliveries,
   Effect.gen(function* () {
@@ -29,7 +29,7 @@ const list = adminRoute(
   }),
 );
 
-const get = adminRoute(
+const get = userRoute(
   "GET",
   PATTERNS.delivery,
   Effect.gen(function* () {
@@ -39,7 +39,7 @@ const get = adminRoute(
   }),
 );
 
-const replay = adminRoute(
+const replay = userRoute(
   "POST",
   PATTERNS.deliveryReplay,
   Effect.gen(function* () {

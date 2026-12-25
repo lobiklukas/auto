@@ -4,10 +4,18 @@
  */
 export const API_PREFIX = "/api";
 export const HOOKS_PREFIX = "/hooks";
+/** Better Auth's own routes; the OAuth callbacks are `/api/auth/callback/<provider>`. */
+export const AUTH_PREFIX = `${API_PREFIX}/auth`;
 
 export const PATTERNS = {
   health: `${API_PREFIX}/health`,
   session: `${API_PREFIX}/session`,
+  signIn: `${API_PREFIX}/sign-in`,
+  auth: `${AUTH_PREFIX}/*`,
+  members: `${API_PREFIX}/members`,
+  member: `${API_PREFIX}/members/:id`,
+  invitations: `${API_PREFIX}/invitations`,
+  invitation: `${API_PREFIX}/invitations/:id`,
   automations: `${API_PREFIX}/automations`,
   automation: `${API_PREFIX}/automations/:id`,
   automationRuns: `${API_PREFIX}/automations/:id/runs`,
@@ -67,6 +75,13 @@ export type NotificationQueryParams = {
 export const apiPaths = {
   health: () => PATTERNS.health,
   session: () => PATTERNS.session,
+  signIn: () => PATTERNS.signIn,
+  authSocial: () => `${AUTH_PREFIX}/sign-in/social`,
+  authMagicLink: () => `${AUTH_PREFIX}/sign-in/magic-link`,
+  members: () => PATTERNS.members,
+  member: (id: string) => `${PATTERNS.members}/${segment(id)}`,
+  invitations: () => PATTERNS.invitations,
+  invitation: (id: string) => `${PATTERNS.invitations}/${segment(id)}`,
   automations: () => PATTERNS.automations,
   automation: (id: string) => `${PATTERNS.automations}/${segment(id)}`,
   automationRuns: (id: string) => `${PATTERNS.automations}/${segment(id)}/runs`,

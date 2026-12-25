@@ -7,13 +7,13 @@ import { Automation, AutomationInput, AutomationPatch } from "../domain/Automati
 import { HookResponse, ManualRunInput } from "../domain/Delivery.ts";
 import { AutomationId } from "../domain/Ids.ts";
 import { PATTERNS } from "../routes.ts";
-import { adminRoute } from "./auth.ts";
+import { userRoute } from "./auth.ts";
 import { json, ok } from "./respond.ts";
 
 const IdPath = Schema.Struct({ id: AutomationId });
 const AutomationList = Schema.Array(Automation);
 
-const list = adminRoute(
+const list = userRoute(
   "GET",
   PATTERNS.automations,
   Effect.gen(function* () {
@@ -22,7 +22,7 @@ const list = adminRoute(
   }),
 );
 
-const create = adminRoute(
+const create = userRoute(
   "POST",
   PATTERNS.automations,
   Effect.gen(function* () {
@@ -32,7 +32,7 @@ const create = adminRoute(
   }),
 );
 
-const get = adminRoute(
+const get = userRoute(
   "GET",
   PATTERNS.automation,
   Effect.gen(function* () {
@@ -42,7 +42,7 @@ const get = adminRoute(
   }),
 );
 
-const patch = adminRoute(
+const patch = userRoute(
   "PATCH",
   PATTERNS.automation,
   Effect.gen(function* () {
@@ -53,7 +53,7 @@ const patch = adminRoute(
   }),
 );
 
-const remove = adminRoute(
+const remove = userRoute(
   "DELETE",
   PATTERNS.automation,
   Effect.gen(function* () {
@@ -65,7 +65,7 @@ const remove = adminRoute(
 );
 
 /** Queues a run with the given event, past the trigger's verification and filters. */
-const runManually = adminRoute(
+const runManually = userRoute(
   "POST",
   PATTERNS.automationRuns,
   Effect.gen(function* () {

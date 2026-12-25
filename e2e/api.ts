@@ -9,13 +9,17 @@ import { Clock, Effect, Layer, Redacted, Schedule } from "effect";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as ManagedRuntime from "effect/ManagedRuntime";
 import { apiRoutes } from "../src/api.ts";
-import { coreLive } from "../src/core/app.ts";
+import { type CoreServices, coreLive } from "../src/core/app.ts";
+import type { EmailMessage } from "../src/core/emails.ts";
 import { memoryInfrastructure } from "../src/core/memory/index.ts";
 import { RunQueue } from "../src/core/runQueue.ts";
 import { webCryptoSecretCipher } from "../src/core/secretCipher.ts";
 import { TEST_SECRET_KEY } from "../src/core/testing.ts";
 import type { Span } from "../src/domain/Span.ts";
+import type { ApiAuth } from "../src/http/auth.ts";
+import type { SignIn } from "../src/http/signIn.ts";
 import { apiAuthLayer } from "../src/http/testing.ts";
+import { signInServer } from "../src/platform/signIn/testing.ts";
 import { API_PREFIX, HOOKS_PREFIX } from "../src/routes.ts";
 
 const WORKER_ID = "e2e-worker";
@@ -86,23 +90,38 @@ const fakeExecutorPass = Effect.gen(function* () {
   );
 });
 
+/** The page's origin (`playwright.config.ts`), where a sign-in link leads. */
+const ORIGIN = "http://127.0.0.1:4319";
+
+type Services = CoreServices | ApiAuth | SignIn;
+
 /**
- * Routes API and trigger requests for `page` to the real portable routes;
- * with `adminToken`, the API asks for it (or the session cookie).
+ * Routes API and trigger requests for `page` to the real portable routes; with
+ * `adminToken`, the API asks for it (or the session cookie). With `signIn` too,
+ * users sign in through Better Auth over a SQLite file. Returns the emails sent.
  */
-export const serveApi = async (page: Page, options: { readonly adminToken?: string } = {}) => {
-  const runtime = ManagedRuntime.make(
-    Layer.mergeAll(
-      coreLive.pipe(
-        Layer.provideMerge(
-          memoryInfrastructure({
-            cipher: webCryptoSecretCipher(Redacted.make(TEST_SECRET_KEY)).pipe(Layer.orDie),
-          }),
-        ),
-      ),
-      apiAuthLayer(options.adminToken === undefined ? {} : { admin: options.adminToken }),
-    ),
-  );
+export const serveApi = async (
+  page: Page,
+  options: { readonly adminToken?: string; readonly signIn?: boolean } = {},
+): Promise<ReadonlyArray<EmailMessage>> => {
+  const { adminToken } = options;
+  const inbox: Array<EmailMessage> = [];
+  const services: Layer.Layer<Services> =
+    options.signIn === true && adminToken !== undefined
+      ? Layer.unwrap(
+          Effect.map(signInServer({ origin: ORIGIN, adminToken, inbox }), ({ layer }) => layer),
+        )
+      : Layer.mergeAll(
+          coreLive.pipe(
+            Layer.provideMerge(
+              memoryInfrastructure({
+                cipher: webCryptoSecretCipher(Redacted.make(TEST_SECRET_KEY)).pipe(Layer.orDie),
+              }),
+            ),
+          ),
+          apiAuthLayer(adminToken === undefined ? {} : { admin: adminToken }),
+        );
+  const runtime = ManagedRuntime.make(services);
   const context = await runtime.context();
   const api = HttpRouter.toWebHandler(apiRoutes, { disableLogger: true });
   runtime.runFork(
@@ -122,13 +141,19 @@ export const serveApi = async (page: Page, options: { readonly adminToken?: stri
       ...(body === null ? {} : { body }),
     };
     const response = await api.handler(new Request(request.url(), init), context);
+    const cookies = response.headers.getSetCookie();
     await route.fulfill({
       status: response.status,
-      headers: Object.fromEntries(response.headers),
+      headers: {
+        ...Object.fromEntries(response.headers),
+        // Playwright takes several cookies as lines of one header.
+        ...(cookies.length === 0 ? {} : { "set-cookie": cookies.join("\n") }),
+      },
       body: Buffer.from(await response.arrayBuffer()),
     });
   };
 
   await page.route(`**${API_PREFIX}/**`, forward);
   await page.route(`**${HOOKS_PREFIX}/**`, forward);
+  return inbox;
 };

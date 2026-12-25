@@ -7,7 +7,7 @@ import { Context, Effect, Layer, Stream, SubscriptionRef } from "effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import type * as HttpClientResponse from "effect/http/HttpClientResponse";
-import { API_PREFIX, apiPaths } from "../../routes.ts";
+import { API_PREFIX, apiPaths, AUTH_PREFIX } from "../../routes.ts";
 
 export type SessionShape = {
   /** The current state, then every change. */
@@ -29,13 +29,17 @@ export class Session extends Context.Service<Session, SessionShape>()("auto/ui/S
 }
 
 /**
- * A 401 from the admin API means the session is gone. A hook's 401 is its
- * trigger's verdict and the session route's is a wrong token: neither is.
+ * A 401 from the API means the session is gone. A hook's 401 is its trigger's
+ * verdict, and one of the session or sign-in routes a refused sign-in: neither is.
  */
 export const endsSession = (response: HttpClientResponse.HttpClientResponse): boolean => {
   if (response.status !== 401) return false;
   const path = new URL(response.request.url, "http://ui.invalid").pathname;
-  return path.startsWith(`${API_PREFIX}/`) && path !== apiPaths.session();
+  return (
+    path.startsWith(`${API_PREFIX}/`) &&
+    path !== apiPaths.session() &&
+    !path.startsWith(`${AUTH_PREFIX}/`)
+  );
 };
 
 /** `fetch` that signs the session out on a 401 that ends it. */

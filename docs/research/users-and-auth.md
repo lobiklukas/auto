@@ -1,13 +1,17 @@
 # Users and auth: how Effect projects do it, and what auto should use
 
-Read in December 2026, before replacing the single admin token with users. Nothing here is built yet; the behavior will
-go in [`../plans/contract.md`](../plans/contract.md) first.
+Read in December 2026, before adding users next to the admin token. The behavior itself is in
+[`../plans/contract.md`](../plans/contract.md) (Team and sign-in).
 
-## Recommendation
+## Decision
 
-Use [Better Auth](https://better-auth.com) (MIT) directly, behind one service of our own. It brings the Google and
-GitHub sign-in, sessions, organization, member and invitation tables and rules. We write the email sender, the Effect
-wrapper, the route checks and the UI.
+[Better Auth](https://better-auth.com) (MIT) directly, behind one service of our own (`src/platform/signIn/`). It brings
+Google and GitHub sign-in, emailed links, sessions, account linking and rate limits.
+
+Its organization plugin is **not** used, though executor and latitude do. With one team per server a role on the user and
+one invitations table are enough, and signing in with the invited address is the acceptance. The plugin would add an
+organization to create first, an accept step, and users who are signed in but not members, which executor's self-hosted
+server needs about 300 lines of hooks to close. Separate teams on one server would be the reason to adopt it.
 
 ## What other projects use
 
@@ -51,14 +55,15 @@ mailbox was used).
 | Bun 1.4.5 and Node, `node:sqlite` | Works; takes our `DatabaseSync` as it is |
 | workerd with local D1             | Works with `nodejs_compat`               |
 
-Consequences for auto:
+What building it showed:
 
-- The API Worker needs the `nodejs_compat` flag, which it does not set today.
+- The API Worker needs the `nodejs_compat` flag.
 - The auth code bundles to 869 KB (232 KB gzipped) for the Worker.
-- Better Auth prints its schema as SQL, so its seven tables can be a normal `migrations/0007_*.sql` for both hosts.
-- On `node:sqlite` it holds transactions across `await`s. Our stores run `BEGIN IMMEDIATE` on their one connection, so
-  the two would interleave: Better Auth gets a connection of its own to the same file.
-- On D1 it runs without transactions, so a multi-step write can stop halfway there.
+- Better Auth prints its schema as SQL, so its tables are a normal migration for both hosts; a test compares the two.
+- On `node:sqlite` it holds transactions across `await`s by default. On the stores' connection they would take in the
+  stores' statements; on a second one, a store's write would block the event loop the transaction needs to finish. So
+  it runs without transactions, as it always does on D1. A sign-up cut off between the user and its provider account
+  repairs itself: the next sign-in links the account by its verified address.
 
 ## What stays
 
@@ -68,9 +73,9 @@ Consequences for auto:
 - `requireAdmin` in `src/http/auth.ts` is the one place every admin route goes through, so it is where a session becomes
   a `CurrentUser` with a role.
 
-## Rules to take
+## Rules taken
 
-- Sign-up is closed: the first owner, then invited addresses only (executor).
-- An invitation is accepted only by its own, verified address (executor's cloud; hazel checks the match).
-- Accounts are not linked just because the emails match (latitude).
-- An invitation whose email failed to send is reported, not left pending (hazel).
+- Sign-up is closed: invited addresses only (executor), and only verified ones (executor's cloud).
+- An invitation whose email failed is reported (hazel). It stays valid here, since signing in needs no link from it.
+- Not taken: refusing to link accounts by address (latitude). Better Auth links only when both sides have verified the
+  address, and auto creates no unverified user, so nobody can wait for a victim on an address they do not own.

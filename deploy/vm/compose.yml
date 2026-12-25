@@ -16,6 +16,14 @@ services:
       AUTO_SECRET_KEY: ${AUTO_SECRET_KEY:?set AUTO_SECRET_KEY in .env}
       AUTO_PUBLIC_URL: https://${AUTO_DOMAIN:?set AUTO_DOMAIN in .env}
       AUTO_LEASE_MS: ${AUTO_LEASE_MS:-60000}
+      # User sign-in; blank = off.
+      AUTO_AUTH_SECRET: ${AUTO_AUTH_SECRET:-}
+      AUTO_GOOGLE_CLIENT_ID: ${AUTO_GOOGLE_CLIENT_ID:-}
+      AUTO_GOOGLE_CLIENT_SECRET: ${AUTO_GOOGLE_CLIENT_SECRET:-}
+      AUTO_GITHUB_CLIENT_ID: ${AUTO_GITHUB_CLIENT_ID:-}
+      AUTO_GITHUB_CLIENT_SECRET: ${AUTO_GITHUB_CLIENT_SECRET:-}
+      AUTO_RESEND_API_KEY: ${AUTO_RESEND_API_KEY:-}
+      AUTO_EMAIL_FROM: ${AUTO_EMAIL_FROM:-}
     volumes:
       - /srv/auto/data:/srv/auto/data
     expose:

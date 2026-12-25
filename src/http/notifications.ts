@@ -5,7 +5,7 @@ import { Notifications } from "../core/notifications.ts";
 import { AutomationId, RunId } from "../domain/Ids.ts";
 import { Notification, NotificationListLimit } from "../domain/Notification.ts";
 import { PATTERNS } from "../routes.ts";
-import { adminRoute } from "./auth.ts";
+import { userRoute } from "./auth.ts";
 import { json } from "./respond.ts";
 
 const NotificationList = Schema.Array(Notification);
@@ -16,7 +16,7 @@ const ListQuery = Schema.Struct({
   limit: Schema.optional(Schema.NumberFromString.pipe(Schema.decodeTo(NotificationListLimit))),
 });
 
-const list = adminRoute(
+const list = userRoute(
   "GET",
   PATTERNS.notifications,
   Effect.gen(function* () {
