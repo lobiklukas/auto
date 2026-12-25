@@ -102,7 +102,7 @@ export const InviteFormNoDeps = Html.component({
     return Card(h).children(
       CardHeader(h).children(
         h.h2.class("text-sm font-semibold").children("Invite someone"),
-        CardDescription(h, { class: "text-[13px]" }).children(
+        CardDescription(h, { class: "text-sm" }).children(
           "They sign in with this address. The invitation lasts 7 days.",
         ),
       ),

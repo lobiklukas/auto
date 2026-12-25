@@ -6,7 +6,7 @@
 import { Effect, Layer, Option, Redacted, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component, Head, UiSchema, Validation } from "effect/ui";
-import { Html } from "effect/ui/html";
+import { Html, HtmlCommand } from "effect/ui/html";
 import { ErrorAlert, Notice } from "@/components/feedback";
 import { Loading } from "@/components/layout";
 import { Button } from "@/components/ui/button";
@@ -165,6 +165,16 @@ const Mark = <M>(h: Html.H<M>) =>
       h.rect.attrs({ x: "7", y: "9", width: "2.4", height: "14", rx: "1.2", fill: "#000" }),
     );
 
+const TokenField = Html.ref("LoginPage.token", "input");
+
+/** Between one way to sign in and the next kind of one. */
+const Or = (h: H) =>
+  h.div
+    .class(
+      "flex items-center gap-3 text-sm text-muted-foreground before:h-px before:flex-1 before:bg-border after:h-px after:flex-1 after:bg-border",
+    )
+    .children("or");
+
 const TokenForm = (h: H, model: LoginModel) => {
   const busy = h.isRunning(Login);
   const invalid = model.error !== null;
@@ -182,14 +192,16 @@ const TokenForm = (h: H, model: LoginModel) => {
             props: { value: Redacted.value(model.token), disabled: busy },
             onUpdate: ({ value }) => LoginMessage.UpdatedToken({ token: Redacted.make(value) }),
             class: "font-mono",
-          }).attrs({
-            id: TOKEN_INPUT,
-            type: "password",
-            autocomplete: "current-password",
-            spellcheck: "false",
-            "aria-invalid": invalid ? "true" : undefined,
-            "aria-describedby": invalid ? fieldDescriptionId(TOKEN_INPUT) : undefined,
-          }),
+          })
+            .ref(TokenField)
+            .attrs({
+              id: TOKEN_INPUT,
+              type: "password",
+              autocomplete: "current-password",
+              spellcheck: "false",
+              "aria-invalid": invalid ? "true" : undefined,
+              "aria-describedby": invalid ? fieldDescriptionId(TOKEN_INPUT) : undefined,
+            }),
           model.error !== null &&
             FieldError(h, { class: "text-sm" })
               .attr("id", fieldDescriptionId(TOKEN_INPUT))
@@ -217,6 +229,7 @@ const OtherWays = (h: H, model: LoginModel, methods: ReadonlyArray<SignInMethod>
         .key(provider)
         .children(`Continue with ${label}`),
     ),
+    providers.length > 0 && methods.includes("email") && Or(h).key("or-email"),
     methods.includes("email") &&
       (model.sentTo !== null
         ? Notice(h).children(
@@ -285,7 +298,10 @@ export const LoginPageNoDeps = Html.component({
         : $.evolve({ error: null }).run(Login.make({ token: $.model.token })),
     SucceededLogin: ($) => $.evolve({ token: () => Redacted.make("") }),
     FailedLogin: ($, { reason }) => $.evolve({ error: reason }),
-    ClickedUseToken: ($) => $.evolve({ usesToken: true, signInError: null }),
+    ClickedUseToken: ($) =>
+      $.evolve({ usesToken: true, signInError: null }).run(
+        HtmlCommand.focus(TokenField, () => Component.noop),
+      ),
     ClickedProvider: ($, { provider }) =>
       $.evolve({ signInError: null }).run(SignInWith.make({ provider })),
     LeftForProvider: ($) => $.model,
@@ -330,6 +346,7 @@ export const LoginPageNoDeps = Html.component({
       CardContent(h, { class: "flex flex-col gap-4 px-6" }).children(
         model.signInError !== null && ErrorAlert(h).children(model.signInError),
         ...(loading ? [Loading(h, "Loading…")] : OtherWays(h, model, methods)),
+        !loading && asksToken && methods.length > 0 && Or(h).key("or-token"),
         !loading && asksToken && TokenForm(h, model),
         !loading &&
           !asksToken &&

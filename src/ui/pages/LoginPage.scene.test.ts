@@ -1,5 +1,6 @@
 import { describe, it } from "@effect/vitest";
 import { Effect, Redacted } from "effect";
+import { HtmlCommand } from "effect/ui/html";
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
 import { EmailSignInLink, Login, LoginMessage, LoginPageNoDeps, SignInWith } from "./LoginPage.ts";
@@ -62,6 +63,7 @@ describe("LoginPage", () => {
         .expect(HtmlLocator.role("status"))
         .toExist()
         .click(HtmlLocator.role("button", { name: "Use the admin token" }))
+        .resolve(HtmlCommand.Focus, { found: true })
         .expect(token)
         .toExist();
     }),

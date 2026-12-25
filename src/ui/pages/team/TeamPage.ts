@@ -1,12 +1,13 @@
 /** The team: its members with their roles, the pending invitations and the invite form. */
 import { Layer, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
-import { Component, Head } from "effect/ui";
+import { Component, Head, type View } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { ErrorAlert, Notice } from "@/components/feedback";
 import { Loading, PageHeader, ruledListClass, SectionHeader } from "@/components/layout";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { CodeBlockCopyButton } from "@/components/ui/code-block";
 import {
   Empty,
   EmptyDescription,
@@ -16,7 +17,7 @@ import {
 } from "@/components/ui/empty";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { toast, ToastProvider } from "@/components/ui/sonner";
-import { formatTimestamp } from "@/lib/format";
+import { formatShortMinute, formatTimestamp } from "@/lib/format";
 import { Icon } from "@/lib/icon";
 import { UserIcon } from "@/lib/icons";
 import { failureMessage } from "@/lib/results";
@@ -37,18 +38,29 @@ type H = Html.H<TeamMessage>;
 
 const rowClass = "flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3";
 
-const Person = (h: H, name: string, detail: string, badge?: string) =>
+/** Who a row is about. Addresses wrap rather than truncate: two may differ only at the end. */
+const Person = <A extends View.Children<TeamMessage>>(
+  h: H,
+  name: string,
+  badge: string | null,
+  ...detail: A
+) =>
   h.div
-    .class("min-w-0 flex-1 basis-48")
+    .class("flex min-w-0 flex-1 basis-56 flex-col gap-0.5")
     .children(
       h.div
-        .class("flex items-center gap-2")
+        .class("flex min-w-0 items-center gap-2")
         .children(
-          h.span.class("truncate text-[13px] font-medium").children(name),
-          badge !== undefined && Badge(h, { variant: "outline" }).children(badge),
+          h.span.class("min-w-0 text-sm font-medium [overflow-wrap:anywhere]").children(name),
+          badge !== null && Badge(h, { variant: "outline" }).children(badge),
         ),
-      detail !== name && h.p.class("truncate text-xs text-muted-foreground").children(detail),
+      h.p
+        .class("text-sm [overflow-wrap:anywhere] text-muted-foreground empty:hidden")
+        .children(...detail),
     );
+
+/** A row's role and actions: beside the person, or under them on a phone. */
+const controlsClass = "flex items-center gap-2 max-sm:w-full";
 
 const RemoveControls = (h: H, model: TeamModel, member: Member) =>
   model.confirmingRemove === member.id
@@ -72,7 +84,7 @@ const RemoveControls = (h: H, model: TeamModel, member: Member) =>
       ]
     : [
         Button(h, {
-          variant: "ghost",
+          variant: "outline",
           size: "sm",
           props: { type: "button" },
           onPress: TeamMessage.ClickedRemove({ id: member.id }),
@@ -89,9 +101,9 @@ const MemberRow = (h: H, model: TeamModel, viewer: Viewer, member: Member) => {
     .key(member.id)
     .class(rowClass)
     .children(
-      Person(h, member.name, member.email, you ? "You" : undefined),
+      Person(h, member.name, you ? "You" : null, member.email !== member.name && member.email),
       !you && mayManage(role, member.role)
-        ? h.div.class("flex items-center gap-1").children(
+        ? h.div.class(controlsClass).children(
             NativeSelect(h, {
               value: member.role,
               size: "sm",
@@ -112,7 +124,7 @@ const MemberRow = (h: H, model: TeamModel, viewer: Viewer, member: Member) => {
               ),
             ...RemoveControls(h, model, member),
           )
-        : h.span.class("text-xs text-muted-foreground").children(member.role),
+        : h.span.class("text-sm text-muted-foreground").children(member.role),
     );
 };
 
@@ -124,18 +136,26 @@ const InvitationRow = (h: H, viewer: Viewer, invitation: Invitation) =>
       Person(
         h,
         invitation.email,
-        `Invited by ${invitation.invitedBy}, until ${formatTimestamp(invitation.expiresAt)}`,
+        null,
+        `Invited by ${invitation.invitedBy}, expires `,
+        h.time
+          .attr("datetime", invitation.expiresAt)
+          .attr("title", formatTimestamp(invitation.expiresAt))
+          .class("whitespace-nowrap tabular-nums")
+          .children(formatShortMinute(invitation.expiresAt)),
       ),
-      h.span.class("text-xs text-muted-foreground").children(invitation.role),
-      mayManage(viewerRole(viewer), invitation.role) &&
-        Button(h, {
-          variant: "ghost",
-          size: "sm",
-          props: { type: "button" },
-          onPress: TeamMessage.ClickedRevoke({ id: invitation.id, email: invitation.email }),
-        })
-          .attr("aria-label", `Revoke the invitation of ${invitation.email}`)
-          .children("Revoke"),
+      h.div.class(controlsClass, "gap-4").children(
+        h.span.class("text-sm text-muted-foreground").children(invitation.role),
+        mayManage(viewerRole(viewer), invitation.role) &&
+          Button(h, {
+            variant: "outline",
+            size: "sm",
+            props: { type: "button" },
+            onPress: TeamMessage.ClickedRevoke({ id: invitation.id, email: invitation.email }),
+          })
+            .attr("aria-label", `Revoke the invitation of ${invitation.email}`)
+            .children("Revoke"),
+      ),
     );
 
 /** Without a way for users to sign in there is no team to manage, only how to get one. */
@@ -222,7 +242,7 @@ export const TeamPageNoDeps = Html.component({
           ? AsyncResult.isInitial(members)
             ? Loading(h, "Loading members…")
             : h.p
-                .class("text-[13px] text-muted-foreground")
+                .class("text-sm text-muted-foreground")
                 .children("Nobody yet. Invite yourself as an owner first, then sign in.")
           : h.ul
               .attr("aria-label", "Member list")
@@ -255,9 +275,23 @@ export const TeamPageNoDeps = Html.component({
                       model.unsent.email === "off"
                         ? "this server sends no emails"
                         : "the email could not be sent"
-                    }. Ask them to sign in at `,
-                    h.span.class("font-mono break-all select-all").children(model.unsent.url),
+                    }. Send them this link to sign in:`,
                   ),
+                  h.div
+                    .class(
+                      "mt-2 flex min-w-0 items-center gap-2 rounded-md border border-border bg-background py-1 pr-1 pl-2.5",
+                    )
+                    .children(
+                      h.code
+                        .class(
+                          "min-w-0 flex-1 font-mono text-sm [overflow-wrap:anywhere] select-all",
+                        )
+                        .children(model.unsent.url),
+                      CodeBlockCopyButton(h, {
+                        key: "copy-invite-url",
+                        props: { value: model.unsent.url },
+                      }),
+                    ),
                 ),
             ),
           )
