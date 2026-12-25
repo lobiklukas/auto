@@ -21,6 +21,7 @@ import { Automation } from "../domain/Automation.ts";
 import type { ClaimedRun, LogChunkInput } from "../domain/Executor.ts";
 import { AutomationId, RunId } from "../domain/Ids.ts";
 import { LeaseLost, Run } from "../domain/Run.ts";
+import type { Span } from "../domain/Span.ts";
 import { ExecutorClient, ExecutorClientError, type Outcome } from "./client.ts";
 import { DockerCli } from "./docker/cli.ts";
 import { MirrorsLive } from "./mirrors.ts";
@@ -170,6 +171,12 @@ export type ClientCall =
       readonly reply: CallReply;
     }
   | {
+      readonly _tag: "Spans";
+      readonly runId: RunId;
+      readonly spans: ReadonlyArray<Span>;
+      readonly reply: CallReply;
+    }
+  | {
       readonly _tag: "Finish";
       readonly runId: RunId;
       readonly outcome: Outcome;
@@ -181,7 +188,7 @@ export type HeartbeatReply = "ok" | "cancel" | "lost" | "hang";
 /**
  * An `ExecutorClient` over memory. `claims` are handed out one batch per
  * claim; `heartbeat` answers the n-th beat of a run (from 1) as given
- * (`hang` never answers); `logs` and `finish` answer the n-th such call
+ * (`hang` never answers); `logs`, `spans` and `finish` answer the n-th such call
  * (from 1) as given. Every call is recorded with its reply.
  */
 export const fakeExecutorClient = (
@@ -189,6 +196,7 @@ export const fakeExecutorClient = (
     readonly claims?: ReadonlyArray<ReadonlyArray<ClaimedRun>>;
     readonly heartbeat?: ((beat: number) => HeartbeatReply) | undefined;
     readonly logs?: ((call: number) => CallReply) | undefined;
+    readonly spans?: ((call: number) => CallReply) | undefined;
     readonly finish?: ((call: number) => CallReply) | undefined;
   } = {},
 ) =>
@@ -251,6 +259,13 @@ export const fakeExecutorClient = (
             yield* answer(runId, attempt, reply);
             return { lastSeq: 0 };
           }),
+        appendSpans: ({ id: runId, attempt }, spans) =>
+          Effect.gen(function* () {
+            const reply = options.spans?.(yield* count("Spans")) ?? "ok";
+            yield* record({ _tag: "Spans", runId, spans, reply });
+            yield* answer(runId, attempt, reply);
+            return { lastSeq: 0 };
+          }),
         finish: ({ id: runId, attempt }, outcome) =>
           Effect.gen(function* () {
             const reply = options.finish?.(yield* count("Finish")) ?? "ok";
@@ -273,6 +288,10 @@ export const shippedText = (
     .filter((chunk) => chunk.stream === stream)
     .map((chunk) => chunk.text)
     .join("");
+
+/** Every span the server accepted, in order. */
+export const shippedSpans = (calls: ReadonlyArray<ClientCall>): ReadonlyArray<Span> =>
+  calls.flatMap((call) => (call._tag === "Spans" && call.reply === "ok" ? call.spans : []));
 
 /** The finish calls the server accepted. */
 export const finishes = (calls: ReadonlyArray<ClientCall>) =>

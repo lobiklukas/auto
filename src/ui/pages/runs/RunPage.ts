@@ -1,8 +1,8 @@
 /**
  * One run: its automation and status, Cancel or Retry, the facts (delivery,
- * attempt, exit code, worker, times), its error, the live log terminal and
- * the event it was handed. The run is followed (`FollowRun`) until it is
- * finished and its last log chunk read.
+ * attempt, exit code, worker, times), its error, its trace, the live log
+ * terminal and the event it was handed. The run is followed (`FollowRun`) until
+ * it is finished and its last log chunk and span read.
  */
 import { Layer, Option, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
@@ -26,6 +26,7 @@ import { AppRoute } from "../../routes.ts";
 import { type FollowedRun, FollowRun } from "../../runs/FollowRun.ts";
 import { CancelRun, CopyText, RetryRun } from "./commands.ts";
 import { EventWell, LogTerminal, logText, ResultWell } from "./runLogs.ts";
+import { TraceWell } from "./runTrace.ts";
 import { type Copyable, initModel, RunMessage, RunModel } from "./RunModel.ts";
 
 type H = Html.H<RunMessage>;
@@ -132,6 +133,7 @@ const RunBody = (h: H, model: RunModel, followed: FollowedRun, automationName: s
     model.actionError !== null && ErrorAlert(h).children(model.actionError),
     RunFacts(h, run, automationName),
     run.error !== null && RunErrorCallout(h, run.error),
+    followed.spans.length > 0 && TraceWell(h, followed.spans, model.openSpan),
     LogTerminal(h, followed, model.wrap),
     run.result !== null && ResultWell(h, run),
     EventWell(h, run),
@@ -192,6 +194,7 @@ export const RunPageNoDeps = RunDef.make({
             actionError: `Couldn't copy the ${what}: the browser refused the clipboard.`,
           }),
     ToggledWrap: ($, { pressed }) => $.evolve({ wrap: pressed }),
+    ToggledSpan: ($, { key }) => $.evolve({ openSpan: $.model.openSpan === key ? null : key }),
   },
   head: ($) => [Head.title(`Run ${shortId($.props.id)}`)],
   view: (h, model) => {

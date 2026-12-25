@@ -2,13 +2,15 @@ import { assert, describe, it } from "@effect/vitest";
 import { Effect, Fiber, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { AutoClientError } from "../../client/AutoClient.ts";
-import { testLogChunk, testRun } from "../../domain/testing.ts";
+import { testLogChunk, testRun, testSpan } from "../../domain/testing.ts";
 import type { Run, RunLogPage } from "../../domain/Run.ts";
+import type { RunSpan } from "../../domain/Span.ts";
 import { followRun } from "./FollowRun.ts";
 
-/** A server whose run moves through `polls`, one per read; it records each `after` asked for. */
+/** A server whose run moves through `polls`, one per read; it records each `after` asked for. `recorded` is its trace. */
 const scripted = (
   polls: ReadonlyArray<{ readonly run: Run | "unreachable"; readonly page: RunLogPage }>,
+  recorded: ReadonlyArray<RunSpan> = [],
 ) => {
   const asked: Array<number> = [];
   let poll = 0;
@@ -31,27 +33,38 @@ const scripted = (
         poll += 1;
         return current === undefined ? Effect.die("no poll left") : Effect.succeed(current.page);
       }),
+    // One span a page, so a poll has to read on to the last one.
+    getRunSpans: (_: string, after: number) =>
+      Effect.succeed({
+        spans: recorded.filter((span) => span.seq > after).slice(0, 1),
+        lastSeq: recorded.length,
+        done: true,
+      }),
   };
   return { client, asked };
 };
 
 describe("followRun", () => {
-  it.effect("reads the chunks past the last one each second until the run is done", () =>
+  it.effect("reads the chunks and spans past the last ones each second until the run is done", () =>
     Effect.gen(function* () {
       const running = testRun({ status: "running" });
       const succeeded = testRun({ status: "succeeded" });
       const first = testLogChunk(1, "one\n");
       const second = testLogChunk(2, "two\n");
-      const { client, asked } = scripted([
-        { run: running, page: { chunks: [first], lastSeq: 1, done: false } },
-        { run: succeeded, page: { chunks: [first, second], lastSeq: 2, done: true } },
-      ]);
+      const spans = [testSpan(1, "child"), testSpan(2, "root")];
+      const { client, asked } = scripted(
+        [
+          { run: running, page: { chunks: [first], lastSeq: 1, done: false } },
+          { run: succeeded, page: { chunks: [first, second], lastSeq: 2, done: true } },
+        ],
+        spans,
+      );
       const fiber = yield* Effect.forkChild(Stream.runCollect(followRun(client, running.id)));
       yield* TestClock.adjust("1 second");
       const states = yield* Fiber.join(fiber);
       assert.deepStrictEqual(states, [
-        { run: running, logs: [first], done: false },
-        { run: succeeded, logs: [first, second], done: true },
+        { run: running, logs: [first], spans, done: false },
+        { run: succeeded, logs: [first, second], spans, done: true },
       ]);
       assert.deepStrictEqual(asked, [0, 1]);
     }),
@@ -67,7 +80,9 @@ describe("followRun", () => {
       ]);
       const fiber = yield* Effect.forkChild(Stream.runCollect(followRun(client, succeeded.id)));
       yield* TestClock.adjust("1 second");
-      assert.deepStrictEqual(yield* Fiber.join(fiber), [{ run: succeeded, logs: [], done: true }]);
+      assert.deepStrictEqual(yield* Fiber.join(fiber), [
+        { run: succeeded, logs: [], spans: [], done: true },
+      ]);
     }),
   );
 });

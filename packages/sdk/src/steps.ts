@@ -26,6 +26,7 @@ import {
   type StepOptions,
 } from "./journal.ts";
 import { WorkflowContext } from "./run.ts";
+import { trace, type TraceSpan } from "./trace.ts";
 
 export { StepError, StepName, type StepOptions } from "./journal.ts";
 
@@ -41,10 +42,12 @@ const performStep = async (
   schema: SdkSchema | undefined,
   run: StepRun,
   file: string,
+  span: TraceSpan,
 ): Promise<unknown> => {
   const subject = stepSubject(stepName);
   const codec = codecOf(schema ?? Schema.Unknown);
   const cached = await readSaved(subject, file);
+  span.setAttributes({ "auto.step.cached": cached !== undefined });
   if (cached !== undefined) return decodeJson(subject, file, codec, cached);
   return saveAndLoad(subject, file, codec, await run());
 };
@@ -58,7 +61,11 @@ const runStep = (
   const file = stepFile(stepName, stateDirOf(stepSubject(stepName), options));
   const pending = inFlight.get(file);
   if (pending !== undefined) return pending;
-  const promise = performStep(stepName, schema, run, file).finally(() => {
+  const promise = trace(
+    `auto.step.${stepName}`,
+    { attributes: { "auto.step": stepName }, env: options?.env ?? process.env },
+    (span) => performStep(stepName, schema, run, file, span),
+  ).finally(() => {
     inFlight.delete(file);
   });
   inFlight.set(file, promise);
@@ -69,7 +76,8 @@ const runStep = (
  * Runs `run` once per run under `name` and returns the schema's decoded value:
  * `run`'s result is encoded to the schema's JSON form and saved in
  * `<stateDir>/steps/<name>.json`, and both the first call and a resumed call
- * decode that JSON with `schema`, so they return the identical value. Throws
+ * decode that JSON with `schema`, so they return the identical value. It is an
+ * `auto.step.<name>` span in the run's trace. Throws
  * `StepError` when the name, state dir, saved file or result is unusable.
  */
 export function step<A>(

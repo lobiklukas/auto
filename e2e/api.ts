@@ -5,7 +5,7 @@
  * line of output. No Worker, D1, Alchemy or Bun executor runs.
  */
 import type { Page, Route } from "@playwright/test";
-import { Effect, Layer, Redacted, Schedule } from "effect";
+import { Clock, Effect, Layer, Redacted, Schedule } from "effect";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as ManagedRuntime from "effect/ManagedRuntime";
 import { apiRoutes } from "../src/api.ts";
@@ -14,14 +14,54 @@ import { memoryInfrastructure } from "../src/core/memory/index.ts";
 import { RunQueue } from "../src/core/runQueue.ts";
 import { webCryptoSecretCipher } from "../src/core/secretCipher.ts";
 import { TEST_SECRET_KEY } from "../src/core/testing.ts";
+import type { Span } from "../src/domain/Span.ts";
 import { apiAuthLayer } from "../src/http/testing.ts";
 import { API_PREFIX, HOOKS_PREFIX } from "../src/routes.ts";
 
 const WORKER_ID = "e2e-worker";
 
-/** Claims every queued run and finishes it at once, as a worker that prints one line would. */
+/** The trace of a small agent: a model call, and a tool call that failed. */
+const agentTrace = (startMs: number): ReadonlyArray<Span> => {
+  const span = (spanId: string, fields: Partial<Span>): Span => ({
+    traceId: "e2e-trace",
+    spanId,
+    parentSpanId: "agent",
+    name: spanId,
+    kind: "internal",
+    startMs,
+    durationMs: 400,
+    status: "unset",
+    statusMessage: null,
+    attributes: {},
+    events: [],
+    ...fields,
+  });
+  return [
+    span("model", {
+      name: "chat scripted-1",
+      durationMs: 250,
+      attributes: { "gen_ai.operation.name": "chat", "gen_ai.request.model": "scripted-1" },
+    }),
+    span("tool", {
+      name: "execute_tool read_doc",
+      startMs: startMs + 260,
+      durationMs: 5,
+      status: "error",
+      statusMessage: "no such file",
+      attributes: {
+        "gen_ai.tool.name": "read_doc",
+        "gen_ai.tool.call.arguments": '{"file":"oncall.md"}',
+      },
+    }),
+    span("agent", { name: "invoke_agent docs", parentSpanId: null }),
+  ];
+};
+
+/** Claims every queued run and finishes it at once, as a worker would whose workflow prints one line and
+ * records a trace. */
 const fakeExecutorPass = Effect.gen(function* () {
   const queue = yield* RunQueue;
+  const now = yield* Clock.currentTimeMillis;
   const claimed = yield* queue.claim({ workerId: WORKER_ID, slots: 4 });
   yield* Effect.forEach(claimed, ({ run, automation }) =>
     queue
@@ -29,6 +69,9 @@ const fakeExecutorPass = Effect.gen(function* () {
         { stream: "stdout", text: `run ${run.id} for ${automation.name}\n` },
       ])
       .pipe(
+        Effect.andThen(
+          queue.appendSpans(run.id, { workerId: WORKER_ID, attempt: run.attempt }, agentTrace(now)),
+        ),
         Effect.andThen(
           queue.finish(run.id, {
             workerId: WORKER_ID,

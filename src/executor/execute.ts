@@ -1,7 +1,7 @@
 /**
  * Executes one claimed run: workspace, `auto.config`, runtime, then the setup
- * and run commands under the config's timeout, with its output streamed to the
- * server. A heartbeat keeps the lease; a requested cancel or a lost lease
+ * and run commands under the config's timeout, with its output and its trace
+ * streamed to the server. A heartbeat keeps the lease; a requested cancel or a lost lease
  * stops the workflow (closing its scope kills the process group, or removes
  * the run's containers).
  */
@@ -19,16 +19,18 @@ import {
   Stream,
 } from "effect";
 import type { ClaimedRun } from "../domain/Executor.ts";
+import type { LeaseLost } from "../domain/Run.ts";
 import { runAutoConfig } from "./autoConfig.ts";
 import { ExecutorClient, ExecutorClientError, isTransient, type Outcome } from "./client.ts";
 import { workflowEnv } from "./env.ts";
 import { type LogShipper, makeLogShipper, maskSecrets } from "./logShipper.ts";
 import { renewRunDirs } from "./retention.ts";
-import { runStateDir } from "./runDirs.ts";
+import { runStateDir, runTraceFile } from "./runDirs.ts";
 import { readRunResult } from "./runResult.ts";
 import type { RunSession } from "./runtime/contract.ts";
 import { Runtimes } from "./runtimes.ts";
 import { ExecutorSettings, PORTS_PER_SLOT } from "./settings.ts";
+import { makeTraceShipper } from "./traceShipper.ts";
 import { Workspaces } from "./workspace.ts";
 
 /** What running the workflow attempts; `executeRun` adds the result read from the state dir. */
@@ -56,7 +58,12 @@ const runCommand = (session: RunSession, command: string, shipper: LogShipper) =
 
 /** Everything from checkout to exit code. Never fails: problems become a failed outcome. */
 const runWorkflow = Effect.fn("executor.runWorkflow")(
-  function* (claimed: ClaimedRun, stateDir: string, portBase: number, shipper: LogShipper) {
+  function* (
+    claimed: ClaimedRun,
+    dirs: { readonly stateDir: string; readonly traceFile: string },
+    portBase: number,
+    shipper: LogShipper,
+  ) {
     const settings = yield* ExecutorSettings;
     const workspaces = yield* Workspaces;
     const runtimes = yield* Runtimes;
@@ -73,7 +80,7 @@ const runWorkflow = Effect.fn("executor.runWorkflow")(
       workdir: workspace.dir,
       autoDir: automation.autoDir,
       runtime: config.runtime,
-      stateDir,
+      ...dirs,
       portBase,
       apiUrl: settings.apiUrl,
     });
@@ -81,7 +88,7 @@ const runWorkflow = Effect.fn("executor.runWorkflow")(
       run,
       automation,
       workspace,
-      stateDir,
+      stateDir: dirs.stateDir,
       env,
       log,
     });
@@ -106,7 +113,7 @@ const runWorkflow = Effect.fn("executor.runWorkflow")(
     );
   },
   Effect.scoped,
-  (effect, _claimed, _stateDir, _portBase, shipper) =>
+  (effect, _claimed, _dirs, _portBase, shipper) =>
     effect.pipe(
       Effect.catch((error) =>
         systemLine(shipper, error.message).pipe(Effect.as(failed(error.message))),
@@ -131,19 +138,18 @@ export const executeRun = Effect.fn("executor.executeRun")(function* (
   const { run } = claimed;
 
   const secrets = claimed.secrets.map((secret) => Redacted.value(secret.value));
-  const shipper = yield* makeLogShipper({
-    // A batch the server refuses (4xx other than a lost lease) would be refused
-    // again, so it is dropped rather than retried ahead of every later line.
-    send: (chunks) =>
-      client.appendLogs(run, chunks).pipe(
-        Effect.catchIf(
-          (error) => error._tag === "ExecutorClientError" && !isTransient(error),
-          (error) =>
-            Effect.logWarning(
-              `dropped ${chunks.length} log chunks of ${run.id} the server refused: ${error.message}`,
-            ),
-        ),
+  // A batch the server refuses (4xx other than a lost lease) would be refused
+  // again, so it is dropped rather than retried ahead of everything later.
+  const dropRefused = <A>(what: string, sent: Effect.Effect<A, LeaseLost | ExecutorClientError>) =>
+    sent.pipe(
+      Effect.catchIf(
+        (error) => error._tag === "ExecutorClientError" && !isTransient(error),
+        (error) =>
+          Effect.logWarning(`dropped ${what} of ${run.id} the server refused: ${error.message}`),
       ),
+    );
+  const shipper = yield* makeLogShipper({
+    send: (chunks) => dropRefused(`${chunks.length} log chunks`, client.appendLogs(run, chunks)),
     secrets,
     interval: settings.logFlushInterval,
   });
@@ -190,6 +196,14 @@ export const executeRun = Effect.fn("executor.executeRun")(function* (
   );
 
   const stateDir = runStateDir(path, settings.stateRoot, run.id);
+  const traceFile = runTraceFile(path, stateDir, run.attempt);
+  const traces = yield* makeTraceShipper({
+    file: traceFile,
+    send: (spans) => dropRefused(`${spans.length} spans`, client.appendSpans(run, spans)),
+    secrets,
+    interval: settings.logFlushInterval,
+    notice: (text) => systemLine(shipper, text),
+  });
   // The retention of the run's dirs counts from when this worker lets go of it.
   yield* Effect.addFinalizer(() => renewRunDirs(run.id));
   if (claimed.resume) {
@@ -201,7 +215,12 @@ export const executeRun = Effect.fn("executor.executeRun")(function* (
       onFailure: (error) =>
         Effect.succeed(failed(`could not create the state dir: ${error.message}`)),
       onSuccess: () =>
-        runWorkflow(claimed, stateDir, settings.portRangeStart + slot * PORTS_PER_SLOT, shipper),
+        runWorkflow(
+          claimed,
+          { stateDir, traceFile },
+          settings.portRangeStart + slot * PORTS_PER_SLOT,
+          shipper,
+        ),
     }),
   );
 
@@ -221,6 +240,8 @@ export const executeRun = Effect.fn("executor.executeRun")(function* (
           error: result.error === null ? null : maskSecrets(result.error, secrets),
           result: runResult.result,
         };
+  // The spans first: a problem with the trace is a line of the log.
+  yield* traces.flush;
   yield* shipper.flush;
   yield* client.finish(run, outcome).pipe(
     // A finish lost to a network blip would rerun the whole workflow after the lease expires.

@@ -46,6 +46,7 @@ describe("expireLeasesPeriodically", () => {
         claim: () => unused,
         heartbeat: () => unused,
         appendLogs: () => unused,
+        appendSpans: () => unused,
         finish: () => unused,
         expireLeases: () =>
           Ref.updateAndGet(passes, (n) => n + 1).pipe(

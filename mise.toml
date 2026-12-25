@@ -58,6 +58,12 @@ description = "Run an executor worker against the self-hosted server"
 run = "bun src/executor/main.ts"
 env = { AUTO_URL = "{{ get_env(name='AUTO_URL', default='http://localhost:8080') }}" }
 
+[tasks."trace:demo"]
+description = "Run the scripted agents of examples/agent-auto on a throwaway server and show their traces"
+depends = ["build"]
+# The pinned bun, even when another one comes first on the PATH (the server needs its node:sqlite).
+run = "$(mise which bun) scripts/trace-demo.ts"
+
 [tasks.deploy]
 run = "bun run deploy"
 

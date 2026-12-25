@@ -16,6 +16,7 @@ export const PATTERNS = {
   runs: `${API_PREFIX}/runs`,
   run: `${API_PREFIX}/runs/:id`,
   runLogs: `${API_PREFIX}/runs/:id/logs`,
+  runSpans: `${API_PREFIX}/runs/:id/spans`,
   runCancel: `${API_PREFIX}/runs/:id/cancel`,
   runRetry: `${API_PREFIX}/runs/:id/retry`,
   deliveries: `${API_PREFIX}/deliveries`,
@@ -26,6 +27,7 @@ export const PATTERNS = {
   executorClaim: `${API_PREFIX}/executor/claim`,
   executorHeartbeat: `${API_PREFIX}/executor/runs/:id/heartbeat`,
   executorLogs: `${API_PREFIX}/executor/runs/:id/logs`,
+  executorSpans: `${API_PREFIX}/executor/runs/:id/spans`,
   executorFinish: `${API_PREFIX}/executor/runs/:id/finish`,
   hook: `${HOOKS_PREFIX}/:id`,
 } as const;
@@ -74,6 +76,8 @@ export const apiPaths = {
   run: (id: string) => `${PATTERNS.runs}/${segment(id)}`,
   runLogs: (id: string, query: { after?: number; limit?: number } = {}) =>
     withQuery(`${PATTERNS.runs}/${segment(id)}/logs`, query),
+  runSpans: (id: string, query: { after?: number; limit?: number } = {}) =>
+    withQuery(`${PATTERNS.runs}/${segment(id)}/spans`, query),
   runCancel: (id: string) => `${PATTERNS.runs}/${segment(id)}/cancel`,
   runRetry: (id: string) => `${PATTERNS.runs}/${segment(id)}/retry`,
   deliveries: (query: ListQueryParams = {}) => withQuery(PATTERNS.deliveries, query),
@@ -84,6 +88,7 @@ export const apiPaths = {
   executorClaim: () => PATTERNS.executorClaim,
   executorHeartbeat: (id: string) => `${API_PREFIX}/executor/runs/${segment(id)}/heartbeat`,
   executorLogs: (id: string) => `${API_PREFIX}/executor/runs/${segment(id)}/logs`,
+  executorSpans: (id: string) => `${API_PREFIX}/executor/runs/${segment(id)}/spans`,
   executorFinish: (id: string) => `${API_PREFIX}/executor/runs/${segment(id)}/finish`,
   hook: (id: string) => `${HOOKS_PREFIX}/${segment(id)}`,
 } as const;

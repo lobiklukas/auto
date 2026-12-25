@@ -5,6 +5,8 @@ import { RunQueue } from "../../core/runQueue.ts";
 import { HookResponse } from "../../domain/Delivery.ts";
 import type { FinishStatus } from "../../domain/Run.ts";
 import { Run, RunLogChunk } from "../../domain/Run.ts";
+import { RunSpan, type Span } from "../../domain/Span.ts";
+import { testSpan } from "../../domain/testing.ts";
 import { POLL_INTERVAL } from "./runs.ts";
 import { cliTestLayer, ErrorOutput, jsonLinesOf, jsonOf, runAuto } from "../testing.ts";
 
@@ -20,7 +22,11 @@ const triggerHello = (event: unknown) =>
   );
 
 /** Claims the queued run, writes `lines` to stdout and finishes it as a worker would. */
-const work = (lines: ReadonlyArray<string>, status: FinishStatus = "succeeded") =>
+const work = (
+  lines: ReadonlyArray<string>,
+  status: FinishStatus = "succeeded",
+  spans: ReadonlyArray<Span> = [],
+) =>
   Effect.gen(function* () {
     const queue = yield* RunQueue;
     const [claimed] = yield* queue.claim({ workerId: WORKER, slots: 1 });
@@ -30,6 +36,7 @@ const work = (lines: ReadonlyArray<string>, status: FinishStatus = "succeeded") 
     for (const text of lines) {
       yield* queue.appendLogs(id, lease, [{ stream: "stdout", text }]);
     }
+    yield* queue.appendSpans(id, lease, spans);
     yield* queue.appendLogs(id, lease, [{ stream: "system", text: "run: done\n" }]);
     yield* queue.finish(id, {
       ...lease,
@@ -112,6 +119,42 @@ describe("auto runs", () => {
 
       const human = yield* runAuto(["runs", "logs", id], { tty: true });
       assert.deepStrictEqual([human.stdout, human.stderr], ["hola, auto!\n", "auto: run: done\n"]);
+    }).pipe(Effect.provide(cliTestLayer())),
+  );
+
+  it.effect("trace prints the spans as JSON, and as a tree on a terminal", () =>
+    Effect.gen(function* () {
+      yield* createHello;
+      const { run } = yield* triggerHello({ name: "auto" });
+      const id = run?.id ?? "";
+      const none = yield* runAuto(["runs", "trace", id], { tty: true });
+      assert.strictEqual(none.stdout, "(no trace)\n");
+
+      yield* work([], "succeeded", [
+        testSpan(1, "child", {
+          parentSpanId: "root",
+          startMs: 50,
+          durationMs: 50,
+          status: "error",
+          statusMessage: "boom",
+        }),
+        testSpan(2, "root"),
+      ]);
+      const spans = jsonOf(Schema.Array(RunSpan), yield* runAuto(["runs", "trace", id]));
+      assert.deepStrictEqual(
+        spans.map((span) => [span.runId, span.seq, span.name]),
+        [
+          [id, 1, "child"],
+          [id, 2, "root"],
+        ],
+      );
+      const human = yield* runAuto(["runs", "trace", id], { tty: true });
+      assert.deepStrictEqual(human.stdout.split("\n"), [
+        "2 spans · 100 ms",
+        `root     100 ms  ${"▇".repeat(24)}`,
+        `  child   50 ms  ${"·".repeat(12)}${"▇".repeat(12)}  ERROR boom`,
+        "",
+      ]);
     }).pipe(Effect.provide(cliTestLayer())),
   );
 

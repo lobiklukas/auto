@@ -20,6 +20,8 @@ export const RunMessage = UiSchema.TaggedEnum({
   ClickedCopy: { what: Copyable },
   Copied: { what: Copyable, copied: Schema.Boolean },
   ToggledWrap: { pressed: Schema.Boolean },
+  /** A trace row was pressed: it opens, or closes when it is the open one. */
+  ToggledSpan: { key: Schema.String },
 });
 export type RunMessage = typeof RunMessage.Type;
 
@@ -28,7 +30,9 @@ export const RunModel = Schema.Struct({
   actionError: Schema.NullOr(Schema.String),
   /** Long log lines wrap; off, the terminal scrolls sideways. */
   wrap: Schema.Boolean,
+  /** The `SpanRow` key of the trace row that shows its details. */
+  openSpan: Schema.NullOr(Schema.String),
 });
 export type RunModel = typeof RunModel.Type;
 
-export const initModel = (): RunModel => ({ actionError: null, wrap: true });
+export const initModel = (): RunModel => ({ actionError: null, wrap: true, openSpan: null });

@@ -19,6 +19,7 @@ import { Notification } from "../domain/Notification.ts";
 import { Run, RunLogPage, type RunStatus } from "../domain/Run.ts";
 import { Secret, SecretInput, SecretUpdate } from "../domain/Secret.ts";
 import { SessionLogin } from "../domain/Session.ts";
+import { MAX_SPAN_PAGE_LIMIT, type RunSpan, RunSpanPage } from "../domain/Span.ts";
 import { apiPaths, type ListQueryParams } from "../routes.ts";
 
 export class AutoClientError extends Schema.TaggedError<AutoClientError>()("AutoClientError", {
@@ -104,6 +105,8 @@ export interface AutoClientService {
   readonly getRun: (id: RunId) => Effect.Effect<Run, AutoClientError>;
   /** Log chunks with `seq > after`. */
   readonly getRunLogs: (id: RunId, after: number) => Effect.Effect<RunLogPage, AutoClientError>;
+  /** Up to a full page of spans with `seq > after`; `allRunSpans` reads every page. */
+  readonly getRunSpans: (id: RunId, after: number) => Effect.Effect<RunSpanPage, AutoClientError>;
   readonly cancelRun: (id: RunId) => Effect.Effect<Run, AutoClientError>;
   /** A new run with the same event. */
   readonly retryRun: (id: RunId) => Effect.Effect<Run, AutoClientError>;
@@ -122,6 +125,23 @@ export interface AutoClientService {
     payload: HookPayload,
   ) => Effect.Effect<HookResponse, AutoClientError>;
 }
+
+/** Every span recorded so far with `seq > after`, page by page; `done` when no more will come. */
+export const allRunSpans = Effect.fn("allRunSpans")(function* (
+  client: Pick<AutoClientService, "getRunSpans">,
+  id: RunId,
+  after: number,
+) {
+  const spans: Array<RunSpan> = [];
+  let cursor = after;
+  while (true) {
+    const page = yield* client.getRunSpans(id, cursor);
+    spans.push(...page.spans);
+    const reached = page.spans.at(-1)?.seq;
+    if (reached === undefined || reached >= page.lastSeq) return { spans, done: page.done };
+    cursor = reached;
+  }
+});
 
 export type AutoClientOptions = {
   /** Prepended to every path; "" keeps them relative (the page's origin in a browser). */
@@ -301,6 +321,12 @@ export const makeAutoClient = (options: AutoClientOptions) =>
       ),
       getRunLogs: Effect.fn("AutoClient.getRunLogs")((id, after) =>
         send(HttpClientRequest.get(apiPaths.runLogs(id, { after })), RunLogPage),
+      ),
+      getRunSpans: Effect.fn("AutoClient.getRunSpans")((id, after) =>
+        send(
+          HttpClientRequest.get(apiPaths.runSpans(id, { after, limit: MAX_SPAN_PAGE_LIMIT })),
+          RunSpanPage,
+        ),
       ),
       cancelRun: Effect.fn("AutoClient.cancelRun")((id) =>
         send(HttpClientRequest.post(apiPaths.runCancel(id)), Run),

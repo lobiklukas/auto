@@ -1,6 +1,7 @@
 /**
  * Application operations for runs: queue one (deduplicated per the
- * automation's policy), read runs and their logs, cancel, retry.
+ * automation's policy), read runs, their logs and their
+ * traces, cancel, retry.
  */
 import { Context, Effect, Layer } from "effect";
 import {
@@ -21,9 +22,10 @@ import {
   type RunStatus,
   type RunStorageError,
 } from "../domain/Run.ts";
+import { DEFAULT_SPAN_PAGE_LIMIT, type RunSpanPage } from "../domain/Span.ts";
 import { Automations } from "./automations.ts";
 import { mintRunId } from "./ids.ts";
-import { type EnqueueResult, RunLogStore, RunStore } from "./stores.ts";
+import { type EnqueueResult, RunLogStore, RunSpanStore, RunStore } from "./stores.ts";
 import { nowIso } from "./time.ts";
 
 export type EnqueueInput = {
@@ -47,6 +49,13 @@ export type LogPageInput = {
   readonly limit?: number | undefined;
 };
 
+export type SpanPageInput = {
+  /** A `SpanCursor`; default 0. */
+  readonly after?: number | undefined;
+  /** A `SpanPageLimit`; default `DEFAULT_SPAN_PAGE_LIMIT`. */
+  readonly limit?: number | undefined;
+};
+
 export type RunsShape = {
   /** Fails with AutomationNotFound when the automation was deleted meanwhile. */
   readonly enqueue: (
@@ -58,6 +67,10 @@ export type RunsShape = {
     id: RunId,
     page: LogPageInput,
   ) => Effect.Effect<RunLogPage, RunNotFound | RunStorageError>;
+  readonly spans: (
+    id: RunId,
+    page: SpanPageInput,
+  ) => Effect.Effect<RunSpanPage, RunNotFound | RunStorageError>;
   /** Cancels a queued run, asks the worker of a running one to stop; a finished run is unchanged. */
   readonly cancel: (id: RunId) => Effect.Effect<Run, RunNotFound | RunStorageError>;
   /** Queues a new run with the same event, skipping dedupe. Only finished runs can be retried. */
@@ -80,6 +93,7 @@ const DEDUPE_STATUSES: Record<DedupePolicy, ReadonlyArray<RunStatus>> = {
 const make = Effect.gen(function* () {
   const store = yield* RunStore;
   const logStore = yield* RunLogStore;
+  const spanStore = yield* RunSpanStore;
   const automations = yield* Automations;
 
   const newRun = Effect.fn("Runs.newRun")(function* (input: EnqueueInput) {
@@ -144,6 +158,18 @@ const make = Effect.gen(function* () {
     return { chunks, lastSeq, done: isFinished(run.status) && reached >= lastSeq };
   });
 
+  const spans = Effect.fn("Runs.spans")(function* (id: RunId, page: SpanPageInput) {
+    const run = yield* get(id);
+    const after = page.after ?? 0;
+    const limit = page.limit ?? DEFAULT_SPAN_PAGE_LIMIT;
+    const [found, lastSeq] = yield* Effect.all([
+      spanStore.list(id, { after, limit }),
+      spanStore.lastSeq(id),
+    ]);
+    const reached = found.at(-1)?.seq ?? after;
+    return { spans: found, lastSeq, done: isFinished(run.status) && reached >= lastSeq };
+  });
+
   const cancel = Effect.fn("Runs.cancel")(function* (id: RunId) {
     const cancelled = yield* store.cancel({ id, finishedAt: yield* nowIso });
     if (cancelled === undefined) return yield* new RunNotFound({ id });
@@ -172,7 +198,7 @@ const make = Effect.gen(function* () {
     return queued.run;
   });
 
-  return Runs.of({ enqueue, list, get, logs, cancel, retry });
+  return Runs.of({ enqueue, list, get, logs, spans, cancel, retry });
 });
 
 export const RunsLive = Layer.effect(Runs, make);

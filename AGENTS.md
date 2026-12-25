@@ -89,11 +89,15 @@ The source of truth is `docs/plans/contract.md`; change it there first. In short
   worker's lease expires. Logs are chunks: `GET /api/runs/:id/logs?after=<seq>`. A workflow's structured
   result is any JSON value (max 32 KiB, secrets masked) it writes to `$AUTO_STATE_DIR/result.json`; the
   worker reports it in `finish` and it is stored on the run as `result` (`null` when absent or invalid).
+- Traces: a workflow appends OTLP/JSON lines to `AUTO_TRACE_FILE` (`$AUTO_STATE_DIR/traces-<attempt>.jsonl`);
+  `runWorkflow` does it for every Effect span and `trace(name, options?, fn)` / `step` for a plain Node or Bun
+  workflow. The worker masks and ships the spans under the lease; `GET /api/runs/:id/spans?after=<seq>`, the run page
+  and `auto runs trace` show them (`src/domain/spanTree.ts` builds the rows). A tracing problem never fails a run.
 - Executor protocol (`Bearer $AUTO_EXECUTOR_TOKEN`): `POST /api/executor/claim` → `{ runs: ClaimedRun[] }`,
-  then `/api/executor/runs/:id/{heartbeat,logs,finish}`.
+  then `/api/executor/runs/:id/{heartbeat,logs,spans,finish}`.
 - Workflow env: plain env, secret bindings, then `AUTO_EVENT`, `AUTO_RUN_ID`, `AUTO_AUTOMATION_ID`,
   `AUTO_AUTOMATION_NAME`, `AUTO_WORKDIR`, `AUTO_AUTO_DIR`, `AUTO_RUNTIME`, `AUTO_ATTEMPT`, `AUTO_STATE_DIR`,
-  `AUTO_PORT_BASE`, `AUTO_URL`. Secret values are masked as `***` in logs.
+  `AUTO_PORT_BASE`, `AUTO_URL`, `AUTO_TRACE_FILE`. Secret values are masked as `***` in logs.
 - Steps: `step(name, schema?, fn)` from `@auto/sdk` saves the schema's JSON-encoded result in
   `$AUTO_STATE_DIR/steps/<name>.json` and reuses it on a resumed attempt; an SDK helper, not required by the
   platform (step files are not secret-masked).
@@ -105,5 +109,5 @@ The source of truth is `docs/plans/contract.md`; change it there first. In short
   With `OTEL_EXPORTER_OTLP_ENDPOINT` and `OTEL_TRACES_EXPORTER=otlp` / `OTEL_METRICS_EXPORTER=otlp` /
   `OTEL_LOGS_EXPORTER=otlp` it exports Effect's traces, metrics and logs over OTLP/HTTP JSON and flushes
   (bounded, 3 s) before the workflow settles; a malformed `OTEL_*` tuning variable disables export with a
-  warning rather than failing the run. OTLP bypasses the worker's secret masking (never log secrets) and auto
-  does not store OTLP telemetry.
+  warning rather than failing the run. OTLP bypasses the worker's secret masking (never log secrets); auto
+  stores the spans of the trace file only, not metrics or OTLP logs.

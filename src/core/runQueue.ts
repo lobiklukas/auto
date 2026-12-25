@@ -1,7 +1,7 @@
 /**
  * The server side of the executor protocol: workers claim queued runs (with
  * their automation and decrypted secrets), keep the lease alive, append logs
- * and finish. Expired leases are settled lazily on every claim.
+ * and spans, and finish. Expired leases are settled lazily on every claim.
  */
 import { Context, Effect, Layer, Result, Schema } from "effect";
 import { type Automation, bindingEnv } from "../domain/Automation.ts";
@@ -16,10 +16,17 @@ import type {
 import type { RunId } from "../domain/Ids.ts";
 import { LeaseLost, type Run, RunNotFound, type RunStorageError } from "../domain/Run.ts";
 import type { SecretStorageError, SecretValue } from "../domain/Secret.ts";
+import type { Span } from "../domain/Span.ts";
 import { Background } from "./background.ts";
 import { Notifier } from "./notifier.ts";
 import { Secrets } from "./secrets.ts";
-import { type ClaimedRow, type ExpiredLeases, RunLogStore, RunStore } from "./stores.ts";
+import {
+  type ClaimedRow,
+  type ExpiredLeases,
+  RunLogStore,
+  RunSpanStore,
+  RunStore,
+} from "./stores.ts";
 import { isoAfter, nowIso } from "./time.ts";
 
 export const DEFAULT_LEASE_MS = 60_000;
@@ -43,6 +50,11 @@ export type RunQueueShape = {
     lease: Lease,
     chunks: ReadonlyArray<LogChunkInput>,
   ) => Effect.Effect<{ readonly lastSeq: number }, LeaseError>;
+  readonly appendSpans: (
+    id: RunId,
+    lease: Lease,
+    spans: ReadonlyArray<Span>,
+  ) => Effect.Effect<{ readonly lastSeq: number }, LeaseError>;
   readonly finish: (id: RunId, request: FinishRequest) => Effect.Effect<Run, LeaseError>;
   readonly expireLeases: () => Effect.Effect<ExpiredLeases, RunStorageError>;
 };
@@ -64,6 +76,7 @@ const bindingNames = (
 const make = Effect.gen(function* () {
   const store = yield* RunStore;
   const logs = yield* RunLogStore;
+  const spanStore = yield* RunSpanStore;
   const secrets = yield* Secrets;
   const notifier = yield* Notifier;
   const background = yield* Background;
@@ -223,6 +236,16 @@ const make = Effect.gen(function* () {
     return { lastSeq };
   });
 
+  const appendSpans = Effect.fn("RunQueue.appendSpans")(function* (
+    id: RunId,
+    lease: Lease,
+    spans: ReadonlyArray<Span>,
+  ) {
+    const lastSeq = yield* spanStore.append({ id, ...lease, spans });
+    if (lastSeq === undefined) return yield* leaseFailure(id, lease);
+    return { lastSeq };
+  });
+
   const finish = Effect.fn("RunQueue.finish")(function* (id: RunId, request: FinishRequest) {
     const finished = yield* store.finish({ id, ...request, finishedAt: yield* nowIso });
     if (finished === undefined) {
@@ -232,7 +255,7 @@ const make = Effect.gen(function* () {
     return finished;
   });
 
-  return RunQueue.of({ claim, heartbeat, appendLogs, finish, expireLeases });
+  return RunQueue.of({ claim, heartbeat, appendLogs, appendSpans, finish, expireLeases });
 });
 
 export const RunQueueLive = Layer.effect(RunQueue, make);

@@ -73,7 +73,8 @@ repeat the step.
    a body already received: `auto deliveries replay <dlv_…>`. A `schedule` automation has no hook:
    `auto trigger` fails with `401 HookRejected`; run it with `auto automations run` or wait for its slot.
 7. **Watch**: `auto runs wait <run_…>` (exit code = outcome), then `auto runs logs <run_…>`; or
-   `auto runs logs <run_…> -f` to stream until the run ends. Done when `runs wait` exits 0. When it does not,
+   `auto runs logs <run_…> -f` to stream until the run ends. `auto runs trace <run_…>` prints its spans (what ran
+   inside what, how long, what failed; model and tool calls for an agent). Done when `runs wait` exits 0. When it does not,
    `auto notifications list --run <run_…>` shows whether the automation's webhook was notified.
 
 While editing a workflow, `auto dev <repo> [--auto-dir …] --event <repo>/<auto-dir>/event.json` is the
@@ -120,7 +121,12 @@ program returns is written to `$AUTO_STATE_DIR/result.json` (and shown as `resul
 `Effect.withSpan`, `Effect.log` and `Metric` come free. See `examples/effect-auto/.auto/workflow.ts`; run it
 with `auto run examples/effect-auto`.
 
-To export traces, metrics and logs to an OTLP collector, set the standard variables in the automation's env
+Every span shows on the run page and in `auto runs trace`, with nothing to configure. A workflow without Effect
+uses `trace(name, options?, fn)` from `@auto/sdk`; any other program appends OTLP/JSON lines to `$AUTO_TRACE_FILE`.
+Give an agent's spans `gen_ai.*` attributes (`gen_ai.operation.name` `invoke_agent` / `chat` / `execute_tool`) to
+have them shown as model and tool calls: see `examples/agent-auto` (`.auto` with Effect, `.auto-node` without).
+
+To also export traces, metrics and logs to an OTLP collector, set the standard variables in the automation's env
 (or `--env` for `auto run`): `OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318` plus
 `OTEL_TRACES_EXPORTER=otlp`, `OTEL_METRICS_EXPORTER=otlp` and/or `OTEL_LOGS_EXPORTER=otlp` (each signal
 exports only when its own exporter variable includes `otlp`), optionally `OTEL_SERVICE_NAME` and
@@ -129,7 +135,7 @@ exports only when its own exporter variable includes `otlp`), optionally `OTEL_S
 malformed `OTEL_*` tuning variable (e.g. `OTEL_EXPORTER_OTLP_TIMEOUT=5s`) disables export with a warning
 rather than failing the run, and flushes are bounded to 3 s so a hung collector cannot stall a workflow. A
 local collector is `docker run --rm -p 4318:4318 -p 16686:16686 jaegertracing/all-in-one`; open
-http://localhost:16686. `auto` does not store OTLP telemetry itself. Resource attributes carry `auto.run_id`,
+http://localhost:16686. `auto` stores the spans, not metrics or OTLP logs. Resource attributes carry `auto.run_id`,
 `auto.automation_id`, `auto.automation_name` and `auto.attempt`. OTLP export bypasses the worker's secret
 masking: never log secrets.
 

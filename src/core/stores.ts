@@ -2,8 +2,8 @@
  * Storage contracts. Memory adapters live in `./memory/`; the platform provides
  * durable ones, and `storeContract` (`./testing.ts`) holds every adapter to
  * the same behavior. `AutomationStore.remove`, `RunStore.enqueue`,
- * `claim`, `cancel`, `expireLeases`, `finish` and `RunLogStore.append` are store operations because each must be atomic (one
- * SQL statement or batch).
+ * `claim`, `cancel`, `expireLeases`, `finish`, `RunLogStore.append` and `RunSpanStore.append` are store operations because
+ * each must be atomic (one SQL statement or batch).
  */
 import { Context, type Effect, Schema } from "effect";
 import type { Automation, AutomationStorageError } from "../domain/Automation.ts";
@@ -26,6 +26,7 @@ import type {
   RunStorageError,
 } from "../domain/Run.ts";
 import { SecretName, type SecretStorageError } from "../domain/Secret.ts";
+import type { RunSpan, Span } from "../domain/Span.ts";
 
 export type AutomationStoreShape = {
   readonly insert: (automation: Automation) => Effect.Effect<void, AutomationStorageError>;
@@ -224,6 +225,29 @@ export class RunLogStore extends Context.Service<RunLogStore, RunLogStoreShape>(
   "auto/RunLogStore",
 ) {}
 
+export type RunSpanStoreShape = {
+  /**
+   * Appends the spans the run does not have yet (by trace and span id) in order,
+   * with ascending `seq` numbers (from 1, gaps allowed), and returns the last
+   * one, while the run is held under this lease; `undefined` (nothing appended)
+   * when it is not.
+   */
+  readonly append: (
+    input: LeaseInput & { readonly spans: ReadonlyArray<Span> },
+  ) => Effect.Effect<number | undefined, RunStorageError>;
+  /** Spans with `seq > after`, ascending. */
+  readonly list: (
+    runId: RunId,
+    page: { readonly after: number; readonly limit: number },
+  ) => Effect.Effect<ReadonlyArray<RunSpan>, RunStorageError>;
+  /** 0 when the run has no spans. */
+  readonly lastSeq: (runId: RunId) => Effect.Effect<number, RunStorageError>;
+};
+
+export class RunSpanStore extends Context.Service<RunSpanStore, RunSpanStoreShape>()(
+  "auto/RunSpanStore",
+) {}
+
 export type DeliveryFilter = {
   readonly automationId?: AutomationId | undefined;
   readonly status?: DeliveryStatus | undefined;
@@ -287,6 +311,7 @@ export type Stores =
   | SecretStore
   | RunStore
   | RunLogStore
+  | RunSpanStore
   | DeliveryStore
   | NotificationStore
   | ScheduleStore;

@@ -27,6 +27,26 @@ const RunOutput = Schema.Struct({
   stateDir: Schema.String,
 });
 
+describe("auto run examples/agent-auto", () => {
+  for (const autoDir of [".auto", ".auto-node"]) {
+    it.live(`runs the scripted agent of ${autoDir} without a server and prints its trace`, () =>
+      Effect.gen(function* () {
+        const stateRoot = yield* tempDirectory("auto-run-agent-");
+        const ran = yield* runAuto(
+          ["run", "examples/agent-auto", "--auto-dir", autoDir, "--state-root", stateRoot],
+          { tty: true, env: { AUTO_URL: "", XDG_CONFIG_HOME: stateRoot } },
+        );
+        assert.strictEqual(ran.exitCode, 0, ran.stderr);
+        assert.match(ran.stdout, /\d+ spans · \d model calls · \d tool calls · [\d,]+ tokens in/);
+        // The agent inside the step, a tool that worked and the one that did not.
+        assert.match(ran.stdout, /auto\.step\.answer .*\n +invoke_agent docs-agent /);
+        assert.match(ran.stdout, /execute_tool list_docs/);
+        assert.match(ran.stdout, /execute_tool read_doc .*ERROR ENOENT/);
+      }).pipe(Effect.provide(cliTestLayer())),
+    );
+  }
+});
+
 describe("auto run examples/effect-auto", () => {
   it.live("runs the Effect workflow locally, with no OTLP env set, and reports its result", () =>
     Effect.gen(function* () {

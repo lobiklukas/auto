@@ -12,6 +12,7 @@ import {
   finishes,
   type CallReply,
   type HeartbeatReply,
+  shippedSpans,
   shippedText,
   TEST_API_URL,
   TEST_PORT_RANGE_START,
@@ -97,14 +98,52 @@ describe("executeRun", () => {
         GREETING: "hola",
       });
       expect(path.basename(env["AUTO_STATE_DIR"] ?? "")).toBe(claimed.run.id);
+      expect(env["AUTO_TRACE_FILE"]).toBe(path.join(env["AUTO_STATE_DIR"] ?? "", "traces-1.jsonl"));
       expect(env["PATH"]).toBeDefined();
-      expect(Object.keys(env).filter((key) => key.startsWith("AUTO_"))).toHaveLength(11);
+      expect(Object.keys(env).filter((key) => key.startsWith("AUTO_"))).toHaveLength(12);
       // The secret value reaches the process but never the logs.
       expect(env["API_KEY"]).toBe("***");
       expect(finishes(calls).map((call) => call.outcome)).toEqual([
         { status: "succeeded", exitCode: 0, error: null, result: null },
       ]);
       expect(shippedText(calls, "system")).toContain("run: env");
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("ships the spans of the trace file, masked, before it finishes the run", () =>
+    Effect.gen(function* () {
+      const line = JSON.stringify({
+        resourceSpans: [
+          {
+            scopeSpans: [
+              {
+                spans: [
+                  {
+                    traceId: "t1",
+                    spanId: "s1",
+                    name: "call k-123",
+                    startTimeUnixNano: "1000000",
+                    endTimeUnixNano: "3000000",
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      });
+      const repo = yield* workflowRepo({
+        run: `echo '${line}' >> "$AUTO_TRACE_FILE"; echo nonsense >> "$AUTO_TRACE_FILE"; exit 3`,
+      });
+      const calls = yield* execute(
+        claimedRun({ repo, secrets: [{ env: "API_KEY", value: "k-123" }] }),
+      );
+
+      expect(shippedSpans(calls)).toMatchObject([{ name: "call ***", startMs: 1, durationMs: 2 }]);
+      expect(calls.findIndex((call) => call._tag === "Spans")).toBeLessThan(
+        calls.findIndex((call) => call._tag === "Finish"),
+      );
+      expect(shippedText(calls, "system")).toContain("trace incomplete: skipped lines");
+      expect(finishes(calls).map((call) => call.outcome.exitCode)).toEqual([3]);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 

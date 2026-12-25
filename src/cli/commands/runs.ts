@@ -1,13 +1,19 @@
-/** `auto runs list|get|logs|cancel|retry|wait`. */
+/** `auto runs list|get|logs|trace|cancel|retry|wait`. */
 import { Duration, Effect, Option, Schedule, Stream } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
-import { AutoClient, type AutoClientError, isTransient } from "../../client/AutoClient.ts";
+import {
+  allRunSpans,
+  AutoClient,
+  type AutoClientError,
+  isTransient,
+} from "../../client/AutoClient.ts";
 import { RunId } from "../../domain/Ids.ts";
 import { isFinished, LogCursor, type Run, RunListLimit, RunStatus } from "../../domain/Run.ts";
 import { withAutoClient } from "../connection.ts";
 import { runNotSucceeded } from "../failures.ts";
 import { listFilterFlags, listQuery } from "../listFilters.ts";
 import { emit, fields, jsonOutput, orDash, table, writeLog, writeStdout } from "../output.ts";
+import { runTraceText } from "../traceText.ts";
 
 /** How often `wait` and `logs -f` ask again. */
 export const POLL_INTERVAL = Duration.millis(500);
@@ -133,6 +139,21 @@ const logs = Command.make(
   withAutoClient,
 );
 
+const trace = Command.make(
+  "trace",
+  { id: idArgument },
+  Effect.fn("cli.runs.trace")(function* ({ id }) {
+    const client = yield* AutoClient;
+    const { spans } = yield* allRunSpans(client, id, 0);
+    yield* emit(spans, runTraceText);
+  }),
+).pipe(
+  Command.withDescription(
+    "Print the OpenTelemetry spans the run's workflow recorded, as a tree; with --json, an array of spans",
+  ),
+  withAutoClient,
+);
+
 const cancel = Command.make(
   "cancel",
   { id: idArgument },
@@ -181,5 +202,5 @@ const wait = Command.make(
 
 export const runs = Command.make("runs").pipe(
   Command.withDescription("Inspect, follow, cancel and retry runs"),
-  Command.withSubcommands([list, get, logs, cancel, retry, wait]),
+  Command.withSubcommands([list, get, logs, trace, cancel, retry, wait]),
 );

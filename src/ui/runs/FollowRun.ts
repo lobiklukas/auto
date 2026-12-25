@@ -1,10 +1,12 @@
 /**
- * One run and its logs as they come: the run and the chunks after the last
- * one read, every second, until the run is finished and its last chunk read.
+ * One run, its logs and its trace as they come: the run and the chunks and spans
+ * after the last ones read, every second, until the run is finished and
+ * everything read.
  */
 import { Effect, Schedule, Schema, Stream } from "effect";
 import { Query } from "effect/ui";
 import {
+  allRunSpans,
   AutoClient,
   AutoClientError,
   type AutoClientService,
@@ -12,33 +14,38 @@ import {
 } from "../../client/AutoClient.ts";
 import { RunId } from "../../domain/Ids.ts";
 import { isFinished, Run, RunLogChunk } from "../../domain/Run.ts";
+import { RunSpan } from "../../domain/Span.ts";
 
 export const FOLLOW_INTERVAL = "1 second";
 
 export const FollowedRun = Schema.Struct({
   run: Run,
   logs: Schema.Array(RunLogChunk),
-  /** The run is finished and every chunk is read: nothing more will come. */
+  spans: Schema.Array(RunSpan),
+  /** The run is finished and every chunk and span is read: nothing more will come. */
   done: Schema.Boolean,
 });
 export type FollowedRun = typeof FollowedRun.Type;
 
 /** The polls of one run; a passing outage keeps the last value showing while it tries again. */
 export const followRun = (
-  client: Pick<AutoClientService, "getRun" | "getRunLogs">,
+  client: Pick<AutoClientService, "getRun" | "getRunLogs" | "getRunSpans">,
   id: RunId,
 ): Stream.Stream<FollowedRun, AutoClientError> => {
   const read = (previous: FollowedRun | null) => {
     const cursor = previous?.logs.at(-1)?.seq ?? 0;
-    return Effect.all([client.getRun(id), client.getRunLogs(id, cursor)], {
-      concurrency: "unbounded",
-    }).pipe(
+    const spanCursor = previous?.spans.at(-1)?.seq ?? 0;
+    return Effect.all(
+      [client.getRun(id), client.getRunLogs(id, cursor), allRunSpans(client, id, spanCursor)],
+      { concurrency: "unbounded" },
+    ).pipe(
       Effect.tapError((error) => (isTransient(error) ? Query.reconnecting : Effect.void)),
       Effect.retry({ while: isTransient, schedule: Schedule.spaced(FOLLOW_INTERVAL) }),
-      Effect.map(([run, page]): FollowedRun => ({
+      Effect.map(([run, page, trace]): FollowedRun => ({
         run,
         logs: [...(previous?.logs ?? []), ...page.chunks.filter((chunk) => chunk.seq > cursor)],
-        done: isFinished(run.status) && page.done,
+        spans: [...(previous?.spans ?? []), ...trace.spans],
+        done: isFinished(run.status) && page.done && trace.done,
       })),
     );
   };

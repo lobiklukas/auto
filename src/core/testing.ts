@@ -6,10 +6,11 @@ import { describe, expect, it } from "@effect/vitest";
 import { Effect, Layer, Redacted } from "effect";
 import * as Base64 from "effect/encoding/Base64";
 import type { Automation } from "../domain/Automation.ts";
-import { MAX_LOG_CHUNKS_PER_REQUEST } from "../domain/Executor.ts";
+import { MAX_LOG_CHUNKS_PER_REQUEST, MAX_SPANS_PER_REQUEST } from "../domain/Executor.ts";
 import { AutomationId, NotificationId, RunId, SecretId } from "../domain/Ids.ts";
 import type { Notification } from "../domain/Notification.ts";
 import type { Run } from "../domain/Run.ts";
+import type { Span } from "../domain/Span.ts";
 import { coreLive } from "./app.ts";
 import { memoryInfrastructure } from "./memory/index.ts";
 import type { NotificationSender } from "./notificationSender.ts";
@@ -21,6 +22,7 @@ import {
   LOST_WHILE_CANCELLING,
   NotificationStore,
   RunLogStore,
+  RunSpanStore,
   RunStore,
   ScheduleStore,
   SecretStore,
@@ -67,6 +69,20 @@ const testAutomation = (n: number, overrides: Partial<Automation> = {}): Automat
   createdAt: at(0),
   updatedAt: at(0),
   ...overrides,
+});
+
+const testSpan = (name: string, text = ""): Span => ({
+  traceId: "trace",
+  spanId: `id of ${name}`,
+  parentSpanId: null,
+  name,
+  kind: "internal",
+  startMs: 1_767_225_600_000.125,
+  durationMs: 0.25,
+  status: "error",
+  statusMessage: "boom",
+  attributes: { text, count: 2, list: [true, null] },
+  events: [{ name: "log", timeMs: 1_767_225_600_000.25, attributes: { level: "info" } }],
 });
 
 const testRun = (
@@ -504,6 +520,70 @@ export const storeContract = (name: string, stores: Layer.Layer<Stores>): void =
         const page = yield* logs.list(run.id, { after: 0, limit: MAX_LOG_CHUNKS_PER_REQUEST });
         expect(page.map((each) => each.text)).toEqual(texts);
         expect(page.map((each) => each.seq)).toEqual(texts.map((_, n) => n + 1));
+      }).pipe(Effect.provide(stores)),
+    );
+
+    it.effect("appends each span once, in order, only for the lease's holder", () =>
+      Effect.gen(function* () {
+        const automation = testAutomation(1);
+        const run = testRun(1, automation, 1);
+        const store = yield* seed([automation], [run]);
+        const spans = yield* RunSpanStore;
+        const append = (attempt: number, names: ReadonlyArray<string>, text = "") =>
+          spans.append({
+            id: run.id,
+            workerId: "w1",
+            attempt,
+            spans: names.map((name) => testSpan(name, text)),
+          });
+        const names = Effect.map(spans.list(run.id, { after: 0, limit: 100 }), (all) =>
+          all.map((span) => [span.name, span.attempt]),
+        );
+
+        expect(yield* append(1, ["early"])).toBeUndefined();
+        expect(yield* spans.lastSeq(run.id)).toBe(0);
+        yield* claim("w1", 1, 10);
+        expect(yield* append(1, ["a", "b"])).toBe(2);
+        // A batch sent again after a lost answer, with one new span: the first write stays.
+        yield* append(1, ["a", "b", "c", "c"], "again");
+        const [first] = yield* spans.list(run.id, { after: 0, limit: 1 });
+        expect(first).toEqual({ runId: run.id, seq: 1, attempt: 1, ...testSpan("a") });
+
+        yield* store.expireLeases(at(71));
+        yield* claim("w1", 1, 72);
+        expect(yield* append(1, ["stale"])).toBeUndefined();
+        yield* append(2, ["d"]);
+        expect(yield* names).toEqual([
+          ["a", 1],
+          ["b", 1],
+          ["c", 1],
+          ["d", 2],
+        ]);
+
+        const all = yield* spans.list(run.id, { after: 0, limit: 100 });
+        const last = all.at(-1);
+        expect(yield* spans.lastSeq(run.id)).toBe(last?.seq);
+        expect(yield* spans.list(run.id, { after: all[2]?.seq ?? 0, limit: 100 })).toEqual([last]);
+      }).pipe(Effect.provide(stores)),
+    );
+
+    it.effect("appends a full request of the largest spans", () =>
+      Effect.gen(function* () {
+        const automation = testAutomation(1);
+        const run = testRun(1, automation, 1);
+        yield* seed([automation], [run]);
+        yield* claim("w1", 1, 10);
+        const spans = yield* RunSpanStore;
+        // 3 MB in all, more than one D1 statement binds; quotes double when the JSON is nested.
+        const sent = Array.from({ length: MAX_SPANS_PER_REQUEST }, (_, n) =>
+          testSpan(`span ${n}`, '"'.repeat(15_000)),
+        );
+        const lease = { id: run.id, workerId: "w1", attempt: 1 };
+        expect(yield* spans.append({ ...lease, spans: sent })).toBe(MAX_SPANS_PER_REQUEST);
+        const stored = yield* spans.list(run.id, { after: 0, limit: MAX_SPANS_PER_REQUEST });
+        expect(stored.map(({ name, attributes }) => ({ name, attributes }))).toEqual(
+          sent.map(({ name, attributes }) => ({ name, attributes })),
+        );
       }).pipe(Effect.provide(stores)),
     );
 

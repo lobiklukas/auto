@@ -11,6 +11,7 @@ import { memoryAutomationStore } from "./automations.ts";
 import { memoryDeliveryStore } from "./deliveries.ts";
 import { memoryNotificationStore } from "./notifications.ts";
 import { memoryRunLogStore } from "./runLogs.ts";
+import { memoryRunSpanStore } from "./runSpans.ts";
 import { memoryRunStore } from "./runs.ts";
 import { memoryScheduleStore } from "./schedule.ts";
 import { memorySecretStore } from "./secrets.ts";
@@ -21,6 +22,7 @@ export const memoryStores: Layer.Layer<Stores> = Layer.mergeAll(
   memoryAutomationStore,
   memoryRunStore,
   memoryRunLogStore,
+  memoryRunSpanStore,
   memorySecretStore,
   memoryDeliveryStore,
   memoryNotificationStore,

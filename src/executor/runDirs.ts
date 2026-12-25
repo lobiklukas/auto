@@ -21,6 +21,10 @@ export const MIRRORS_DIR = "mirrors";
 export const runStateDir = (path: Path.Path, stateRoot: string, runId: RunId): string =>
   path.join(stateRoot, runId);
 
+/** Where an attempt's workflow appends its spans (`AUTO_TRACE_FILE`), in its state dir. */
+export const runTraceFile = (path: Path.Path, stateDir: string, attempt: number): string =>
+  path.join(stateDir, `traces-${attempt}.jsonl`);
+
 /** The run's checkout of a git repository. */
 export const runCheckoutDir = (path: Path.Path, stateRoot: string, runId: RunId): string =>
   path.join(stateRoot, CHECKOUTS_DIR, runId);

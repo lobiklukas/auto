@@ -12,7 +12,9 @@
   git fetch through that one command's env, never argv (visible in `ps`) or a stored git config. Like any
   container env they stay in the container's config (`docker inspect`) while it exists, readable by
   whoever holds the Docker socket.
-- OTLP export leaves the workflow process directly and is not masked: never log or emit secrets to
+- The worker masks secret values in a run's spans before shipping them, also as they read inside a JSON string. It
+  only reads a regular, non-symlink trace file, in bounded pieces; a tracing problem never fails a run.
+- OTLP export to a collector leaves the workflow process directly and is not masked: never log or emit secrets to
   telemetry, and treat `OTEL_EXPORTER_OTLP_HEADERS` as a secret like any other.
 - The Docker socket is root on its host. The worker holds it, and so do every `docker: true` run and every
   `process` run on that worker (a child process keeps the worker's groups): on a socket-holding worker

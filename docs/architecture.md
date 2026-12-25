@@ -38,7 +38,8 @@ hosts it. The contract every part implements is [`plans/contract.md`](plans/cont
    the secrets and the `AUTO_*` contract: host shells (`process`), or `docker exec` steps in one container
    per attempt (`container`), removed with the run's compose projects when the attempt ends. Output and the finish error are masked; output is shipped in
    batches to `POST /api/executor/runs/:id/logs`; a heartbeat keeps the lease and carries cancel
-   requests; the run's `$AUTO_STATE_DIR/result.json` (masked, up to 32 KiB) is read when the attempt ends
+   requests; the spans the workflow appends to `$AUTO_TRACE_FILE` (OTLP/JSON lines, `otlp.ts`) are masked and
+   shipped the same way to `.../spans` (`traceShipper.ts`); the run's `$AUTO_STATE_DIR/result.json` (masked, up to 32 KiB) is read when the attempt ends
    and its result goes to `.../finish`.
 6. Under `alchemy dev`, the API Worker runs in workerd with D1 simulated locally, the UI runs on Vite, and
    the worker runs as a `Command.Dev` Bun process pointed at the Website URL. `Cloudflare.Website.EffectUI`
@@ -73,7 +74,7 @@ requests, gives in-flight ones 20 s (`REQUEST_DRAIN` in `main.ts`) and backgroun
 
 - `Automations` (`src/core/automations.ts` + `automationRules.ts`): validation, secret references, ids.
 - `Secrets` (`src/core/secrets.ts`): AES-GCM through `SecretCipher`; values are revealed only to a claim.
-- `Runs` (`src/core/runs.ts`): enqueue with dedupe, list, logs pages, cancel, retry.
+- `Runs` (`src/core/runs.ts`): enqueue with dedupe, list, logs and trace pages, cancel, retry.
 - `RunQueue` (`src/core/runQueue.ts`): the server side of the executor protocol and lease expiry; hands every
   settled `failed` or `interrupted` run (including one that failed at claim) to `Notifier` through `Background`.
 - `Notifier` (`src/core/notifier.ts`): POSTs an automation's run notification to its webhook secret and records
@@ -89,15 +90,15 @@ requests, gives in-flight ones 20 s (`REQUEST_DRAIN` in `main.ts`) and backgroun
   `ignored` and advances) and `runScheduleTicker` repeats every 15 seconds. `ScheduleStore.claimSlot` is one
   atomic compare-and-advance statement over `schedule_state`, so two tickers never double-fire; `Automations.patch`
   advances the slot when a schedule trigger changes, and `AutomationStore.remove` deletes the automation's row.
-- Stores (`src/core/stores.ts`): `AutomationStore`, `SecretStore`, `RunStore`, `RunLogStore`,
+- Stores (`src/core/stores.ts`): `AutomationStore`, `SecretStore`, `RunStore`, `RunLogStore`, `RunSpanStore`,
   `DeliveryStore`, `NotificationStore`, `ScheduleStore`. The operations that race are single store operations (one SQL statement or D1
   batch): `AutomationStore.remove` deletes the automation and cancels its queued runs;
   `RunStore.enqueue` inserts only while the automation exists (and applies dedupe); `RunStore.claim`
   returns each run with its automation; `cancel` and `expireLeases`; `heartbeat`, `finish` and
-  `RunLogStore.append` act only under the run's lease, its worker and
+  `RunLogStore.append` and `RunSpanStore.append` act only under the run's lease, its worker and
   attempt, so a re-claimed run fences off its earlier attempt. So a run of a deleted automation is
   never queued or claimed.
-  Memory adapters in `src/core/memory/` (automations, runs and logs share one `Ref`; schedule slots are a `Map`),
+  Memory adapters in `src/core/memory/` (automations, runs, logs and spans share one `Ref`; schedule slots are a `Map`),
   D1 adapters in `src/platform/d1/`. `storeContract` (`src/core/testing.ts`) runs the same cases
   against both; the D1 run uses the production SQLite driver on a WAL file with `migrations/` applied.
 - `SentryApi` (`src/core/sentryApi.ts`): reads an issue and its latest event (bearer token, 10 s per

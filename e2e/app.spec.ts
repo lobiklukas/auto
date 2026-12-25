@@ -79,6 +79,14 @@ test("creates an automation, queues a run, follows its logs, retries it, and del
   await expect(page.locator('main [data-status="succeeded"]').first()).toBeVisible();
   await expect(page.getByRole("region", { name: "Result" })).toBeVisible();
   await expect(page.getByLabel("result", { exact: true })).toContainText('"ok": true');
+
+  const trace = page.getByRole("region", { name: "Trace" });
+  await expect(trace).toContainText("3 spans · 1 model call · 1 tool call");
+  await expect(trace.getByRole("listitem")).toHaveCount(3);
+  await trace.getByRole("button", { name: /execute_tool read_doc/ }).press("Enter");
+  await expect(
+    trace.getByRole("group", { name: "Details of execute_tool read_doc" }),
+  ).toContainText("no such file");
   await expectAccessible(page);
 
   await page.getByRole("button", { name: "Retry" }).click();
