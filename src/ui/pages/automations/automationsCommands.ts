@@ -50,6 +50,12 @@ export const hookUrlOf = (automationId: AutomationId): string => {
   return typeof document === "undefined" ? path : new URL(path, document.baseURI).href;
 };
 
+/** The curl that fires an HTTP trigger; a token goes in the query, as a placeholder. */
+export const curlExample = (url: string, tokenSecret: string | undefined): string =>
+  tokenSecret === undefined
+    ? `curl -X POST ${url} -H 'content-type: application/json' -d '{}'`
+    : `curl -X POST '${url}?token=…' -H 'content-type: application/json' -d '{}'`;
+
 /** The toast for a copied webhook URL; when the clipboard refused, it shows the URL to copy by hand. */
 export const copiedHookUrlToast = (url: string, copied: boolean) =>
   copied

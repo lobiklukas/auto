@@ -1,7 +1,8 @@
 /**
  * One automation: its health (the last run, the strip of its recent runs and
  * the newest runs), its webhook with a curl example (or, for Sentry, its
- * filters), and its configuration, environment and secrets. Run now, Edit
+ * filters), and its configuration, environment and secrets. Until an event has
+ * reached it the webhook comes first, saying what to do. Run now, Edit
  * and a menu (copy the webhook URL, deliveries, delete) sit in the header.
  */
 import { DateTime, Layer, Option, Schema } from "effect";
@@ -65,12 +66,14 @@ import {
   TOKEN_HEADER,
 } from "../../../domain/Trigger.ts";
 import { GetAutomation } from "../../automations/GetAutomation.ts";
+import { FirstEvent, GetFirstEvent, type HookSource } from "../../deliveries/FirstEvent.ts";
 import { AppRoute } from "../../routes.ts";
-import { ListRuns } from "../../runs/ListRuns.ts";
+import { ListRuns, RefreshRuns } from "../../runs/ListRuns.ts";
 import {
   automationActionResultCases,
   CopyHookUrl,
   copiedHookUrlToast,
+  curlExample,
   DeleteAutomation,
   deletedToast,
   hookUrlOf,
@@ -83,6 +86,7 @@ import {
   RunNowSheet,
   TriggerBadge,
 } from "./automationViews.ts";
+import { FirstEventPanel } from "./firstEventViews.ts";
 
 const AppNavigation = Router.navigable(AppRoute);
 
@@ -101,6 +105,7 @@ export const AutomationMessage = UiSchema.TaggedEnum({
   PickedDelete: { name: Schema.String },
   ClickedKeepAutomation: {},
   ConfirmedDeleteAutomation: { id: AutomationId, name: Schema.String },
+  ChangedFirstEvent: { event: FirstEvent },
 });
 export type AutomationMessage = typeof AutomationMessage.Type;
 
@@ -110,16 +115,12 @@ export const AutomationModel = Schema.Struct({
   /** The name Delete waits on a confirmation for. */
   confirmingDelete: Schema.NullOr(Schema.String),
   deleteError: Schema.NullOr(Schema.String),
+  /** This visit began before the first event: its arrival is worth telling. */
+  awaitedFirstEvent: Schema.Boolean,
 });
 export type AutomationModel = typeof AutomationModel.Type;
 
 type H = Html.H<AutomationMessage>;
-
-/** The curl that fires an HTTP trigger; a token goes in the query, as a placeholder. */
-export const curlExample = (url: string, tokenSecret: string | undefined): string =>
-  tokenSecret === undefined
-    ? `curl -X POST ${url} -H 'content-type: application/json' -d '{}'`
-    : `curl -X POST '${url}?token=…' -H 'content-type: application/json' -d '{}'`;
 
 /** A label/value row of a spec sheet; mono for machine values. */
 const SpecRow = <V extends View.Children<AutomationMessage>[number]>(
@@ -131,12 +132,12 @@ const SpecRow = <V extends View.Children<AutomationMessage>[number]>(
   h.div
     .class("grid grid-cols-[7.5rem_minmax(0,1fr)] items-baseline gap-3 py-2")
     .children(
-      h.dt.class("text-[13px] text-muted-foreground").children(label),
+      h.dt.class("text-sm text-muted-foreground").children(label),
       h.dd
         .class(
           cn(
-            "min-w-0 text-[13px] [overflow-wrap:anywhere] text-foreground",
-            options.mono !== false && "font-mono tabular-nums",
+            "min-w-0 text-sm [overflow-wrap:anywhere] text-foreground tabular-nums",
+            options.mono !== false && "font-mono",
           ),
         )
         .children(value),
@@ -190,7 +191,7 @@ const Header = (h: H, model: AutomationModel, automation: Automation, last: Run 
       .children(
         last === undefined
           ? h.span
-              .class("inline-flex h-6 items-center gap-1.5 text-[13px] text-faint")
+              .class("inline-flex h-6 items-center gap-1.5 text-sm text-faint")
               .children(
                 h.span.attr("aria-hidden", "true").class("size-2 rounded-full border border-faint"),
                 "No runs yet",
@@ -200,7 +201,7 @@ const Header = (h: H, model: AutomationModel, automation: Automation, last: Run 
               .children(
                 RunStatusLabel(h, last.status),
                 h.span
-                  .class("font-mono text-xs text-faint tabular-nums")
+                  .class("text-xs text-faint tabular-nums")
                   .attr("title", formatTimestamp(last.queuedAt))
                   .children(formatShortTime(last.queuedAt)),
               ),
@@ -268,9 +269,7 @@ const RecentRuns = (
                 .class("flex flex-wrap items-center justify-between gap-3 px-4 py-3")
                 .children(
                   RunStrip(h, list, { length: AUTOMATION_STRIP_LENGTH }),
-                  h.span
-                    .class("font-mono text-xs text-faint tabular-nums")
-                    .children("oldest → newest"),
+                  h.span.class("text-xs text-faint tabular-nums").children("oldest → newest"),
                 ),
               h.div.class("border-t border-border").children(
                 RunsTable(h, list.slice(0, AUTOMATION_RUNS_SHOWN), {
@@ -296,10 +295,10 @@ const SentryFilters = (h: H, trigger: SentryTrigger) => {
     .class(specListClass)
     .attr("aria-label", "Sentry filters")
     .children(
-      SpecRow(h, "Issue events", trigger.filters.on.join(", ")),
+      SpecRow(h, "Issue events", trigger.filters.on.join(", "), { mono: false }),
       SpecRow(h, "Projects", listOrAny(trigger.filters.projects)),
       SpecRow(h, "Environments", listOrAny(trigger.filters.environments)),
-      SpecRow(h, "Levels", listOrAny(trigger.filters.levels)),
+      SpecRow(h, "Levels", listOrAny(trigger.filters.levels), { mono: false }),
       SpecRow(
         h,
         "Tags",
@@ -307,8 +306,10 @@ const SentryFilters = (h: H, trigger: SentryTrigger) => {
           ? "any"
           : tags.map(([key, values]) => `${key}: ${values.join(", ")}`).join("; "),
       ),
-      SpecRow(h, "Unhandled only", trigger.filters.unhandledOnly === true ? "yes" : "no"),
-      SpecRow(h, "Min events", String(trigger.filters.minEvents ?? 1)),
+      SpecRow(h, "Unhandled only", trigger.filters.unhandledOnly === true ? "yes" : "no", {
+        mono: false,
+      }),
+      SpecRow(h, "Min events", String(trigger.filters.minEvents ?? 1), { mono: false }),
       SpecRow(h, "Sentry URL", trigger.baseUrl ?? DEFAULT_SENTRY_BASE_URL),
       SpecRow(h, "Client secret", trigger.clientSecret),
       SpecRow(h, "Auth token", trigger.authToken),
@@ -323,10 +324,10 @@ const HookUrl = (h: H, url: string) =>
     .children(
       Badge(h, {
         variant: "outline",
-        class: "rounded-sm px-1.5 font-mono text-[11px] text-foreground",
+        class: "rounded-sm px-1.5 font-mono text-xs text-foreground",
       }).children("POST"),
       h.code
-        .class("min-w-0 flex-1 truncate font-mono text-[13px] text-foreground")
+        .class("min-w-0 flex-1 truncate font-mono text-sm text-foreground")
         .attrs({ title: url, "data-slot": "hook-url" })
         .children(url),
       Button(h, {
@@ -366,12 +367,12 @@ const TriggerDetails = (h: H, automation: Automation) => {
             CodeBlockContent(h, {
               text: curlExample(url, trigger.tokenSecret),
               wrap: true,
-              class: "text-[13px] leading-5",
+              class: "text-sm leading-5",
             }),
           ),
         trigger.tokenSecret !== undefined &&
           h.p
-            .class("flex gap-2 text-[13px] text-muted-foreground")
+            .class("flex gap-2 text-sm text-muted-foreground")
             .attr("data-slot", "token-note")
             .children(
               Icon(h, InfoIcon, { class: "mt-0.5 size-3.5 shrink-0 text-faint" }),
@@ -391,7 +392,7 @@ const TriggerDetails = (h: H, automation: Automation) => {
       return h.div.class("flex flex-col gap-4").children(
         HookUrl(h, url),
         h.p
-          .class("flex gap-2 text-[13px] text-muted-foreground")
+          .class("flex gap-2 text-sm text-muted-foreground")
           .attr("data-slot", "sentry-note")
           .children(
             Icon(h, InfoIcon, { class: "mt-0.5 size-3.5 shrink-0 text-faint" }),
@@ -403,12 +404,16 @@ const TriggerDetails = (h: H, automation: Automation) => {
       );
     case "schedule": {
       const zone = trigger.timezone ?? DEFAULT_SCHEDULE_TIMEZONE;
-      const next = scheduleFires(parseSchedule(trigger), DateTime.nowUnsafe(), 3)
-        .map((iso) => formatTimestampIn(iso, zone))
-        .join(", ");
+      const next = h.ul
+        .class("flex flex-col gap-1")
+        .children(
+          scheduleFires(parseSchedule(trigger), DateTime.nowUnsafe(), 3).map((iso) =>
+            h.li.key(iso).children(formatTimestampIn(iso, zone)),
+          ),
+        );
       return h.div.class("flex flex-col gap-4").children(
         h.p
-          .class("flex gap-2 text-[13px] text-muted-foreground")
+          .class("flex gap-2 text-sm text-muted-foreground")
           .attr("data-slot", "schedule-note")
           .children(
             Icon(h, InfoIcon, { class: "mt-0.5 size-3.5 shrink-0 text-faint" }),
@@ -422,15 +427,20 @@ const TriggerDetails = (h: H, automation: Automation) => {
           .children(
             SpecRow(h, "Cron expression", trigger.cron),
             SpecRow(h, "Timezone", zone),
-            SpecRow(h, "Next runs", next),
+            SpecRow(h, "Next runs", next, { mono: false }),
           ),
       );
     }
   }
 };
 
-const TriggerCard = (h: H, automation: Automation) => {
+/** The trigger's kind when something else has to call it; null for a schedule. */
+const hookSourceOf = ({ trigger }: Automation): HookSource | null =>
+  trigger.kind === "schedule" ? null : trigger.kind;
+
+const TriggerCard = (h: H, automation: Automation, firstEvent: FirstEvent | null) => {
   const { trigger } = automation;
+  const source = hookSourceOf(automation);
   return Card(h, { class: "gap-4" })
     .attr("aria-labelledby", "trigger-title")
     .children(
@@ -440,7 +450,12 @@ const TriggerCard = (h: H, automation: Automation) => {
           .class("text-sm font-semibold tracking-[-0.01em]")
           .children(trigger.kind === "schedule" ? "Schedule" : "Webhook"),
       ),
-      CardContent(h, { class: "flex flex-col gap-4" }).children(TriggerDetails(h, automation)),
+      CardContent(h, { class: "flex flex-col gap-4" }).children(
+        firstEvent !== null &&
+          source !== null &&
+          FirstEventPanel(h, automation, source, firstEvent),
+        TriggerDetails(h, automation),
+      ),
     );
 };
 
@@ -467,20 +482,20 @@ const Configuration = (h: H, automation: Automation) =>
         mono: automation.ref !== null,
       }),
       SpecRow(h, "Workflow folder", automation.autoDir),
-      SpecRow(h, "Concurrency", String(automation.concurrency)),
-      SpecRow(h, "Max attempts", String(automation.maxAttempts)),
-      SpecRow(h, "Dedupe", automation.dedupe),
-      SpecRow(h, "Notifications", notifySummary(automation.notify)),
-      SpecRow(h, "Enabled", automation.enabled ? "yes" : "no"),
+      SpecRow(h, "Concurrency", String(automation.concurrency), { mono: false }),
+      SpecRow(h, "Max attempts", String(automation.maxAttempts), { mono: false }),
+      SpecRow(h, "Dedupe", automation.dedupe, { mono: false }),
+      SpecRow(h, "Notifications", notifySummary(automation.notify), { mono: false }),
+      SpecRow(h, "Enabled", automation.enabled ? "yes" : "no", { mono: false }),
     ),
   ]);
 
 const Environment = (h: H, automation: Automation) =>
   SideCard(h, "environment-title", "Environment", [
     automation.env.length === 0
-      ? h.p.class("py-1 text-[13px] text-faint").children("No environment variables.")
+      ? h.p.class("py-1 text-sm text-faint").children("No environment variables.")
       : h.ul
-          .class("flex flex-col gap-1 font-mono text-[13px]")
+          .class("flex flex-col gap-1 font-mono text-sm")
           .attr("aria-label", "Environment variables")
           .children(
             automation.env.map((variable) =>
@@ -499,9 +514,9 @@ const Environment = (h: H, automation: Automation) =>
 const Secrets = (h: H, automation: Automation) =>
   SideCard(h, "secrets-title", "Secrets", [
     automation.secrets.length === 0
-      ? h.p.class("py-1 text-[13px] text-faint").children("No secrets bound.")
+      ? h.p.class("py-1 text-sm text-faint").children("No secrets bound.")
       : h.ul
-          .class("flex flex-col gap-1 font-mono text-[13px]")
+          .class("flex flex-col gap-1 font-mono text-sm")
           .attr("aria-label", "Bound secrets")
           .children(
             automation.secrets.map((binding) =>
@@ -525,7 +540,7 @@ const Secrets = (h: H, automation: Automation) =>
 
 const Times = (h: H, automation: Automation) =>
   h.dl
-    .class("flex flex-col gap-1 px-1 font-mono text-xs text-faint tabular-nums")
+    .class("flex flex-col gap-1 px-1 text-xs text-faint tabular-nums")
     .children(
       h.div
         .class("flex gap-2")
@@ -577,6 +592,7 @@ const NotFound = (h: H, error: AutoClientError) =>
 type AutomationData = {
   readonly automation: AsyncResult.AsyncResult<Automation, AutoClientError>;
   readonly runs: AsyncResult.AsyncResult<ReadonlyArray<Run>, AutoClientError>;
+  readonly firstEvent: AsyncResult.AsyncResult<FirstEvent, AutoClientError>;
   readonly deleting: boolean;
 };
 
@@ -588,6 +604,14 @@ const automationView = (h: H, model: AutomationModel, data: AutomationData) => {
   }
   const automation = loaded.value;
   const last = Option.getOrElse(AsyncResult.value(data.runs), () => [])[0];
+  const event = Option.getOrNull(AsyncResult.value(data.firstEvent));
+  // Connecting the sender comes first until it is done, and stays up for the rest of that visit.
+  const connecting =
+    event !== null &&
+    event._tag !== "Unknown" &&
+    (event._tag !== "Arrived" || model.awaitedFirstEvent);
+  const trigger = TriggerCard(h, automation, connecting ? event : null).key("trigger");
+  const recentRuns = RecentRuns(h, automation, data.runs).key("runs");
   return h.div.class("flex flex-col").children(
     Header(h, model, automation, last),
     model.deleteError !== null && ErrorAlert(h, "mb-6").children(model.deleteError),
@@ -596,7 +620,7 @@ const automationView = (h: H, model: AutomationModel, data: AutomationData) => {
       .children(
         h.div
           .class("flex min-w-0 flex-col gap-6")
-          .children(RecentRuns(h, automation, data.runs), TriggerCard(h, automation)),
+          .children(connecting ? [trigger, recentRuns] : [recentRuns, trigger]),
         h.div
           .class("flex min-w-0 flex-col gap-4")
           .children(
@@ -632,6 +656,20 @@ export const AutomationPageNoDeps = Html.component({
   queries: {
     automation: { query: GetAutomation, args: ({ props }) => ({ id: props.id }) },
     runs: { query: ListRuns, args: ({ props }) => ({ automationId: props.id }) },
+    firstEvent: {
+      query: GetFirstEvent,
+      args: ({ queries }) => {
+        const automation = Option.getOrNull(AsyncResult.value(queries.automation));
+        const source = automation === null ? null : hookSourceOf(automation);
+        return automation === null || source === null
+          ? undefined
+          : { automationId: automation.id, source };
+      },
+      onChange: (result) =>
+        AsyncResult.isSuccess(result)
+          ? AutomationMessage.ChangedFirstEvent({ event: result.value })
+          : undefined,
+    },
   },
 }).make({
   init: (): AutomationModel => ({
@@ -639,8 +677,15 @@ export const AutomationPageNoDeps = Html.component({
     runNowOpen: false,
     confirmingDelete: null,
     deleteError: null,
+    awaitedFirstEvent: false,
   }),
   update: {
+    ChangedFirstEvent: ($, { event }) => {
+      if (event._tag === "Unknown") return $.model;
+      if (event._tag !== "Arrived") return $.evolve({ awaitedFirstEvent: true });
+      // Its run is new to the list, which only polls while one it knows is unfinished.
+      return $.model.awaitedFirstEvent ? $.run(RefreshRuns.make().pipe(Command.asNoop)) : $.model;
+    },
     ClickedRunNow: ($) => $.evolve({ runNowOpen: true, menuOpen: false }),
     RequestedCloseRunNow: ($) => $.evolve({ runNowOpen: false }),
     QueuedRunNow: ($, { response }) => {
@@ -677,11 +722,20 @@ export const AutomationPageNoDeps = Html.component({
     automationView(h, model, {
       automation: h.queries.automation,
       runs: h.queries.runs,
+      firstEvent: h.queries.firstEvent,
       deleting: h.isRunning(DeleteAutomation),
     }),
 });
 
 /** The page with its Commands and queries provided; they need `AutoClient`. */
 export const AutomationPage = AutomationPageNoDeps.pipe(
-  Component.provide(Layer.mergeAll(GetAutomation.layer, ListRuns.layer, DeleteAutomation.layer)),
+  Component.provide(
+    Layer.mergeAll(
+      GetAutomation.layer,
+      ListRuns.layer,
+      GetFirstEvent.layer,
+      RefreshRuns.layer,
+      DeleteAutomation.layer,
+    ),
+  ),
 );

@@ -19,7 +19,7 @@ type H = Html.H<RunMessage>;
 export const wellClass = "overflow-hidden rounded-lg border border-border bg-background";
 export const wellHeaderClass =
   "flex h-10 items-center gap-3 border-b border-border bg-card pr-1.5 pl-3";
-export const wellTitleClass = "flex items-center gap-2 text-[13px] font-medium text-foreground";
+export const wellTitleClass = "flex items-center gap-2 text-sm font-medium text-foreground";
 
 type LogLine = {
   readonly key: string;
@@ -39,6 +39,17 @@ export const linesOf = (logs: ReadonlyArray<RunLogChunk>): ReadonlyArray<LogLine
     }));
   });
 
+/** Enough for a thrown error's message and its ten stack frames. */
+const ERROR_OUTPUT_LINES = 16;
+
+/** The last lines the workflow wrote to stderr, blank ones left out: usually why it failed. */
+export const lastErrorOutput = (logs: ReadonlyArray<RunLogChunk>): string =>
+  linesOf(logs.filter((chunk) => chunk.stream === "stderr"))
+    .map((line) => line.text)
+    .filter((text) => text.trim() !== "")
+    .slice(-ERROR_OUTPUT_LINES)
+    .join("\n");
+
 /** The logs as the workflow wrote them, for the clipboard. */
 export const logText = (logs: ReadonlyArray<RunLogChunk>): string =>
   logs.map((chunk) => chunk.text).join("");
@@ -57,12 +68,12 @@ export const LogTerminal = (h: H, { logs, done }: FollowedRun, wrap: boolean) =>
             done ? "Logs" : "Logs (live)",
           ),
         h.span
-          .class("flex items-center gap-1.5 font-mono text-[11px] text-faint tabular-nums")
+          .class("flex items-center gap-1.5 text-xs text-faint tabular-nums")
           .children(
             !done &&
               h.span
                 .attr("aria-hidden", "true")
-                .class("size-1.5 rounded-full bg-warning animate-pulse-ring"),
+                .class("size-1.5 rounded-full bg-info animate-pulse-ring"),
             done ? `${lines.length} ${lines.length === 1 ? "line" : "lines"}` : "streaming",
           ),
         h.div.class("ml-auto flex items-center gap-0.5").children(
@@ -86,13 +97,13 @@ export const LogTerminal = (h: H, { logs, done }: FollowedRun, wrap: boolean) =>
         ),
       ),
       // `flex-col-reverse` keeps the scroll anchored to the newest line while output streams in.
-      h.div.class("flex max-h-[70vh] min-h-96 flex-col-reverse overflow-auto").children(
+      h.div.class("flex max-h-[70vh] min-h-40 flex-col-reverse overflow-auto").children(
         h.pre
           .attr("aria-label", "logs")
           .attr("aria-live", done ? undefined : "polite")
           .class(
             cn(
-              "log-lines flex-1 py-3 font-mono text-[12.5px] leading-5 text-foreground",
+              "log-lines flex-1 py-3 font-mono text-[13px] leading-5 text-foreground",
               !wrap && "w-max min-w-full [&_.log-line]:whitespace-pre",
             ),
           )
@@ -137,12 +148,12 @@ const JsonWell = (
               Icon(h, CodeIcon, { class: "size-3.5 text-muted-foreground" }),
               options.label,
             ),
-          h.span.class("font-mono text-[11px] text-faint").children(options.caption),
+          h.span.class("font-mono text-xs text-faint").children(options.caption),
         ),
       h.pre
         .attr("aria-label", options.label.toLowerCase())
         .class(
-          "max-h-96 overflow-auto px-4 py-3 font-mono text-[12.5px] leading-5 text-muted-foreground",
+          "max-h-96 overflow-auto px-4 py-3 font-mono text-[13px] leading-5 text-muted-foreground",
         )
         .children(options.text),
     );

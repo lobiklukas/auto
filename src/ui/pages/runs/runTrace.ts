@@ -46,7 +46,7 @@ const Axis = (h: H, window: SpanWindow) =>
     .class(rowGridClass, "hidden border-b border-border px-3 py-1.5 md:grid")
     .children(
       h.span,
-      h.div.class("relative h-4 font-mono text-[11px] text-faint tabular-nums").children(
+      h.div.class("relative h-4 text-xs text-faint tabular-nums").children(
         AXIS_TICKS.map((tick) =>
           h.span
             .key(String(tick))
@@ -118,7 +118,7 @@ const Row = (h: H, row: SpanRow<RunSpan>, window: SpanWindow, open: boolean) => 
           }),
           h.span
             .class(
-              "truncate font-mono text-[12.5px]",
+              "truncate font-mono text-xs",
               span.status === "error" ? "text-destructive" : "text-foreground",
             )
             .children(span.name),
@@ -127,7 +127,7 @@ const Row = (h: H, row: SpanRow<RunSpan>, window: SpanWindow, open: boolean) => 
         ),
       Bar(h, span, window),
       h.span
-        .class("text-right font-mono text-[11px] text-muted-foreground tabular-nums")
+        .class("text-right text-xs text-muted-foreground tabular-nums")
         .children(formatSpanDuration(span.durationMs)),
     );
 };
@@ -264,9 +264,7 @@ export const TraceWell = (h: H, spans: ReadonlyArray<RunSpan>, openSpan: string 
           h.h2
             .class(wellTitleClass)
             .children(Icon(h, ActivityIcon, { class: "size-3.5 text-muted-foreground" }), "Trace"),
-          h.span
-            .class("truncate font-mono text-[11px] text-faint tabular-nums")
-            .children(traceSummary(spans)),
+          h.span.class("truncate text-xs text-faint tabular-nums").children(traceSummary(spans)),
         ),
       h.div
         .class("max-h-[70vh] overflow-auto")

@@ -1,7 +1,7 @@
 /**
  * The overview's numbers, worked out in the browser from the newest runs:
  * the counts by status, the success rate, and which automations need
- * attention. `window` names what the numbers cover.
+ * attention. `RunWindow` names what the numbers cover.
  */
 import { successRate } from "@/components/runs";
 import { formatShortTime } from "@/lib/format";
@@ -43,42 +43,24 @@ export const statsOf = (runs: ReadonlyArray<Run>): RunStats => {
   };
 };
 
-/** Why an automation is listed under "Needs attention", most urgent first. */
-export type Attention =
-  | { readonly _tag: "LastRunFailed"; readonly automation: Automation; readonly run: Run }
-  | { readonly _tag: "Disabled"; readonly automation: Automation }
-  | { readonly _tag: "NoRuns"; readonly automation: Automation };
-
-const RANK: Record<Attention["_tag"], number> = { LastRunFailed: 0, Disabled: 1, NoRuns: 2 };
+/** An automation listed under "Needs attention", with the run that put it there. */
+export type Attention = { readonly automation: Automation; readonly run: Run };
 
 /**
- * The automations whose last run failed or was interrupted, then the disabled
- * ones, then the ones with no run in the window. `runs` is newest first.
+ * The enabled automations whose last run failed or was interrupted. A disabled
+ * one, or one that never ran, is a choice and not a problem. `runs` is newest
+ * first.
  */
 export const needingAttention = (
   automations: ReadonlyArray<Automation>,
   runs: ReadonlyArray<Run>,
 ): ReadonlyArray<Attention> =>
-  automations
-    .flatMap((automation): ReadonlyArray<Attention> => {
-      const last = runs.find((run) => run.automationId === automation.id);
-      if (last !== undefined && (last.status === "failed" || last.status === "interrupted")) {
-        return [{ _tag: "LastRunFailed", automation, run: last }];
-      }
-      if (!automation.enabled) return [{ _tag: "Disabled", automation }];
-      if (last === undefined) return [{ _tag: "NoRuns", automation }];
-      return [];
-    })
-    .toSorted((a, b) => RANK[a._tag] - RANK[b._tag]);
+  automations.flatMap((automation) => {
+    if (!automation.enabled) return [];
+    const run = runs.find((candidate) => candidate.automationId === automation.id);
+    return run?.status === "failed" || run?.status === "interrupted" ? [{ automation, run }] : [];
+  });
 
-/** The reason line: "Last run failed · Dec 18 23:36:22". */
-export const attentionReason = (item: Attention, window: RunWindow): string => {
-  switch (item._tag) {
-    case "LastRunFailed":
-      return `Last run ${item.run.status} · ${formatShortTime(item.run.finishedAt ?? item.run.queuedAt)}`;
-    case "Disabled":
-      return "Disabled";
-    case "NoRuns":
-      return window.complete ? "No runs yet" : `No runs in the ${windowCaption(window)}`;
-  }
-};
+/** The reason line: "Last run failed · Dec 18, 23:36:22". */
+export const attentionReason = ({ run }: Attention): string =>
+  `Last run ${run.status} · ${formatShortTime(run.finishedAt ?? run.queuedAt)}`;

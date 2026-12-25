@@ -12,7 +12,6 @@ import {
   nameOfAutomation,
 } from "@/components/ListDetailSection";
 import { DeliveryStatusLabel } from "@/components/status";
-import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import {
@@ -70,20 +69,9 @@ export type DeliveriesData = {
 const inlineLinkClass =
   "underline decoration-border-strong underline-offset-4 transition-colors hover:decoration-foreground focus-visible:rounded-sm focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none";
 
-/** The source (http, sentry, schedule, manual), verbatim. */
-const SourceBadge = (h: H, source: Delivery["source"]) =>
-  Badge(h, {
-    variant: "outline",
-    class: "rounded-sm px-1.5 font-mono text-[11px] font-normal text-muted-foreground",
-  }).children(source);
-
 /** A list row's time: compact, with the full timestamp as its title. */
 const RowTime = (h: H, iso: string) =>
-  h.time
-    .attr("datetime", iso)
-    .attr("title", formatTimestamp(iso))
-    .class("shrink-0 font-mono text-xs text-muted-foreground tabular-nums")
-    .children(formatShortTime(iso));
+  h.time.attr("datetime", iso).attr("title", formatTimestamp(iso)).children(formatShortTime(iso));
 
 /** A JSON value in a terminal well, with its label in a header strip and a copy button. */
 const JsonBlock = (h: H, label: string, value: unknown) => {
@@ -101,7 +89,7 @@ const JsonBlock = (h: H, label: string, value: unknown) => {
           CodeBlockCopyButton(h, { key: `copy-${label}`, props: { value: text } }),
         ),
       ),
-      CodeBlockContent(h, { text, wrap: true, class: "max-h-80 text-[13px] leading-5" }),
+      CodeBlockContent(h, { text, wrap: true, class: "max-h-80 text-sm leading-5" }),
     );
 };
 
@@ -141,34 +129,31 @@ const DeliveryList = (h: H, data: DeliveriesData, nameOf: (id: AutomationId) => 
       deliveries.map((delivery) =>
         h.li.key(delivery.id).children(
           ListItemLink(h, {
+            id: delivery.id,
             href: AppRoute.Deliveries.href({
               search: { ...data.route.search, delivery: delivery.id },
             }),
             selected: delivery.id === data.route.search.delivery,
+            onSelect: DeliveriesMessage.PickedDelivery({ id: delivery.id }),
           }).children(
             h.span
               .class("w-[5.25rem] shrink-0 self-start")
               .children(DeliveryStatusLabel(h, delivery.status)),
             h.span.class("flex min-w-0 flex-1 flex-col gap-0.5").children(
               h.span
-                .class("flex h-6 min-w-0 items-center gap-2")
-                .children(
-                  h.span
-                    .class("truncate text-sm font-medium text-foreground")
-                    .children(nameOf(delivery.automationId)),
-                  SourceBadge(h, delivery.source),
-                ),
+                .class("truncate text-sm leading-6 font-medium text-foreground")
+                .attr("title", nameOf(delivery.automationId))
+                .children(nameOf(delivery.automationId)),
+              // The name has the line to itself; how and when it came in go under it.
+              h.span
+                .class("text-xs text-muted-foreground tabular-nums")
+                .children(delivery.source, " · ", RowTime(h, delivery.receivedAt)),
               delivery.reason !== null &&
                 h.span
-                  .class("truncate text-[13px] text-muted-foreground")
+                  .class("truncate text-sm text-muted-foreground")
                   .attr("title", delivery.reason)
                   .children(delivery.reason),
-              // On a phone the time goes under the name, which keeps its width.
-              h.span.class("sm:hidden").children(RowTime(h, delivery.receivedAt)),
             ),
-            h.span
-              .class("hidden h-6 items-center self-start sm:flex")
-              .children(RowTime(h, delivery.receivedAt)),
           ),
         ),
       ),
@@ -195,7 +180,7 @@ const ReasonCallout = (h: H, status: DeliveryStatus, reason: string) => {
   const failed = status === "rejected" || status === "failed";
   return h.div
     .class(
-      "flex items-start gap-2 rounded-md border px-3 py-2 text-[13px]",
+      "flex items-start gap-2 rounded-md border px-3 py-2 text-sm",
       failed
         ? "border-destructive/25 bg-destructive/[0.06] text-destructive"
         : "border-border-strong bg-raised text-foreground",
@@ -224,7 +209,7 @@ const DeliveryFacts = (h: H, detail: DeliveryDetail, nameOf: (id: AutomationId) 
           .children(
             h.h2.class("sr-only").children("Delivery detail"),
             DeliveryStatusLabel(h, delivery.status),
-            h.p.class("truncate font-mono text-[13px] text-foreground").children(delivery.id),
+            h.p.class("truncate font-mono text-sm text-foreground").children(delivery.id),
           ),
         Button(h, {
           variant: "outline",
@@ -249,12 +234,14 @@ const DeliveryFacts = (h: H, detail: DeliveryDetail, nameOf: (id: AutomationId) 
           AutomationLink(h, delivery.automationId, nameOf(delivery.automationId)),
           { mono: false },
         ),
-        Fact(h, "Source", delivery.source),
+        Fact(h, "Source", delivery.source, { mono: false }),
         // Timestamps and the run take a whole row on a phone rather than truncate.
         Fact(h, "Received", formatTimestamp(delivery.receivedAt), {
+          mono: false,
           className: "col-span-2 sm:col-span-1",
         }),
         Fact(h, "Evaluated", formatTimestamp(delivery.evaluatedAt), {
+          mono: false,
           className: "col-span-2 sm:col-span-1",
         }),
         Fact(h, "Run", RunLink(h, detail), {
@@ -300,7 +287,7 @@ const DeliveryDetailPanel = (
         selected !== undefined && AsyncResult.isInitial(data.delivery)
           ? Loading(h, "Loading delivery…")
           : h.p
-              .class("flex items-center gap-2 text-[13px] text-muted-foreground")
+              .class("flex items-center gap-2 text-sm text-muted-foreground")
               .children(
                 Icon(h, InboxIcon, { class: "size-4 text-faint" }),
                 "Select a delivery to see its request, its event and its run.",
@@ -332,6 +319,14 @@ export const DeliveriesView = (h: H, model: DeliveriesModel, data: DeliveriesDat
       refreshing: h.isRunning(RefreshDeliveries),
       onRefresh: DeliveriesMessage.ClickedRefresh(),
       listError: failureMessage(data.deliveries),
+      selected: data.route.search.delivery !== undefined,
+      back: {
+        href: AppRoute.Deliveries.href({
+          search: { ...data.route.search, delivery: undefined },
+        }),
+        label: "All deliveries",
+        onBack: DeliveriesMessage.PickedDelivery({ id: null }),
+      },
       list: [DeliveryList(h, data, nameOf)],
       detail: [
         Card(h, { class: "gap-4" })

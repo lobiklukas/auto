@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 import { Effect } from "effect";
-import { Command, Router } from "effect/ui";
+import { Command, Component, Router } from "effect/ui";
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
 import { Dialog, DialogEvents, MenuEvents } from "effect/ui/kit";
 import { Locator } from "effect/ui/testing";
@@ -8,12 +8,15 @@ import { DropdownMenu } from "@/components/ui/dropdown-menu";
 import { ToastProvider } from "@/components/ui/sonner";
 import { AutoClientError } from "../../../client/AutoClient.ts";
 import { testAutomation, testDelivery, testRun } from "../../../domain/testing.ts";
+import type { FirstEvent } from "../../deliveries/FirstEvent.ts";
 import { AppRoute } from "../../routes.ts";
-import { AutomationPageNoDeps, curlExample } from "./AutomationPage.ts";
+import { RefreshRuns } from "../../runs/ListRuns.ts";
+import { AutomationPageNoDeps } from "./AutomationPage.ts";
 import {
   AutomationActionResult,
   CopyHookUrl,
   copiedHookUrlToast,
+  curlExample,
   DeleteAutomation,
   deletedToast,
   queuedRunToast,
@@ -29,8 +32,14 @@ const navigation = Router.navigable(AppRoute);
 
 const loadedScene = (value = automation, runs: ReadonlyArray<ReturnType<typeof testRun>> = []) =>
   Effect.map(HtmlScene.make(AutomationPageNoDeps, { id: value.id }), (s) =>
-    s.loaded("automation", value).loaded("runs", runs),
+    value.trigger.kind === "schedule"
+      ? s.loaded("automation", value).loaded("runs", runs)
+      : s.loaded("automation", value).loaded("runs", runs).loaded("firstEvent", arrived),
   );
+
+/** An automation whose sender is connected: its page says nothing about a first event. */
+const arrived: FirstEvent = { _tag: "Arrived", delivery: testDelivery(testRun()) };
+const firstEvent = Locator.attr("data-first-event");
 
 describe("curlExample", () => {
   it("posts JSON to the URL, with a token placeholder when the trigger needs one", () => {
@@ -54,6 +63,9 @@ describe("AutomationPage", () => {
         .toExist()
         .loaded("automation", automation)
         .loaded("runs", [failed])
+        .loaded("firstEvent", arrived)
+        .expect(firstEvent)
+        .toBeAbsent()
         .expect(HtmlLocator.role("heading", { name: "Nightly build", level: 1 }))
         .toExist()
         .expect(
@@ -221,6 +233,7 @@ describe("AutomationPage", () => {
           "runs",
           new AutoClientError({ message: "runs unavailable", status: 500, code: "Internal" }),
         )
+        .loaded("firstEvent", arrived)
         .expect(HtmlLocator.role("alert"))
         .toHaveText("runs unavailable");
     }),
@@ -313,6 +326,73 @@ describe("AutomationPage", () => {
         .resolve(Router.Push, "navigated")
         .expect(HtmlLocator.role("heading", { name: "Run Nightly build now" }))
         .toBeAbsent();
+    }),
+  );
+
+  it.effect("waits for the first event, says why one was refused, and tells its arrival", () =>
+    Effect.gen(function* () {
+      const run = testRun();
+      const refused = {
+        ...testDelivery(null),
+        status: "rejected" as const,
+        reason: "token required",
+      };
+      const s = yield* HtmlScene.make(AutomationPageNoDeps, { id: automation.id });
+      s.loaded("automation", automation)
+        .loaded("runs", [])
+        .loaded("firstEvent", { _tag: "Waiting" })
+        .expect(firstEvent)
+        .toHaveText(/Waiting for the first event.*with the curl command/)
+        .loaded("firstEvent", { _tag: "Refused", delivery: refused })
+        .expect(firstEvent)
+        .toHaveText(/The last request was refused\s*token required\..*Check the token/)
+        .expect(HtmlLocator.role("link", { name: "View delivery" }))
+        .toHaveAttribute(
+          "href",
+          `/deliveries?automation=${refused.automationId}&delivery=${refused.id}`,
+        )
+        .loaded("firstEvent", { _tag: "Arrived", delivery: testDelivery(run) })
+        // The runs are read again, to list the one it started.
+        .expectExact(RefreshRuns.make().pipe(Command.asNoop))
+        .resolve(RefreshRuns, Component.noop)
+        .expect(firstEvent)
+        .toHaveText(/First event received.*started a run/)
+        .expect(HtmlLocator.role("link", { name: "View run" }))
+        .toHaveAttribute("href", `/runs/${run.id}`);
+    }),
+  );
+
+  it.effect("tells a filtered first event from a failed connection", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(AutomationPageNoDeps, { id: automation.id });
+      s.loaded("automation", testAutomation({ enabled: false }))
+        .loaded("runs", [])
+        .loaded("firstEvent", { _tag: "Waiting" })
+        .expect(firstEvent)
+        .toHaveText(/The automation is disabled/)
+        .loaded("firstEvent", { _tag: "Arrived", delivery: testDelivery(null) })
+        .resolve(RefreshRuns, Component.noop)
+        .expect(firstEvent)
+        .toHaveText(/The connection works\. This event started no run: automation is disabled\./);
+    }),
+  );
+
+  it.effect("walks through the Sentry side while nothing has come from it", () =>
+    Effect.gen(function* () {
+      const sentry = testAutomation({
+        trigger: {
+          kind: "sentry",
+          clientSecret: "SENTRY_CLIENT_SECRET",
+          authToken: "SENTRY_AUTH_TOKEN",
+          filters: { on: ["created"] },
+        },
+      });
+      const s = yield* HtmlScene.make(AutomationPageNoDeps, { id: sentry.id });
+      s.loaded("automation", sentry)
+        .loaded("runs", [])
+        .loaded("firstEvent", { _tag: "Waiting" })
+        .expect(firstEvent)
+        .toHaveText(/open your Internal Integration.*Set its Webhook URL.*check issue\..*Save it/);
     }),
   );
 });

@@ -143,7 +143,7 @@ masking: never log secrets.
 
 Set the spec's trigger to `{ "kind": "schedule", "cron": "0 3 * * *", "timezone": "Europe/Berlin" }` (a
 5-field cron expression; `timezone` is an optional IANA timezone, default `UTC`). The UI form offers the same
-fields under **Schedule (cron)** with a live **Next runs** preview. The server's schedule ticker (every 15 s on
+fields under the **Schedule** trigger with a live **Next runs** preview. The server's schedule ticker (every 15 s on
 the self-hosted server, every minute on Cloudflare; `POST /api/schedule/tick` for one pass by hand) claims each
 automation's latest due slot and queues a run with `AUTO_EVENT` `{ source: "schedule", scheduledFor, cron,
 timezone }`. A disabled automation records an `ignored` delivery and still advances its slot. `auto automations

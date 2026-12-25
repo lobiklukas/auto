@@ -336,7 +336,8 @@ To set it up (the CLI way is in [`.pi/skills/auto/SKILL.md`](.pi/skills/auto/SKI
    `auto secrets set`), named as the trigger's `clientSecret` and `authToken` (e.g.
    `SENTRY_CLIENT_SECRET`, `SENTRY_AUTH_TOKEN`). Bind the token to the automation too if the workflow
    calls Sentry itself.
-4. The **Deliveries** page (or `auto deliveries list`) shows each webhook: `accepted` with its run,
+4. The automation's page waits for the first webhook and says when it arrives, or why it was refused.
+   The **Deliveries** page (or `auto deliveries list`) shows each webhook: `accepted` with its run,
    `ignored` with the filter that said no (`levels: warning is not one of error, fatal`), `rejected` for
    a bad signature, `failed` when Sentry's API could not be read (replay it once fixed).
 
@@ -348,9 +349,9 @@ tags, title, culprit, level }`.
 An automation with a `schedule` trigger runs on a cron schedule. Its trigger is
 `{ kind: "schedule", cron: "0 3 * * *", timezone?: "Europe/Berlin" }`: `cron` is a 5-field
 (minute hour day month weekday) or 6-field (with seconds) cron expression, and `timezone` is an optional IANA
-timezone (default `UTC`). The UI's **New automation** form has a **Schedule (cron)** tile with both fields and a
-live **Next runs** preview of the next three fire times; an invalid expression or timezone shows the parser's
-message instead. `auto automations get` prints the trigger as `schedule (<cron>, <timezone>)`.
+timezone (default `UTC`). In the UI's **New automation** form, the **Schedule** trigger offers hourly, daily and
+weekly times or a cron expression, and the preview beside it lists the **Next runs** (the next three fire times);
+an invalid expression or timezone shows the parser's message instead. `auto automations get` prints the trigger as `schedule (<cron>, <timezone>)`.
 
 - **One slot per tick.** Every 15 seconds on the self-hosted server (and every minute from a Cloudflare Cron
   Trigger; or `POST /api/schedule/tick` by hand) the scheduler claims each automation's latest due slot at or

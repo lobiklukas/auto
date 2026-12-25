@@ -29,7 +29,7 @@ test("creates, rotates, describes and deletes secrets, never showing a value", a
   const form = page.getByRole("form", { name: "Create automation" });
   await form.getByLabel("Name", { exact: true }).fill("uses-gh");
   await form.getByLabel("Repository").fill("examples/hello-auto");
-  await form.getByRole("checkbox", { name: "GH_TOKEN" }).check();
+  await form.getByLabel("Add a secret").selectOption("GH_TOKEN");
   await form.getByRole("button", { name: "Create automation" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "uses-gh" })).toBeVisible();
 

@@ -13,7 +13,7 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty";
-import { formatTimestamp } from "@/lib/format";
+import { formatShortTime, formatTimestamp } from "@/lib/format";
 import { Icon } from "@/lib/icon";
 import { BinIcon, KeyIcon, Loader2Icon, PencilIcon, RotateCcwIcon } from "@/lib/icons";
 import { failureMessage } from "@/lib/results";
@@ -112,11 +112,12 @@ const MetaTime = (h: H, label: string, iso: string | null) =>
     .children(
       h.span.class("text-faint").children(label),
       iso === null
-        ? h.span.class("font-mono tabular-nums").children("never")
+        ? h.span.class("tabular-nums").children("never")
         : h.time
             .attr("datetime", iso)
-            .class("font-mono tabular-nums")
-            .children(formatTimestamp(iso)),
+            .class("tabular-nums")
+            .attr("title", formatTimestamp(iso))
+            .children(formatShortTime(iso)),
     );
 
 /** Used by, last used and updated, on one line under the description. */
@@ -138,7 +139,7 @@ const SecretMeta = (h: H, secret: Secret, nameOf: (id: AutomationId) => string) 
                 .class(
                   cn(
                     badgeVariants({ variant: "outline" }),
-                    "max-w-48 rounded-sm px-1.5 text-[11px] font-normal",
+                    "max-w-48 rounded-sm px-1.5 text-xs font-normal",
                   ),
                 )
                 .children(h.span.class("truncate").children(nameOf(id))),
@@ -171,10 +172,10 @@ const SecretRow = (
         .class("col-start-2 row-start-1 min-w-0")
         .children(
           h.h3
-            .class("flex min-h-7 items-center font-mono text-[13px] font-medium break-all")
+            .class("flex min-h-7 items-center font-mono text-sm font-medium break-all")
             .children(secret.name),
           secret.description !== "" &&
-            h.p.class("text-[13px] text-muted-foreground").children(secret.description),
+            h.p.class("text-sm text-muted-foreground").children(secret.description),
         ),
       SecretMeta(h, secret, nameOf),
       h.div
@@ -247,6 +248,7 @@ export const SecretsView = (h: H, model: SecretsModel, data: SecretsData) => {
         ),
       h.aside.class("min-w-0 lg:sticky lg:top-20").children(
         NewSecretForm(h, {
+          props: { framed: true },
           onEmit: { Created: ({ secret }) => SecretsMessage.CreatedSecret({ secret }) },
         }),
       ),

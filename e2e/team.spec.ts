@@ -13,6 +13,8 @@ test("the first owner invites themselves with the token, then signs in by email"
   await expect(page.getByRole("button", { name: "Continue with GitHub" })).toBeVisible();
   await expectAccessible(page);
   await page.getByRole("button", { name: "Use the admin token" }).click();
+  await expect(page.getByLabel("Admin token")).toBeFocused();
+  await expectAccessible(page);
   await page.getByLabel("Admin token").fill("e2e-admin");
   await page.getByRole("button", { name: "Log in" }).click();
   const invite = page.getByRole("form", { name: "Invite someone" });

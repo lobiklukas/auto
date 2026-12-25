@@ -6,8 +6,8 @@
  */
 import { Layer, Schema } from "effect";
 import { Command, Component, Head, Router } from "effect/ui";
-import { Html } from "effect/ui/html";
-import { REFRESH_BUDGET } from "@/components/ListDetailSection";
+import { Html, HtmlCommand } from "effect/ui/html";
+import { BackToList, ListItem, REFRESH_BUDGET } from "@/components/ListDetailSection";
 import { toast, ToastProvider } from "@/components/ui/sonner";
 import type { Delivery } from "../../../domain/Delivery.ts";
 import { ListAutomations } from "../../automations/ListAutomations.ts";
@@ -24,6 +24,8 @@ export const replayedToast = (delivery: Delivery) =>
     id: `replayed-${delivery.id}`,
     title: `Replayed as ${delivery.id}: ${delivery.status}`,
   });
+
+const silent = () => Component.noop;
 
 /** The page as defined, requiring its Commands and queries. Tests resolve them by hand. */
 export const DeliveriesPageNoDeps = Html.component({
@@ -50,6 +52,14 @@ export const DeliveriesPageNoDeps = Html.component({
   },
 }).make({
   init: () => ({ replayError: null }),
+  onPropsChange: ({ route: { search } }, { route: { search: before } }) =>
+    // Another filter is a new list: focus stays on the filter.
+    search.delivery === before.delivery || search.automation !== before.automation
+      ? undefined
+      : DeliveriesMessage.ChangedSelection({
+          delivery: search.delivery ?? null,
+          previous: before.delivery ?? null,
+        }),
   update: {
     ChangedFilter: ($, { automationId }) =>
       $.run(
@@ -57,6 +67,16 @@ export const DeliveriesPageNoDeps = Html.component({
           automation: automationId ?? undefined,
           delivery: undefined,
         }).pipe(Command.asNoop),
+      ),
+    PickedDelivery: ($, { id }) =>
+      $.run(
+        Router.patchSearch(
+          AppRoute,
+          $.props.route,
+          { delivery: id ?? undefined },
+          // Each selection is its own entry, so Back goes through them.
+          { history: "push" },
+        ).pipe(Command.asNoop),
       ),
     ClickedRefresh: ($) =>
       $.run(RefreshDeliveries.make().pipe(Command.afterRefetch(REFRESH_BUDGET))),
@@ -66,6 +86,15 @@ export const DeliveriesPageNoDeps = Html.component({
         Router.patchSearch(AppRoute, $.props.route, { delivery: delivery.id }).pipe(Command.asNoop),
       ),
     FailedReplay: ($, { id, reason }) => $.evolve({ replayError: { delivery: id, reason } }),
+    // Where the detail replaces the list, focus and scroll follow: to the detail's
+    // top, then back to the row it came from. Side by side the back link is not
+    // displayed, so it takes no focus and the page stays where it is.
+    ChangedSelection: ($, { delivery, previous }) =>
+      delivery !== null
+        ? $.run(HtmlCommand.focus(BackToList, silent))
+        : previous !== null
+          ? $.run(HtmlCommand.focus(ListItem.at(previous), silent))
+          : $.model,
   },
   head: () => [Head.title("Deliveries")],
   view: (h, model) =>

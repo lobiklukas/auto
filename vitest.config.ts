@@ -1,6 +1,9 @@
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
 
+// The UI shows times in the reader's timezone; the tests read them in UTC wherever they run.
+process.env["TZ"] = "UTC";
+
 export default defineConfig({
   resolve: {
     alias: {

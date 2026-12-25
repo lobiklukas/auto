@@ -11,13 +11,13 @@ import { cn } from "@/lib/utils";
 export const ErrorAlert = <M>(h: Html.H<M>, className?: string) =>
   AlertBox(h, {
     variant: "destructive",
-    class: cn("border-destructive/30 bg-destructive/[0.06] text-[13px]", className),
+    class: cn("border-destructive/30 bg-destructive/[0.06] text-sm", className),
   })
     .attr("role", "alert")
     .attr("data-slot", "alert");
 
 /** What just happened, when it belongs on the page rather than in a toast. */
 export const Notice = <M>(h: Html.H<M>, className?: string) =>
-  AlertBox(h, { class: cn("border-border-strong bg-raised text-[13px]", className) })
+  AlertBox(h, { class: cn("border-border-strong bg-raised text-sm", className) })
     .attr("role", "status")
     .attr("data-slot", "notice");

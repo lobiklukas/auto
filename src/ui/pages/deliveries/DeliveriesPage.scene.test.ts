@@ -1,7 +1,9 @@
 import { describe, expect, it } from "@effect/vitest";
 import { Effect } from "effect";
 import { Command, Router } from "effect/ui";
+import { BackToList } from "@/components/ListDetailSection";
 import { ToastProvider } from "@/components/ui/sonner";
+import { HtmlCommand } from "effect/ui/html";
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
 import type { Delivery } from "../../../domain/Delivery.ts";
@@ -90,6 +92,8 @@ describe("DeliveriesPage", () => {
       s.expect(HtmlLocator.role("link", { name: /accepted/ }))
         .toHaveAttribute("href", `/deliveries?automation=${automation.id}&delivery=${accepted.id}`)
         .props({ route: selected(accepted) })
+        .expectHas(HtmlCommand.Focus.make({ ref: BackToList }))
+        .resolve(HtmlCommand.Focus, { found: true })
         .expect(Locator.text("Loading delivery…"))
         .toExist()
         .loaded("delivery", { delivery: accepted, run })
@@ -112,6 +116,7 @@ describe("DeliveriesPage", () => {
         .expectExact(patched(selected(accepted), { delivery: replayed.id }))
         .resolve(Router.PatchSearch, "navigated")
         .props({ route: selected(replayed) })
+        .resolve(HtmlCommand.Focus, { found: true })
         // The source's detail, with its Replay, is not shown under the new selection.
         .expect(Locator.text("Loading delivery…"))
         .toExist()
@@ -120,6 +125,25 @@ describe("DeliveriesPage", () => {
         .loaded("delivery", { delivery: replayed, run: null })
         .expect(Locator.text(replayed.id))
         .toExist();
+    }),
+  );
+
+  it.effect("links back to the filtered list, and leaves focus alone when the filter changes", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(DeliveriesPageNoDeps, { route: selected(accepted) });
+      s.loaded("automations", [automation])
+        .loaded("deliveries", [ignored, accepted])
+        .loaded("delivery", { delivery: accepted, run })
+        .expect(HtmlLocator.role("link", { name: "All deliveries" }))
+        .toHaveAttribute("href", `/deliveries?automation=${automation.id}`)
+        .props({ route: filtered })
+        .resolve(HtmlCommand.Focus, { found: true })
+        // Another automation's list leaves focus on the filter.
+        .props({ route: selected(accepted) })
+        .resolve(HtmlCommand.Focus, { found: true })
+        .props({ route: AppRoute.Deliveries({ search: {} }) })
+        .loaded("deliveries", [ignored, accepted])
+        .expectNone();
     }),
   );
 
@@ -149,6 +173,7 @@ describe("DeliveriesPage", () => {
         .expect(HtmlLocator.role("alert"))
         .toHaveText("server down")
         .props({ route: selected(ignored) })
+        .resolve(HtmlCommand.Focus, { found: true })
         .loaded("delivery", { delivery: ignored, run: null })
         .expect(HtmlLocator.role("alert"))
         .toBeAbsent();

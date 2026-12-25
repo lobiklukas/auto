@@ -4,8 +4,8 @@
  */
 import type { NotifyOn } from "../../../domain/Notification.ts";
 import { AutomationFormMessage, type FormView } from "./AutomationFormModel.ts";
-import { CheckboxField, Cluster, type H, Section, SelectField } from "./formFields.ts";
-import { secretOptions } from "./secretFields.ts";
+import { CheckboxField, Cluster, type H } from "./formFields.ts";
+import { SecretField } from "./secretFields.ts";
 
 const OUTCOMES: ReadonlyArray<{ readonly outcome: NotifyOn; readonly label: string }> = [
   { outcome: "failed", label: "Failed" },
@@ -13,24 +13,16 @@ const OUTCOMES: ReadonlyArray<{ readonly outcome: NotifyOn; readonly label: stri
 ];
 
 export const NotifyFields = (h: H, view: FormView) => {
-  const { values } = view.model.form;
   const { notifyOn } = view.model.rows;
-  return Section(
-    h,
-    {
-      id: "automation-notifications",
-      title: "Notifications",
-      description:
-        "POST a JSON message to a webhook when a run ends failed or interrupted. The message includes the run's result and error.",
-    },
-    SelectField(h, view, {
+  return [
+    SecretField(h, view, {
       field: "notifySecret",
       id: "notify-secret",
       label: "Webhook secret",
-      choices: secretOptions(view.secrets, values.notifySecret, "None"),
-      hint: "The secret holds the webhook URL to POST to, e.g. a Slack incoming webhook.",
-    }),
-    values.notifySecret !== "" &&
+      none: "No notifications",
+      hint: "Posts a message when a run fails. The secret holds the webhook URL, such as a Slack incoming webhook.",
+    }).key("secret"),
+    view.model.form.values.notifySecret !== "" &&
       Cluster(
         h,
         "Notify on",
@@ -42,6 +34,6 @@ export const NotifyFields = (h: H, view: FormView) => {
             onChange: (selected) => AutomationFormMessage.ToggledNotifyOn({ outcome, selected }),
           }).key(outcome),
         ),
-      ),
-  );
+      ).key("outcomes"),
+  ] as const;
 };

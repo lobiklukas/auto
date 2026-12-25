@@ -67,7 +67,7 @@ const FilterBar = (h: H, route: RunsRoute, automations: ReadonlyArray<Automation
   return h.div.class("flex flex-wrap items-center gap-2").children(
     NativeSelect(h, {
       value: automation ?? "",
-      class: "w-56 max-w-full",
+      class: "w-56 max-w-full max-sm:min-w-0 max-sm:flex-1",
       onChange: ({ value }) =>
         RunsMessage.ChangedAutomationFilter({
           automationId: Option.getOrNull(decodeAutomationId(value)),
@@ -80,7 +80,8 @@ const FilterBar = (h: H, route: RunsRoute, automations: ReadonlyArray<Automation
           NativeSelectOption(h).key(item.id).attr("value", item.id).children(item.name),
         ),
       ),
-    h.div.class("max-w-full overflow-x-auto").children(
+    // On a phone the statuses take their own line, under the automation and Refresh.
+    h.div.class("max-w-full overflow-x-auto max-sm:order-last").children(
       ToggleGroup(h, {
         props: {
           value: [status ?? ALL],

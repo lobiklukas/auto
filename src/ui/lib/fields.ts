@@ -19,14 +19,11 @@ export const Description = <M>(
   error !== null
     ? h.p
         .attr("id", fieldDescriptionId(id))
-        .class("text-[13px] text-destructive")
+        .class("text-sm text-destructive")
         .attr("data-slot", "field-error")
         .children(error)
     : hint !== undefined &&
-      h.p
-        .attr("id", fieldDescriptionId(id))
-        .class("text-[13px] text-muted-foreground")
-        .children(hint);
+      h.p.attr("id", fieldDescriptionId(id)).class("text-sm text-muted-foreground").children(hint);
 
 /** `aria-invalid` and `aria-describedby` for a control with this error or hint. */
 export const describedBy = (

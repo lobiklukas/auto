@@ -14,7 +14,7 @@ describe("NewSecretForm", () => {
   it.effect("creates a secret with a hidden value, after checking its name", () =>
     Effect.gen(function* () {
       const created = testSecret({ id: "sec_00000000000000000000000003", name: "NEW_TOKEN" });
-      const s = yield* HtmlScene.make(NewSecretFormNoDeps, {});
+      const s = yield* HtmlScene.make(NewSecretFormNoDeps, { framed: true });
       s.type(HtmlLocator.label("Name"), "lower")
         .click(HtmlLocator.role("button", { name: "Create secret" }))
         .expect(
@@ -50,7 +50,7 @@ describe("NewSecretForm", () => {
 
   it.effect("shows why the API refused it", () =>
     Effect.gen(function* () {
-      const s = yield* HtmlScene.make(NewSecretFormNoDeps, {});
+      const s = yield* HtmlScene.make(NewSecretFormNoDeps, { framed: true });
       s.type(HtmlLocator.label("Name"), "GH_TOKEN")
         .type(HtmlLocator.label("Value"), "s3cret")
         .click(HtmlLocator.role("button", { name: "Create secret" }))
