@@ -86,10 +86,8 @@ const refused = (message: string) => Schema.optionalKey(Schema.Never.annotate({ 
 const ONE_IMAGE_SOURCE = 'runtime "container" takes exactly one of image or dockerfile';
 const imageSource = Schema.String.pipe(Schema.annotateKey({ messageMissingKey: ONE_IMAGE_SOURCE }));
 
-const noContainerFields = {
-  image: refused('image is for runtime "container"'),
+const noDockerFields = {
   dockerfile: refused('dockerfile is for runtime "container"'),
-  resources: refused('resources is for runtime "container"'),
   docker: refused('docker is for runtime "container"'),
   cache: refused('cache is for runtime "container"'),
 };
@@ -97,13 +95,20 @@ const noContainerFields = {
 const ProcessConfig = Schema.Struct({
   runtime: Schema.Literal("process"),
   ...commonFields,
-  ...noContainerFields,
+  ...noDockerFields,
+  image: refused('image is for runtime "container" or "sandbox"'),
+  resources: refused('resources is for runtime "container" or "sandbox"'),
 });
 
-const SandboxConfig = Schema.Struct({
+const SandboxConfigSchema = Schema.Struct({
   runtime: Schema.Literal("sandbox"),
   ...commonFields,
-  ...noContainerFields,
+  ...noDockerFields,
+  image: Schema.String.pipe(
+    Schema.check(Schema.isMinLength(1)),
+    Schema.annotateKey({ messageMissingKey: 'runtime "sandbox" needs an image' }),
+  ),
+  resources: Schema.optional(ContainerResources),
 });
 
 const ImageContainerConfig = Schema.Struct({
@@ -130,8 +135,8 @@ const DockerfileContainerConfig = Schema.Struct({
  * - `run`        the command that executes the workflow
  * - `timeout`    a duration string such as "30s", "5m" or "3h" (default 60s, max 12h);
  *                decoded to a `Duration`
- * - `image` / `dockerfile`  container: exactly one of them
- * - `resources`  container: cpu and memory limits
+ * - `image` / `dockerfile`  container: exactly one of them; sandbox: `image` only
+ * - `resources`  container and sandbox: cpu and memory limits
  * - `docker`     container: mount the Docker socket (compose, testcontainers)
  * - `cache`      container: named cache volumes, e.g. `["yarn:/home/node/.yarn/berry/cache"]`
  */
@@ -139,7 +144,7 @@ export const AutoConfig = Schema.Union([
   ProcessConfig,
   ImageContainerConfig,
   DockerfileContainerConfig,
-  SandboxConfig,
+  SandboxConfigSchema,
 ]).annotate({
   message: `expected a config whose runtime is one of ${Runtime.literals.map((runtime) => `"${runtime}"`).join(", ")}`,
 });
@@ -147,6 +152,8 @@ export const AutoConfig = Schema.Union([
 export type AutoConfig = typeof AutoConfig.Type;
 /** A decoded `runtime: "container"` config: an image or a dockerfile. */
 export type ContainerConfig = Extract<AutoConfig, { readonly runtime: "container" }>;
+/** A decoded `runtime: "sandbox"` config: one GKE Sandbox pod per attempt. */
+export type SandboxConfig = Extract<AutoConfig, { readonly runtime: "sandbox" }>;
 /** A config as its author writes it. */
 export type AutoConfigInput = typeof AutoConfig.Encoded;
 

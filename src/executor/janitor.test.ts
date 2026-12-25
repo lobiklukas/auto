@@ -15,6 +15,7 @@ import { TestClock } from "effect/testing";
 import { RunId } from "../domain/Ids.ts";
 import { fakeDockerCli } from "./docker/testing.ts";
 import { runJanitor } from "./janitor.ts";
+import { fakeKubectl, idleKubectl } from "./kube/testing.ts";
 import { ExecutorSettings } from "./settings.ts";
 import { testSettings, testWorkerSettings } from "./testing.ts";
 
@@ -54,6 +55,7 @@ describe("runJanitor", () => {
           Effect.provide(
             Layer.mergeAll(
               docker.layer,
+              idleKubectl,
               Layer.succeed(ExecutorSettings, testSettings(root)),
               testWorkerSettings(),
             ),
@@ -98,6 +100,7 @@ describe("runJanitor", () => {
         Effect.provide(
           Layer.mergeAll(
             docker.layer,
+            idleKubectl,
             Layer.succeed(ExecutorSettings, testSettings(root)),
             testWorkerSettings(),
           ),
@@ -114,6 +117,53 @@ describe("runJanitor", () => {
           ),
       );
       expect(yield* docker.calls).toEqual([]);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("deletes the sandbox pods of runs the worker no longer holds", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "auto-janitor-" });
+      const pod = (run: string) => ({ metadata: { labels: { "auto.run": run } } });
+      const kubectl = yield* fakeKubectl({
+        answer: (call) =>
+          call.args.includes("get")
+            ? Effect.succeed(JSON.stringify({ items: [pod(OLD), pod(HELD), pod(OLD)] }))
+            : undefined,
+      });
+      const passes = yield* Queue.unbounded<void>();
+      yield* runJanitor(Queue.offer(passes, undefined).pipe(Effect.as(HashSet.make(HELD)))).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            (yield* fakeDockerCli({ installed: false })).layer,
+            kubectl.layer,
+            Layer.succeed(
+              ExecutorSettings,
+              testSettings(root, {
+                sandbox: {
+                  namespace: "auto-sandbox",
+                  context: null,
+                  runtimeClass: "gvisor",
+                  startTimeout: Duration.minutes(1),
+                  cpu: "1",
+                  memory: "2Gi",
+                  disk: "10Gi",
+                  kubectlTimeout: Duration.seconds(10),
+                  copyTimeout: Duration.seconds(10),
+                },
+              }),
+            ),
+            testWorkerSettings(),
+          ),
+        ),
+        Effect.forkScoped,
+      );
+      yield* Queue.take(passes);
+      yield* Queue.take(passes);
+      expect((yield* kubectl.calls).map((call) => call.args.join(" "))).toEqual([
+        "--namespace auto-sandbox get pods --selector auto.worker=worker-test --output json",
+        `--namespace auto-sandbox delete pod --selector auto.run=${OLD} --ignore-not-found --wait=false`,
+      ]);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });

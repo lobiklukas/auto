@@ -34,6 +34,7 @@ import { Run, RunLogChunk } from "../src/domain/Run.ts";
 import { ExecutorClientLive } from "../src/executor/client.ts";
 import { MirrorsLive } from "../src/executor/mirrors.ts";
 import { RuntimesLive } from "../src/executor/runtimes.ts";
+import { idleKubectl } from "../src/executor/kube/testing.ts";
 import { idleDockerCli, testSettings, testWorkerSettings } from "../src/executor/testing.ts";
 import { ExecutorSettings } from "../src/executor/settings.ts";
 import { runWorker } from "../src/executor/worker.ts";
@@ -77,7 +78,7 @@ const startWorker = Effect.fn("test.startWorker")(function* (url: string, root: 
   yield* runWorker.pipe(
     Effect.provide(
       Layer.mergeAll(ExecutorClientLive, WorkspacesLive, RuntimesLive).pipe(
-        Layer.provideMerge(Layer.merge(MirrorsLive, idleDockerCli)),
+        Layer.provideMerge(Layer.mergeAll(MirrorsLive, idleDockerCli, idleKubectl)),
         Layer.provideMerge(
           Layer.merge(
             Layer.succeed(ExecutorSettings, ExecutorSettings.of(settings)),

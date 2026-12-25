@@ -23,6 +23,8 @@ import { AutomationId, RunId } from "../domain/Ids.ts";
 import { LeaseLost, Run } from "../domain/Run.ts";
 import { ExecutorClient, ExecutorClientError, type Outcome } from "./client.ts";
 import { DockerCli } from "./docker/cli.ts";
+import { Kubectl } from "./kube/cli.ts";
+import { idleKubectl } from "./kube/testing.ts";
 import { MirrorsLive } from "./mirrors.ts";
 import { RuntimesLive } from "./runtimes.ts";
 import {
@@ -300,6 +302,7 @@ export const testSettings = (
   dockerTimeout: Duration.seconds(10),
   configTimeout: Duration.seconds(30),
   baseEnv: { PATH: process.env["PATH"] ?? "/usr/bin:/bin" },
+  sandbox: null,
   ...overrides,
 });
 
@@ -330,7 +333,7 @@ export const idleDockerCli = Layer.succeed(
 
 /**
  * The worker's real workspace and runtime seams over Node, with the given
- * settings, client and docker CLI (idle by default).
+ * settings, client, docker CLI and kubectl (both idle by default).
  */
 export const executorLayer = (
   settings: ExecutorSettingsShape,
@@ -340,9 +343,14 @@ export const executorLayer = (
     never,
     ExecutorSettings | ChildProcessSpawner.ChildProcessSpawner
   > = idleDockerCli,
+  kubectl: Layer.Layer<
+    Kubectl,
+    never,
+    ExecutorSettings | ChildProcessSpawner.ChildProcessSpawner
+  > = idleKubectl,
 ) =>
   Layer.mergeAll(WorkspacesLive, RuntimesLive, client).pipe(
-    Layer.provideMerge(Layer.merge(MirrorsLive, docker)),
+    Layer.provideMerge(Layer.mergeAll(MirrorsLive, docker, kubectl)),
     Layer.provideMerge(Layer.succeed(ExecutorSettings, ExecutorSettings.of(settings))),
     Layer.provideMerge(NodeServices.layer),
   );

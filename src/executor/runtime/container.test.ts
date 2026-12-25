@@ -224,14 +224,4 @@ describe("container runtime", () => {
       expect(removedAfterLastExec(lost.docker)).toBe(true);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
-
-  it.live("refuses runtime sandbox with a clear error", () =>
-    Effect.gen(function* () {
-      const repo = yield* workflowRepo({ runtime: "sandbox", run: "true" });
-      const { calls } = yield* execute(claimedRun({ repo, runId: RUN_ID }));
-      expect(finishes(calls).map((call) => call.outcome.error)).toEqual([
-        'runtime "sandbox" is not supported by this executor; use "process" or "container"',
-      ]);
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-  );
 });

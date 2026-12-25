@@ -15,6 +15,7 @@ import {
   Schema,
 } from "effect";
 import { MAX_CLAIM_SLOTS } from "../domain/Executor.ts";
+import { type SandboxSettings, sandboxSettingsConfig } from "./kube/settings.ts";
 import { MIRRORS_DIR } from "./runDirs.ts";
 
 export type ExecutorSettingsShape = {
@@ -42,6 +43,8 @@ export type ExecutorSettingsShape = {
   readonly configTimeout: Duration.Duration;
   /** The env every workflow process starts from (the worker's own, without its `AUTO_*` settings). */
   readonly baseEnv: Readonly<Record<string, string>>;
+  /** Where `runtime: "sandbox"` makes its pods; null when this worker refuses `sandbox`. */
+  readonly sandbox: SandboxSettings | null;
 };
 
 export class ExecutorSettings extends Context.Service<ExecutorSettings, ExecutorSettingsShape>()(
@@ -125,6 +128,7 @@ export const executorSettingsLayer = (worker: WorkerProcess) =>
           intBetween(1, 65_536 - MAX_CLAIM_SLOTS * PORTS_PER_SLOT),
           "AUTO_PORT_RANGE_START",
         ).pipe(Config.withDefault(20_000)),
+        sandbox: sandboxSettingsConfig,
       });
       const stateRoot = path.resolve(worker.cwd, settings.stateRoot);
       return ExecutorSettings.of({

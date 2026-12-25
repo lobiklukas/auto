@@ -33,20 +33,36 @@ describe("AutoConfig", () => {
     }
   });
 
-  it("refuses the container fields on the other runtimes", () => {
+  it("refuses the container fields on a process run", () => {
     expect(decode({ runtime: "process", run: "true" })._tag).toBe("Success");
-    for (const runtime of ["process", "sandbox"]) {
-      for (const [field, value] of [
-        ["image", "oven/bun:1.4.5"],
-        ["dockerfile", ".auto/Dockerfile"],
-        ["docker", true],
-        ["cache", ["bun:/cache"]],
-        ["resources", { cpus: 1 }],
-      ] as const) {
-        expect(failureOf({ runtime, run: "true", [field]: value })).toContain(
-          `${field} is for runtime "container"`,
-        );
-      }
+    for (const [field, value] of [
+      ["image", "oven/bun:1.4.5"],
+      ["dockerfile", ".auto/Dockerfile"],
+      ["docker", true],
+      ["cache", ["bun:/cache"]],
+      ["resources", { cpus: 1 }],
+    ] as const) {
+      expect(failureOf({ runtime: "process", run: "true", [field]: value })).toContain(
+        `${field} is for runtime "container"`,
+      );
+    }
+  });
+
+  it("takes an image and resources for a sandbox run, and none of the Docker fields", () => {
+    const sandbox = { runtime: "sandbox", run: "true", image: "oven/bun:1.4.5" };
+    expect(decode(sandbox)._tag).toBe("Success");
+    expect(decode({ ...sandbox, resources: { cpus: 2, memory: "4g" } })._tag).toBe("Success");
+    expect(failureOf({ runtime: "sandbox", run: "true" })).toContain(
+      'runtime "sandbox" needs an image',
+    );
+    for (const [field, value] of [
+      ["dockerfile", ".auto/Dockerfile"],
+      ["docker", true],
+      ["cache", ["bun:/cache"]],
+    ] as const) {
+      expect(failureOf({ ...sandbox, [field]: value })).toContain(
+        `${field} is for runtime "container"`,
+      );
     }
   });
 
