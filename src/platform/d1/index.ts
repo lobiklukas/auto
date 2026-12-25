@@ -10,6 +10,7 @@ import {
   ScheduleStore,
   SecretStore,
   type Stores,
+  TeamStore,
 } from "../../core/stores.ts";
 import { makeD1AutomationStore } from "./automations.ts";
 import { makeD1DeliveryStore } from "./deliveries.ts";
@@ -20,6 +21,7 @@ import { makeD1RunStore } from "./runs.ts";
 import type { D1Client } from "./query.ts";
 import { makeD1ScheduleStore } from "./schedule.ts";
 import { makeD1SecretStore } from "./secrets.ts";
+import { makeD1TeamStore } from "./team.ts";
 
 export const d1Stores = (raw: D1Client): Layer.Layer<Stores> =>
   Layer.mergeAll(
@@ -31,4 +33,5 @@ export const d1Stores = (raw: D1Client): Layer.Layer<Stores> =>
     Layer.succeed(DeliveryStore, makeD1DeliveryStore(raw)),
     Layer.succeed(NotificationStore, makeD1NotificationStore(raw)),
     Layer.succeed(ScheduleStore, makeD1ScheduleStore(raw)),
+    Layer.succeed(TeamStore, makeD1TeamStore(raw)),
   );

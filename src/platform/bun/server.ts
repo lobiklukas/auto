@@ -5,6 +5,7 @@
  * fibers in the server's scope, a lease-expiry timer and the schedule ticker. It needs an
  * `HttpServer` and its platform services: Bun's in `main.ts`, Node's in tests.
  */
+import { NodeSqliteDialect } from "@better-auth/kysely-adapter/node-sqlite-dialect";
 import { Effect, FileSystem, Layer, Option, Path, PlatformError } from "effect";
 import * as Headers from "effect/http/Headers";
 import * as HttpMiddleware from "effect/http/HttpMiddleware";
@@ -27,6 +28,7 @@ import { d1Stores } from "../d1/index.ts";
 import { type MigrationFailed, openMigratedSqlite } from "../d1/migrations.ts";
 import { type SqliteOpenFailed, sqliteD1Client } from "../d1/sqlite.ts";
 import { serverConfigLayer, warnAboutServerConfig } from "../serverConfig.ts";
+import { signInLayer } from "../signIn/betterAuth.ts";
 import type { SelfHostedConfig } from "./config.ts";
 
 /** How long a stopping server lets background work (async trigger evaluation, notifications) finish. */
@@ -38,8 +40,8 @@ export type SelfHostedOptions = {
   readonly uiRoot: string;
 };
 
-/** Every store over the SQLite file, created and migrated first; closed with the layer. */
-const openStores = Effect.fn("SelfHostedServer.openStores")(function* (dbPath: string) {
+/** The SQLite file, created and migrated; closed with the scope. */
+const openDatabase = Effect.fn("SelfHostedServer.openDatabase")(function* (dbPath: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   yield* fs.makeDirectory(path.dirname(path.resolve(dbPath)), { recursive: true });
@@ -49,7 +51,7 @@ const openStores = Effect.fn("SelfHostedServer.openStores")(function* (dbPath: s
       ? `database ${dbPath} is up to date`
       : `database ${dbPath}: applied ${applied.join(", ")}`,
   );
-  return d1Stores(sqliteD1Client(db));
+  return db;
 });
 
 /**
@@ -57,16 +59,31 @@ const openStores = Effect.fn("SelfHostedServer.openStores")(function* (dbPath: s
  * they close last: background work drains before the database closes.
  */
 export const selfHostedServices = (config: SelfHostedConfig) =>
-  coreLive.pipe(
-    Layer.provideMerge(
-      Layer.mergeAll(
-        serverConfigLayer(config.server),
-        scopedBackground(BACKGROUND_DRAIN),
-        fetchSentryApi,
-        fetchNotificationSender,
+  Layer.unwrap(
+    Effect.map(openDatabase(config.dbPath), (db) =>
+      signInLayer(config.server.signIn, {
+        // One connection for everything, so no transactions here (as on D1): one held across
+        // awaits would take in the stores' statements.
+        database: {
+          dialect: new NodeSqliteDialect({ database: db }),
+          type: "sqlite",
+          transaction: false,
+        },
+        // Set by Caddy, which drops what a client sends (deploy/vm/Caddyfile).
+        ipHeader: "x-forwarded-for",
+      }).pipe(
+        Layer.provideMerge(coreLive),
+        Layer.provideMerge(
+          Layer.mergeAll(
+            serverConfigLayer(config.server),
+            scopedBackground(BACKGROUND_DRAIN),
+            fetchSentryApi,
+            fetchNotificationSender,
+          ),
+        ),
+        Layer.provideMerge(d1Stores(sqliteD1Client(db))),
       ),
     ),
-    Layer.provideMerge(Layer.unwrap(openStores(config.dbPath))),
   );
 
 /** API and trigger paths go to the portable routes, everything else to the UI. */
@@ -130,7 +147,7 @@ export const selfHostedServer = (
       Effect.map((handler) =>
         HttpServer.serve(handler, (httpApp) =>
           logResponses(
-            Option.match(config.publicUrl, {
+            Option.match(config.server.publicUrl, {
               onNone: () => httpApp,
               onSome: (publicUrl) => atPublicUrl(publicUrl)(httpApp),
             }),

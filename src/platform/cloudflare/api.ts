@@ -13,6 +13,7 @@ import { Background } from "../../core/background.ts";
 import { fetchNotificationSender } from "../../core/notificationSender.ts";
 import { Scheduler } from "../../core/scheduler.ts";
 import { fetchSentryApi } from "../../core/sentryApi.ts";
+import { signInLayer } from "../signIn/betterAuth.ts";
 import { ServerConfig, serverConfigLayer, warnAboutServerConfig } from "../serverConfig.ts";
 import { Database } from "./database.ts";
 import { d1Stores } from "../d1/index.ts";
@@ -35,7 +36,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
     main: import.meta.url,
     compatibility: {
       date: "2026-10-04",
-      flags: ["enable_request_signal", "request_signal_passthrough"],
+      // Better Auth needs `node:async_hooks`.
+      flags: ["enable_request_signal", "request_signal_passthrough", "nodejs_compat"],
     },
   },
   Effect.gen(function* () {
@@ -43,7 +45,15 @@ export default class Api extends Cloudflare.Worker<Api>()(
     const config = yield* ServerConfig;
     yield* warnAboutServerConfig(config);
     const stores = Layer.unwrap(d1.raw.pipe(Effect.map(d1Stores)));
-    const services = coreLive.pipe(
+    const signIn = Layer.unwrap(
+      d1.raw.pipe(
+        Effect.map((database) =>
+          signInLayer(config.signIn, { database, ipHeader: "cf-connecting-ip" }),
+        ),
+      ),
+    );
+    const services = signIn.pipe(
+      Layer.provideMerge(coreLive),
       Layer.provideMerge(
         Layer.mergeAll(
           stores,

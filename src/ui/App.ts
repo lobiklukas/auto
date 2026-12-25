@@ -46,12 +46,14 @@ import {
   LayoutDashboardIcon,
   LogOutIcon,
   PlusIcon,
+  UserIcon,
   WorkflowIcon,
 } from "@/lib/icons";
 import { shortId } from "@/lib/format";
 import { AutoClient } from "../client/AutoClient.ts";
 import type { Automation } from "../domain/Automation.ts";
 import type { Run } from "../domain/Run.ts";
+import type { Viewer } from "../domain/Team.ts";
 import { ListAutomations } from "./automations/ListAutomations.ts";
 import { AutomationFormPage } from "./pages/automations/AutomationFormPage.ts";
 import { AutomationPage } from "./pages/automations/AutomationPage.ts";
@@ -62,9 +64,11 @@ import { OverviewPage } from "./pages/overview/OverviewPage.ts";
 import { RunPage } from "./pages/runs/RunPage.ts";
 import { RunsPage } from "./pages/runs/RunsPage.ts";
 import { SecretsPage } from "./pages/secrets/SecretsPage.ts";
+import { TeamPage } from "./pages/team/TeamPage.ts";
 import { AppRoute } from "./routes.ts";
 import { ListRuns } from "./runs/ListRuns.ts";
 import { Session } from "./session/Session.ts";
+import { GetViewer } from "./team/queries.ts";
 
 export const AppMessage = UiSchema.TaggedEnum({
   ChangedRoute: { route: AppRoute },
@@ -117,6 +121,7 @@ const NAV: ReadonlyArray<{
   { label: "Runs", href: AppRoute.Runs.href(), icon: ActivityIcon, tags: ["Runs", "Run"] },
   { label: "Deliveries", href: AppRoute.Deliveries.href(), icon: InboxIcon, tags: ["Deliveries"] },
   { label: "Secrets", href: AppRoute.Secrets.href(), icon: KeyIcon, tags: ["Secrets"] },
+  { label: "Team", href: AppRoute.Team.href(), icon: UserIcon, tags: ["Team"] },
 ];
 
 // Keyed by the path alone: a page that keeps state in the search reads it from its route.
@@ -136,6 +141,7 @@ const pageOf = (h: H, route: AppRoute) =>
     Runs: (page) => RunsPage(h, { key: AppRoute.printPath(page), props: { route: page } }),
     Run: (page) => RunPage(h, { key: AppRoute.printPath(page), props: { id: page.params.id } }),
     Secrets: (page) => SecretsPage(h, { key: AppRoute.printPath(page) }),
+    Team: (page) => TeamPage(h, { key: AppRoute.printPath(page) }),
     Deliveries: (page) =>
       DeliveriesPage(h, { key: AppRoute.printPath(page), props: { route: page } }),
     NotFound: () =>
@@ -187,6 +193,7 @@ const crumbsOf = (route: AppRoute, nameOf: (id: string) => string): ReadonlyArra
     Runs: () => [{ label: "Runs" }],
     Run: ({ params }) => [runs, { label: shortId(params.id) }],
     Secrets: () => [{ label: "Secrets" }],
+    Team: () => [{ label: "Team" }],
     Deliveries: () => [{ label: "Deliveries" }],
     NotFound: () => [{ label: "Not found" }],
   });
@@ -287,6 +294,8 @@ const AppDef = Html.component({
   queries: {
     automations: { query: ListAutomations, args: () => ({}) },
     runs: { query: ListRuns, args: () => ({ automationId: null }) },
+    /** Who is signed in, for the sidebar. */
+    viewer: { query: GetViewer, args: () => ({}) },
   },
 });
 
@@ -295,6 +304,7 @@ const Shell = (
   model: AppModel,
   automations: ReadonlyArray<Automation>,
   runs: ReadonlyArray<Run>,
+  viewer: Viewer | null,
 ) => {
   const nameOf = (id: string) => automations.find((automation) => automation.id === id)?.name ?? id;
   const runningCount = runs.filter((run) => run.status === "running").length;
@@ -352,6 +362,13 @@ const Shell = (
             AutomationsGroup(h, model.route, automations, runs),
           ),
           SidebarFooter(h, { class: "border-t border-sidebar-border" }).children(
+            viewer?.kind === "user" &&
+              h.p
+                .attr("title", viewer.member.email)
+                .class(
+                  "truncate px-2 pt-1 text-xs text-muted-foreground group-data-[collapsible=icon]:hidden",
+                )
+                .children(viewer.member.name),
             SidebarMenu(h).children(
               SidebarMenuItem(h).children(
                 SidebarMenuButton(h, {
@@ -418,14 +435,20 @@ export const AppNoDeps = AppDef.make({
       view: (toasts) =>
         h.div.children(
           model.signedOut
-            ? h.main
-                .class("flex min-h-svh items-center justify-center px-4 py-12")
-                .children(LoginPage(h, {}))
+            ? h.main.class("flex min-h-svh items-center justify-center px-4 py-12").children(
+                LoginPage(h, {
+                  props: {
+                    error:
+                      model.route._tag === "Overview" ? (model.route.search.error ?? null) : null,
+                  },
+                }),
+              )
             : Shell(
                 h,
                 model,
                 AsyncResult.getOrElse(h.queries.automations, () => []),
                 AsyncResult.getOrElse(h.queries.runs, () => []),
+                AsyncResult.getOrElse(h.queries.viewer, () => null),
               ),
           Toaster(h, toasts),
         ),
@@ -434,5 +457,7 @@ export const AppNoDeps = AppDef.make({
 
 /** The root with its Logout Command and queries; the entry provides `AutoClient`, `Session` and the Router. */
 export const App = AppNoDeps.pipe(
-  Component.provide(Layer.mergeAll(Logout.layer, ListAutomations.layer, ListRuns.layer)),
+  Component.provide(
+    Layer.mergeAll(Logout.layer, ListAutomations.layer, ListRuns.layer, GetViewer.layer),
+  ),
 );

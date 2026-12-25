@@ -156,15 +156,23 @@ sudo rm -f /srv/auto/data/auto.db-wal /srv/auto/data/auto.db-shm
 docker compose up -d
 ```
 
+## Users
+
+To let people sign in with their own account, fill in the sign-in values of `.env` (`AUTO_AUTH_SECRET`, then Google,
+GitHub and/or Resend; `.env.example` lists the callback URLs) and run `docker compose up -d server`. Log in with
+`AUTO_ADMIN_TOKEN`, open **Team**, invite yourself as an owner, and sign in with that address. Every member can use
+every secret and, through a `process` workflow, the VM: invite only people you trust with both.
+
 ## Rotating tokens
 
 Edit `.env`, then recreate the containers that read the value:
 
-| Value                 | Apply with                           | Effect                                                                                       |
-| --------------------- | ------------------------------------ | -------------------------------------------------------------------------------------------- |
-| `AUTO_ADMIN_TOKEN`    | `docker compose up -d server`        | Every UI session ends (the cookie is derived from the token); API clients need the new token |
-| `AUTO_EXECUTOR_TOKEN` | `docker compose up -d server worker` | Running runs are lost and requeued after their lease, as on an update                        |
-| `AUTO_SECRET_KEY`     | `docker compose up -d server`        | Stored secrets become unreadable: re-enter every secret's value in the UI after the change   |
+| Value                 | Apply with                           | Effect                                                                                          |
+| --------------------- | ------------------------------------ | ----------------------------------------------------------------------------------------------- |
+| `AUTO_ADMIN_TOKEN`    | `docker compose up -d server`        | Every session opened with the token ends (users stay signed in); API clients need the new token |
+| `AUTO_AUTH_SECRET`    | `docker compose up -d server`        | Every signed-in user has to sign in again                                                       |
+| `AUTO_EXECUTOR_TOKEN` | `docker compose up -d server worker` | Running runs are lost and requeued after their lease, as on an update                           |
+| `AUTO_SECRET_KEY`     | `docker compose up -d server`        | Stored secrets become unreadable: re-enter every secret's value in the UI after the change      |
 
 A secret's value (in the UI or `PATCH /api/secrets/:id`) is rotated independently of the key.
 

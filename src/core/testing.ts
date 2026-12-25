@@ -7,10 +7,11 @@ import { Effect, Layer, Redacted } from "effect";
 import * as Base64 from "effect/encoding/Base64";
 import type { Automation } from "../domain/Automation.ts";
 import { MAX_LOG_CHUNKS_PER_REQUEST, MAX_SPANS_PER_REQUEST } from "../domain/Executor.ts";
-import { AutomationId, NotificationId, RunId, SecretId } from "../domain/Ids.ts";
+import { AutomationId, InvitationId, NotificationId, RunId, SecretId } from "../domain/Ids.ts";
 import type { Notification } from "../domain/Notification.ts";
 import type { Run } from "../domain/Run.ts";
 import type { Span } from "../domain/Span.ts";
+import type { Invitation } from "../domain/Team.ts";
 import { coreLive } from "./app.ts";
 import { memoryInfrastructure } from "./memory/index.ts";
 import type { NotificationSender } from "./notificationSender.ts";
@@ -27,6 +28,7 @@ import {
   ScheduleStore,
   SecretStore,
   type Stores,
+  TeamStore,
 } from "./stores.ts";
 
 export const TEST_SECRET_KEY = Base64.encode(new Uint8Array(32).fill(7));
@@ -673,6 +675,37 @@ export const storeContract = (name: string, stores: Layer.Layer<Stores>): void =
           automationId: automation.id,
           lastSlot: at(5),
         });
+      }).pipe(Effect.provide(stores)),
+    );
+  });
+
+  describe(`${name} TeamStore contract`, () => {
+    it.effect("keeps one invitation per address, until it expires", () =>
+      Effect.gen(function* () {
+        const store = yield* TeamStore;
+        const invitation = (n: number, email: string, expires: number): Invitation => ({
+          id: InvitationId.make(`inv_${idBody(n)}`),
+          email,
+          role: "member",
+          invitedBy: "Ada",
+          createdAt: at(n),
+          expiresAt: at(expires),
+        });
+        const first = invitation(1, "a@example.com", 10);
+        const other = invitation(2, "b@example.com", 30);
+        const again: Invitation = { ...invitation(3, "a@example.com", 20), role: "admin" };
+        yield* store.putInvitation(first);
+        yield* store.putInvitation(other);
+        expect(yield* store.findInvitation("a@example.com", at(9))).toEqual(first);
+        yield* store.putInvitation(again);
+
+        expect(yield* store.getInvitation(first.id)).toBeUndefined();
+        expect(yield* store.getInvitation(again.id)).toEqual(again);
+        expect(yield* store.listInvitations(at(19))).toEqual([again, other]);
+        expect(yield* store.listInvitations(at(20))).toEqual([other]);
+        expect(yield* store.findInvitation("a@example.com", at(20))).toBeUndefined();
+        yield* store.removeInvitation(other.id);
+        expect(yield* store.findInvitation("b@example.com", at(0))).toBeUndefined();
       }).pipe(Effect.provide(stores)),
     );
   });

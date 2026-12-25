@@ -16,6 +16,9 @@ timestamps are ISO UTC strings (`Timestamp`); JSON field names are camelCase; SQ
 | SecretId       | `sec_` |
 | DeliveryId     | `dlv_` |
 | NotificationId | `ntf_` |
+| InvitationId   | `inv_` |
+
+A `UserId` is Better Auth's own opaque id (1..64 characters), not of this shape.
 
 ## Secret (`src/domain/Secret.ts`)
 
@@ -37,6 +40,48 @@ The name and value rules live in the schemas (`SecretName`, `SecretValue`), so a
 Stored as `secrets(id, name UNIQUE, description, ciphertext, iv, created_at, updated_at, last_used_at)`. The
 encryption is AES-256-GCM with the key from `AUTO_SECRET_KEY` (base64, 32 bytes), behind a `SecretCipher` service
 (core contract; Web Crypto implementation that is usable on Workers and Bun).
+
+## Team and sign-in (`src/domain/Team.ts`)
+
+One server is one team: everyone in it sees the same automations, secrets, runs and deliveries.
+
+```ts
+Role = "owner" | "admin" | "member"
+Member = { id: UserId, name: string, email: EmailAddress, role: Role, createdAt: Timestamp }
+Invitation = { id: InvitationId, email: EmailAddress, role: Role, invitedBy: string, createdAt, expiresAt: Timestamp }
+InvitationInput = { email, role }
+MemberUpdate = { role }
+CreatedInvitation = { invitation: Invitation, url: string, email: "sent" | "failed" | "off" }
+Viewer = { kind: "user", member: Member } | { kind: "token" } | { kind: "open" }   // who makes this request
+SignInMethod = "google" | "github" | "email"
+Errors: MemberNotFound(id) 404, InvitationNotFound(id) 404, AlreadyMember(email) 409, Forbidden 403,
+        TeamStorageError 500, SignInError 500
+```
+
+- **Roles.** Every member can use everything but the team itself. An admin or owner invites, revokes, changes roles and
+  removes members; only an owner does so for the owner role. Nobody changes or removes themselves, so an owner always
+  remains. The admin token (and an open server) acts as an owner. A member who can edit automations can run code with
+  any secret, so `member` is not a limit on trust: invite only people you would give the secrets to.
+- **Sign-up is by invitation only.** A new user is created only for an address that the provider (Google, GitHub) or
+  the emailed link has verified and that has a pending invitation; the user gets its role and the invitation is
+  deleted. There is no separate accept step. An invitation lasts 7 days; inviting an address again replaces its
+  invitation. The email links to the server and holds no secret, so its `url` can be passed on by hand.
+- **The first owner** logs in with the admin token and invites themselves.
+- **One user per address.** Signing in with another method for the same verified address links it to the same user.
+- **Email link**: single use, 10 minutes, stored hashed. It is sent only to a member or an invited address; the answer
+  is the same either way.
+- **Removing a member** ends their sessions at once.
+- An invitation email that fails is reported in the answer and the invitation stays: the invited person can still sign in.
+
+Sign-in is [Better Auth](https://better-auth.com) (`src/platform/signIn/`), mounted at `/api/auth/*`. It is on when
+`AUTO_AUTH_SECRET` (at least 32 characters) is set, which also requires `AUTO_ADMIN_TOKEN` and `AUTO_PUBLIC_URL`; a
+server configured halfway does not start. Each method is on when its settings are: `AUTO_GOOGLE_CLIENT_ID` +
+`AUTO_GOOGLE_CLIENT_SECRET`, `AUTO_GITHUB_CLIENT_ID` + `AUTO_GITHUB_CLIENT_SECRET`, `AUTO_RESEND_API_KEY` +
+`AUTO_EMAIL_FROM` (invitations and sign-in links, through Resend). The callback URLs to register are
+`$AUTO_PUBLIC_URL/api/auth/callback/google` and `.../github`. A session lasts 7 days, extended daily while used.
+
+Stored as `invitations` and Better Auth's `auth_users` (+ `role`), `auth_sessions`, `auth_accounts` and
+`auth_verifications`, with Better Auth's camelCase columns (migration `0007_team.sql`). Provider tokens are encrypted.
 
 ## Trigger (`src/domain/Trigger.ts`)
 
@@ -395,7 +440,17 @@ mirror's config. A run's state dir, checkout and kept config are kept `AUTO_STAT
 ```text
 GET    /api/health                                     (no auth)
 POST   /api/session            { token }               → sets the HttpOnly `auto_session` cookie (no auth)
-DELETE /api/session
+GET    /api/session                                    → Viewer
+DELETE /api/session                                    → { ok }   (ends the token cookie and the user's session; no auth)
+GET    /api/sign-in                                    → { methods: SignInMethod[] }   (no auth; empty = sign-in is off)
+*      /api/auth/*                                     Better Auth's own routes (no auth); 404 while sign-in is off
+
+GET    /api/members                                    → Member[]   (by name)
+PATCH  /api/members/:id        MemberUpdate            → Member
+DELETE /api/members/:id                                → { ok }
+GET    /api/invitations                                → Invitation[]   (pending only, newest first)
+POST   /api/invitations        InvitationInput         → 201 CreatedInvitation
+DELETE /api/invitations/:id                            → { ok }
 
 GET    /api/automations                                → Automation[]
 POST   /api/automations        AutomationInput         → 201 Automation
@@ -446,8 +501,8 @@ the automation's `dedupe` policy applies to that key, so `sentry:<issueId>` line
 A disabled automation records it `ignored` ("automation is disabled") with `run: null`. Replaying a manual delivery
 queues its event again with its `dedupeKey`.
 
-Auth for every `/api/*` route except health, session and executor: `Authorization: Bearer $AUTO_ADMIN_TOKEN` or the
-session cookie. When `AUTO_ADMIN_TOKEN` is unset (local dev), auth is off and the server logs a warning at start.
+Auth for every `/api/*` route not marked otherwise: `Authorization: Bearer $AUTO_ADMIN_TOKEN`, the token's session
+cookie, or a signed-in user's session cookie. When `AUTO_ADMIN_TOKEN` is unset (local dev), auth is off and the server logs a warning at start.
 
 The executor routes take `Authorization: Bearer $AUTO_EXECUTOR_TOKEN`. They fail closed: with `AUTO_EXECUTOR_TOKEN`
 unset they are open only while `AUTO_ADMIN_TOKEN` is unset too (local dev); with an admin token but no executor token

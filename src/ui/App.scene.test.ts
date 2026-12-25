@@ -18,7 +18,7 @@ const automation = testAutomation();
 /** The shell past its two loads: every automation (for the sidebar) and the newest runs. */
 const shell = (route: AppRoute, runs = [testRun({ status: "running" })]) =>
   Effect.map(HtmlScene.make(AppNoDeps, { route }), (s) =>
-    s.loaded("automations", [automation]).loaded("runs", runs),
+    s.loaded("automations", [automation]).loaded("runs", runs).loaded("viewer", { kind: "token" }),
   );
 
 describe("App", () => {

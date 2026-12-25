@@ -10,7 +10,8 @@ Read `README.md` and `docs/` first. This is the `auto` automation orchestrator (
   tests. It must not import Cloudflare/Alchemy or Node/Bun-only APIs.
 - `src/api.ts` merges the portable HTTP routes in `src/http/` (`effect/http` HttpRouter layers, one module per
   resource; `src/http/respond.ts` maps typed errors to statuses). They require the core services and
-  `ApiAuth`; the platform or a test provides them.
+  `ApiAuth` and `SignIn`; the platform or a test provides them. `userRoute` lets every member in: a handler that
+  only some roles may use passes `CurrentViewer` to its core service, which checks it.
 - `src/platform/` holds adapters; platform imports domain/core, never the reverse.
   - `d1/`: the store SQL, written once against D1's statement API (`D1Client`), plus the `node:sqlite`
     driver and boot migrations. Both hosts use it; do not fork the SQL per platform.
@@ -18,6 +19,8 @@ Read `README.md` and `docs/` first. This is the `auto` automation orchestrator (
     stay here (and in `alchemy.run.ts` and `test/stack.test.ts`).
   - `bun/`: the self-hosted server (`main.ts`). Only `main.ts` imports `@effect/platform-bun`; the rest
     takes an `HttpServer` and platform services so tests run it on Node.
+  - `signIn/`: user sign-in with Better Auth, shared by both hosts. Only it (and the SQLite dialect in
+    `bun/server.ts`) imports Better Auth; the routes use the `SignIn` service (`src/http/signIn.ts`).
   - `serverConfig.ts`: the settings both hosts share.
 - `deploy/vm/` is the single-VM deployment (compose, Caddy, runbook) of the root `Dockerfile`.
 - `src/executor/` is the executor worker (a `Command.Dev` resource under `alchemy dev`, `mise run worker`
@@ -85,6 +88,9 @@ The source of truth is `docs/plans/contract.md`; change it there first. In short
   the automation's webhook secret and records the attempt (`sent`/`failed` + reason; never the webhook URL).
   Delivery is at-least-once (a transport error or 5xx is retried); `GET /api/notifications` and
   `auto notifications list` list the attempts. A `succeeded` or `cancelled` run never notifies.
+- Team: one server is one team (`owner`, `admin`, `member`). Users sign in with Google, GitHub or an emailed link
+  (Better Auth, `/api/auth/*`), only with an invited, verified address; every member may use everything but the
+  team's management. `AUTO_ADMIN_TOKEN` acts as an owner. Off without `AUTO_AUTH_SECRET`.
 - Runs: `queued → running → succeeded | failed | cancelled`, or back to `queued` / `interrupted` when a
   worker's lease expires. Logs are chunks: `GET /api/runs/:id/logs?after=<seq>`. A workflow's structured
   result is any JSON value (max 32 KiB, secrets masked) it writes to `$AUTO_STATE_DIR/result.json`; the
