@@ -56,13 +56,13 @@ export const AutomationFormPageNoDeps = Html.component({
     const id = h.props.automationId;
     const loaded = id === null ? Option.none() : AsyncResult.value(h.queries.automation);
     const error = id === null ? null : failureMessage(h.queries.automation);
-    return h.div.class("flex w-full max-w-3xl flex-col").children(
+    return h.div.class("flex w-full flex-col").children(
       PageHeader(h, {
         title: id === null ? "New automation" : "Edit automation",
         description:
           id === null
-            ? "Point a workflow at a repository, then choose its environment, secrets and trigger."
-            : "Change where the workflow runs from, its environment, its secrets and its trigger.",
+            ? "Choose what starts a run, and the workflow it runs."
+            : "Saving replaces every field.",
       }),
       id === null
         ? AutomationForm(h, { key: "new", props: { automation: null }, onEmit })

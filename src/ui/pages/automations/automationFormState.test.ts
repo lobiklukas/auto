@@ -1,18 +1,25 @@
 import { describe, expect, it } from "@effect/vitest";
-import { Option, Result } from "effect";
-import type { Automation } from "../../../domain/Automation.ts";
+import { Option, Result, Schema } from "effect";
+import { type Automation, AutomationInput } from "../../../domain/Automation.ts";
 import { testAutomation } from "../../../domain/testing.ts";
 import type { SentryFilters } from "../../../domain/Trigger.ts";
 import {
   AutomationValidation,
   automationInputOf,
+  cronOf,
   emptyForm,
   emptyRows,
   type FormRows,
   formOf,
+  levelsOf,
+  missingOf,
+  nameFromRepo,
+  rhythmOf,
   rowErrors,
   schedulePreview,
+  specOf,
   splitList,
+  withLevel,
 } from "./automationFormState.ts";
 
 const sentryAutomation = (filters: Partial<SentryFilters>): Automation =>
@@ -101,7 +108,7 @@ describe("automationFormState", () => {
   });
 
   it("validates cron and timezone only while the schedule trigger is selected", () => {
-    const schedule = { ...emptyForm().values, name: "n", repo: "r", trigger: "schedule" };
+    const schedule = { ...emptyForm().values, name: "n", repo: "r", trigger: "schedule", cron: "" };
     const missing = AutomationValidation.validate(
       AutomationValidation.submit(AutomationValidation.init(schedule)),
     );
@@ -201,6 +208,109 @@ describe("automationFormState", () => {
     expect(rowErrors({ ...values, trigger: "http" }, { ...emptyRows(), tags: rows.tags })).toEqual(
       new Map(),
     );
+  });
+
+  it("reads a plain cron as its rhythm, and writes every other back untouched", () => {
+    expect(rhythmOf("7 * * * *")).toMatchObject({ rhythm: "hour", slot: { minute: "7" } });
+    expect(rhythmOf("0 3 * * *")).toMatchObject({ rhythm: "day", slot: { time: "03:00" } });
+    expect(rhythmOf("30 17 * * 5")).toMatchObject({
+      rhythm: "week",
+      slot: { time: "17:30", day: "5" },
+    });
+    for (const cron of ["7 * * * *", "0 3 * * *", "30 17 * * 5"]) {
+      const { rhythm, slot } = rhythmOf(cron);
+      expect(rhythm === "custom" ? null : cronOf(rhythm, slot)).toBe(cron);
+    }
+    for (const cron of [
+      "*/5 * * * *",
+      "0 3 * * 1-5",
+      "0 3 1 * *",
+      "00 03 * * *",
+      "0 0 3 * * *",
+      "61 3 * * *",
+      "0 24 * * *",
+      "5 * * * 1",
+      "",
+    ]) {
+      expect(rhythmOf(cron).rhythm).toBe("custom");
+    }
+    expect(cronOf("day", { minute: "0", time: "", day: "1" })).toBe("");
+  });
+
+  it("takes a name from the repository's last segment", () => {
+    expect(nameFromRepo("git@github.com:acme/api.git")).toBe("api");
+    expect(nameFromRepo("https://github.com/acme/web/")).toBe("web");
+    expect(nameFromRepo("examples/hello-auto")).toBe("hello-auto");
+    expect(nameFromRepo(".")).toBe("");
+    expect(nameFromRepo("")).toBe("");
+  });
+
+  it("drops the levels filter once every level is checked, and keeps one that lists none", () => {
+    const withoutDebug = withLevel(emptyRows(), "debug", false);
+    expect(withoutDebug.setFilters).toEqual(["levels"]);
+    expect(levelsOf(withoutDebug)).toEqual(["info", "warning", "error", "fatal"]);
+    const all = withLevel(withoutDebug, "debug", true);
+    expect(all.setFilters).toEqual([]);
+    expect(levelsOf(all)).toHaveLength(5);
+    const none = (["info", "warning", "error", "fatal"] as const).reduce(
+      (rows, level) => withLevel(rows, level, false),
+      withoutDebug,
+    );
+    expect([none.setFilters, levelsOf(none)]).toEqual([["levels"], []]);
+  });
+
+  it("writes the spec of every automation, leaving out what is at its default", () => {
+    const plain = formOf(testAutomation({ env: [] }));
+    expect(JSON.parse(specOf(plain.form.values, plain.rows))).toEqual({
+      name: "Nightly build",
+      repo: "/repos/nightly",
+      trigger: { kind: "http" },
+    });
+    const defaults = {
+      ref: null,
+      autoDir: ".auto",
+      env: [],
+      secrets: [],
+      notify: null,
+      concurrency: 1,
+      maxAttempts: 3,
+      dedupe: "active",
+      enabled: true,
+    };
+    const everything: Automation = {
+      ...sentryAutomation({
+        projects: ["pat-*"],
+        environments: [],
+        tags: { branch: ["main", 'odd ["one"] ['] },
+        levels: ["error"],
+        minEvents: 3,
+      }),
+      autoDir: ".auto/fix",
+      env: [{ key: "ODD", value: 'a ["b"], [' }],
+      notify: { secret: "SLACK_WEBHOOK", on: ["failed"] },
+      concurrency: 4,
+      maxAttempts: 1,
+      dedupe: "none",
+      enabled: false,
+    };
+    const { form, rows } = formOf(everything);
+    const spec = specOf(form.values, rows);
+    const decoded = Schema.decodeUnknownSync(Schema.fromJsonString(AutomationInput))(spec);
+    expect({ ...defaults, ...decoded }).toEqual(fieldsOf(everything));
+    expect(spec).toContain('"levels": ["error"]');
+  });
+
+  it("names what is missing, in the form's order", () => {
+    const values = emptyForm().values;
+    expect(missingOf(values)).toEqual(["a repository", "a name"]);
+    expect(missingOf({ ...values, trigger: "sentry", name: "n" })).toEqual([
+      "the client secret",
+      "the API token",
+      "a repository",
+    ]);
+    expect(missingOf({ ...values, trigger: "schedule", cron: "", repo: "r", name: "n" })).toEqual([
+      "a time",
+    ]);
   });
 
   it("splits lists on commas and newlines", () => {

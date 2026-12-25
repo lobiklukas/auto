@@ -122,7 +122,7 @@ export const RunNowFormNoDeps = Html.component({
           Field(h).children(
             FieldLabel(h).attr("for", eventId).children("Event (JSON)"),
             Textarea(h, {
-              class: "min-h-32 font-mono text-[13px] leading-relaxed",
+              class: "min-h-32 font-mono text-sm leading-relaxed",
               props: { value: model.event },
               onUpdate: ({ value }) => RunNowFormMessage.UpdatedEvent({ value }),
             }).attrs({
@@ -141,7 +141,7 @@ export const RunNowFormNoDeps = Html.component({
           Field(h).children(
             FieldLabel(h).attr("for", keyId).children("Dedupe key"),
             Input(h, {
-              class: "font-mono text-[13px]",
+              class: "font-mono text-sm",
               props: { value: model.dedupeKey },
               onUpdate: ({ value }) => RunNowFormMessage.UpdatedDedupeKey({ value }),
             }).attrs({

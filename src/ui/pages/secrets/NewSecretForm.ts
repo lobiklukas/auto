@@ -75,6 +75,8 @@ const requiredLabelClass = "after:-ml-1 after:text-faint after:content-['*']";
 /** The form as defined, requiring its Command. Tests resolve it by hand. */
 export const NewSecretFormNoDeps = Html.component({
   name: "NewSecretForm",
+  /** `framed`: in a card with its own title, or bare inside a sheet that has them. */
+  props: Schema.Struct({ framed: Schema.Boolean }),
   model: Schema.Struct({
     form: NewSecretValidation.State,
     error: Schema.NullOr(Schema.String),
@@ -114,79 +116,79 @@ export const NewSecretFormNoDeps = Html.component({
     const nameError = errorOf(fields.name);
     const valueError = errorOf(fields.value);
     const creating = h.isRunning(CreateSecret);
-    return Card(h).children(
-      CardHeader(h).children(
-        h.h2.class("text-sm font-semibold").children("Create secret"),
-        CardDescription(h, { class: "text-[13px]" }).children(
-          "The value is write-only: you can rotate it later, never read it.",
+    const form = h.form
+      .attr("aria-label", "Create secret")
+      .attr("novalidate", "")
+      .on("submit", NewSecretFormMessage.SubmittedForm())
+      .children(
+        FieldGroup(h, { class: "gap-4" }).children(
+          Field(h, { class: "gap-2" }).children(
+            FieldLabel(h, { class: requiredLabelClass })
+              .attr("for", "secret-name")
+              .children("Name"),
+            Input(h, {
+              class: "font-mono",
+              props: { value: model.form.values.name },
+              onUpdate: ({ value }) => NewSecretFormMessage.UpdatedField({ field: "name", value }),
+            }).attrs({
+              id: "secret-name",
+              placeholder: "GH_TOKEN",
+              autocomplete: "off",
+              spellcheck: "false",
+              "aria-required": "true",
+              ...describedBy("secret-name", nameError),
+            }),
+            Description(h, "secret-name", nameError, undefined),
+          ),
+          Field(h, { class: "gap-2" }).children(
+            FieldLabel(h, { class: requiredLabelClass })
+              .attr("for", "secret-value")
+              .children("Value"),
+            Input(h, {
+              class: "font-mono",
+              props: { value: Redacted.value(model.form.values.value) },
+              onUpdate: ({ value }) =>
+                NewSecretFormMessage.UpdatedValue({ value: Redacted.make(value) }),
+            }).attrs({
+              id: "secret-value",
+              type: "password",
+              autocomplete: "off",
+              "aria-required": "true",
+              ...describedBy("secret-value", valueError),
+            }),
+            Description(h, "secret-value", valueError, undefined),
+          ),
+          Field(h, { class: "gap-2" }).children(
+            FieldLabel(h).attr("for", "secret-description").children("Description"),
+            Input(h, {
+              props: { value: model.form.values.description },
+              onUpdate: ({ value }) =>
+                NewSecretFormMessage.UpdatedField({ field: "description", value }),
+            }).attrs({ id: "secret-description", placeholder: "What it is for" }),
+          ),
+          model.error !== null && ErrorAlert(h).children(model.error),
+          Button(h, {
+            class: "w-full",
+            props: { type: "submit", disabled: creating },
+          }).children(
+            Icon(h, creating ? Loader2Icon : PlusIcon, {
+              class: creating ? "size-3.5 animate-spin" : "size-3.5",
+            }),
+            creating ? "Creating…" : "Create secret",
+          ),
         ),
-      ),
-      CardContent(h).children(
-        h.form
-          .attr("aria-label", "Create secret")
-          .attr("novalidate", "")
-          .on("submit", NewSecretFormMessage.SubmittedForm())
-          .children(
-            FieldGroup(h, { class: "gap-4" }).children(
-              Field(h, { class: "gap-2" }).children(
-                FieldLabel(h, { class: requiredLabelClass })
-                  .attr("for", "secret-name")
-                  .children("Name"),
-                Input(h, {
-                  class: "font-mono",
-                  props: { value: model.form.values.name },
-                  onUpdate: ({ value }) =>
-                    NewSecretFormMessage.UpdatedField({ field: "name", value }),
-                }).attrs({
-                  id: "secret-name",
-                  placeholder: "GH_TOKEN",
-                  autocomplete: "off",
-                  spellcheck: "false",
-                  "aria-required": "true",
-                  ...describedBy("secret-name", nameError),
-                }),
-                Description(h, "secret-name", nameError, undefined),
-              ),
-              Field(h, { class: "gap-2" }).children(
-                FieldLabel(h, { class: requiredLabelClass })
-                  .attr("for", "secret-value")
-                  .children("Value"),
-                Input(h, {
-                  class: "font-mono",
-                  props: { value: Redacted.value(model.form.values.value) },
-                  onUpdate: ({ value }) =>
-                    NewSecretFormMessage.UpdatedValue({ value: Redacted.make(value) }),
-                }).attrs({
-                  id: "secret-value",
-                  type: "password",
-                  autocomplete: "off",
-                  "aria-required": "true",
-                  ...describedBy("secret-value", valueError),
-                }),
-                Description(h, "secret-value", valueError, undefined),
-              ),
-              Field(h, { class: "gap-2" }).children(
-                FieldLabel(h).attr("for", "secret-description").children("Description"),
-                Input(h, {
-                  props: { value: model.form.values.description },
-                  onUpdate: ({ value }) =>
-                    NewSecretFormMessage.UpdatedField({ field: "description", value }),
-                }).attrs({ id: "secret-description", placeholder: "What it is for" }),
-              ),
-              model.error !== null && ErrorAlert(h).children(model.error),
-              Button(h, {
-                class: "w-full",
-                props: { type: "submit", disabled: creating },
-              }).children(
-                Icon(h, creating ? Loader2Icon : PlusIcon, {
-                  class: creating ? "size-3.5 animate-spin" : "size-3.5",
-                }),
-                creating ? "Creating…" : "Create secret",
-              ),
+      );
+    return h.props.framed
+      ? Card(h).children(
+          CardHeader(h).children(
+            h.h2.class("text-sm font-semibold").children("Create secret"),
+            CardDescription(h, { class: "text-sm" }).children(
+              "The value is write-only: you can rotate it later, never read it.",
             ),
           ),
-      ),
-    );
+          CardContent(h).children(form),
+        )
+      : form;
   },
 });
 

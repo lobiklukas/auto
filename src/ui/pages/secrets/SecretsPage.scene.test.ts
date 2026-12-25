@@ -57,7 +57,7 @@ describe("SecretsPage", () => {
       const s = yield* loadedScene;
       s.expect(Locator.text("Nightly build"))
         .toExist()
-        .expect(Locator.text("2026-01-02 03:04:05 UTC"))
+        .expect(Locator.text("Jan 2, 03:04:05"))
         .toExist()
         .expect(HtmlLocator.role("link", { name: "Nightly build" }))
         .toHaveAttribute("href", `/automations/${automation.id}`)

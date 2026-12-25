@@ -22,7 +22,7 @@ export const ruledRowLinkClass =
 export const metaClass = "font-mono text-xs text-muted-foreground tabular-nums";
 
 /** Section label inside a panel ("Logs", "Event"): quiet, sentence case. */
-export const subheadingClass = "text-[13px] font-medium text-foreground";
+export const subheadingClass = "text-sm font-medium text-foreground";
 
 /** A page's title row: the page's h1, an optional line under it, and its actions on the right. */
 export const PageHeader = <M, A extends View.Children<M> = readonly []>(
@@ -67,9 +67,7 @@ export const SectionHeader = <M, A extends View.Children<M> = readonly []>(
             .class("text-base font-semibold tracking-[-0.01em]")
             .children(options.title),
           options.count !== undefined &&
-            h.span
-              .class("font-mono text-xs text-faint tabular-nums")
-              .children(String(options.count)),
+            h.span.class("text-xs text-faint tabular-nums").children(String(options.count)),
         ),
       options.actions !== undefined &&
         h.div.class("flex flex-wrap items-center gap-2").children(options.actions),
@@ -89,8 +87,8 @@ export const Fact = <M, V extends View.Children<M>[number]>(
       h.dd
         .class(
           cn(
-            "min-w-0 truncate text-[13px] text-foreground",
-            options.mono !== false && "font-mono tabular-nums",
+            "min-w-0 text-sm [overflow-wrap:anywhere] text-foreground tabular-nums",
+            options.mono !== false && "font-mono",
           ),
         )
         .children(value),
@@ -101,13 +99,13 @@ export const factGridClass = "grid grid-cols-2 gap-x-6 gap-y-4 sm:grid-cols-3";
 
 /** Inline code chip for a value shown verbatim (env keys, paths). */
 export const codeChipClass =
-  "inline-flex h-5 items-center rounded-sm border border-border bg-raised px-1.5 font-mono text-[11px] text-muted-foreground";
+  "inline-flex h-5 items-center rounded-sm border border-border bg-raised px-1.5 font-mono text-xs text-muted-foreground";
 
 /** The muted line under a loading list. */
 export const Loading = <M>(h: Html.H<M>, text: string) =>
   h.p
     .attr("aria-busy", "true")
-    .class("flex items-center gap-2 py-6 text-[13px] text-muted-foreground")
+    .class("flex items-center gap-2 py-6 text-sm text-muted-foreground")
     .children(
       h.span
         .attr("aria-hidden", "true")

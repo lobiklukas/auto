@@ -71,8 +71,10 @@ describe("RunPage", () => {
         .toExist()
         .expect(Locator.text("hello from workflow"))
         .toHaveAttribute("data-stream", "stdout")
-        .expect(Locator.text("boom"))
+        .expect(Locator.text("boom").pipe(Locator.inside(HtmlLocator.label("logs"))))
         .toHaveAttribute("data-stream", "stderr")
+        .expect(HtmlLocator.label("last error output"))
+        .toHaveText("boom")
         .expect(Locator.text("workflow exited with code 1"))
         .toExist()
         .expect(HtmlLocator.label("event"))
@@ -80,6 +82,18 @@ describe("RunPage", () => {
         .expect(HtmlLocator.role("button", { name: "Retry" }))
         .toExist()
         .expect(HtmlLocator.role("button", { name: "Cancel" }))
+        .toBeAbsent();
+    }),
+  );
+
+  it.effect("shows a failed run's error alone when it wrote nothing to stderr", () =>
+    Effect.gen(function* () {
+      const failed = testRun({ status: "failed", error: "invalid auto.config.ts" });
+      const s = yield* sceneOf(failed);
+      s.loaded("run", followed(failed, [testLogChunk(1, "starting\n")]))
+        .expect(Locator.text("invalid auto.config.ts"))
+        .toExist()
+        .expect(HtmlLocator.label("last error output"))
         .toBeAbsent();
     }),
   );

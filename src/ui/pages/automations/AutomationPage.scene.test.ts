@@ -9,11 +9,12 @@ import { ToastProvider } from "@/components/ui/sonner";
 import { AutoClientError } from "../../../client/AutoClient.ts";
 import { testAutomation, testDelivery, testRun } from "../../../domain/testing.ts";
 import { AppRoute } from "../../routes.ts";
-import { AutomationPageNoDeps, curlExample } from "./AutomationPage.ts";
+import { AutomationPageNoDeps } from "./AutomationPage.ts";
 import {
   AutomationActionResult,
   CopyHookUrl,
   copiedHookUrlToast,
+  curlExample,
   DeleteAutomation,
   deletedToast,
   queuedRunToast,

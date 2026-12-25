@@ -71,6 +71,7 @@ import {
   automationActionResultCases,
   CopyHookUrl,
   copiedHookUrlToast,
+  curlExample,
   DeleteAutomation,
   deletedToast,
   hookUrlOf,
@@ -115,12 +116,6 @@ export type AutomationModel = typeof AutomationModel.Type;
 
 type H = Html.H<AutomationMessage>;
 
-/** The curl that fires an HTTP trigger; a token goes in the query, as a placeholder. */
-export const curlExample = (url: string, tokenSecret: string | undefined): string =>
-  tokenSecret === undefined
-    ? `curl -X POST ${url} -H 'content-type: application/json' -d '{}'`
-    : `curl -X POST '${url}?token=…' -H 'content-type: application/json' -d '{}'`;
-
 /** A label/value row of a spec sheet; mono for machine values. */
 const SpecRow = <V extends View.Children<AutomationMessage>[number]>(
   h: H,
@@ -131,12 +126,12 @@ const SpecRow = <V extends View.Children<AutomationMessage>[number]>(
   h.div
     .class("grid grid-cols-[7.5rem_minmax(0,1fr)] items-baseline gap-3 py-2")
     .children(
-      h.dt.class("text-[13px] text-muted-foreground").children(label),
+      h.dt.class("text-sm text-muted-foreground").children(label),
       h.dd
         .class(
           cn(
-            "min-w-0 text-[13px] [overflow-wrap:anywhere] text-foreground",
-            options.mono !== false && "font-mono tabular-nums",
+            "min-w-0 text-sm [overflow-wrap:anywhere] text-foreground tabular-nums",
+            options.mono !== false && "font-mono",
           ),
         )
         .children(value),
@@ -190,7 +185,7 @@ const Header = (h: H, model: AutomationModel, automation: Automation, last: Run 
       .children(
         last === undefined
           ? h.span
-              .class("inline-flex h-6 items-center gap-1.5 text-[13px] text-faint")
+              .class("inline-flex h-6 items-center gap-1.5 text-sm text-faint")
               .children(
                 h.span.attr("aria-hidden", "true").class("size-2 rounded-full border border-faint"),
                 "No runs yet",
@@ -200,7 +195,7 @@ const Header = (h: H, model: AutomationModel, automation: Automation, last: Run 
               .children(
                 RunStatusLabel(h, last.status),
                 h.span
-                  .class("font-mono text-xs text-faint tabular-nums")
+                  .class("text-xs text-faint tabular-nums")
                   .attr("title", formatTimestamp(last.queuedAt))
                   .children(formatShortTime(last.queuedAt)),
               ),
@@ -268,9 +263,7 @@ const RecentRuns = (
                 .class("flex flex-wrap items-center justify-between gap-3 px-4 py-3")
                 .children(
                   RunStrip(h, list, { length: AUTOMATION_STRIP_LENGTH }),
-                  h.span
-                    .class("font-mono text-xs text-faint tabular-nums")
-                    .children("oldest → newest"),
+                  h.span.class("text-xs text-faint tabular-nums").children("oldest → newest"),
                 ),
               h.div.class("border-t border-border").children(
                 RunsTable(h, list.slice(0, AUTOMATION_RUNS_SHOWN), {
@@ -296,10 +289,10 @@ const SentryFilters = (h: H, trigger: SentryTrigger) => {
     .class(specListClass)
     .attr("aria-label", "Sentry filters")
     .children(
-      SpecRow(h, "Issue events", trigger.filters.on.join(", ")),
+      SpecRow(h, "Issue events", trigger.filters.on.join(", "), { mono: false }),
       SpecRow(h, "Projects", listOrAny(trigger.filters.projects)),
       SpecRow(h, "Environments", listOrAny(trigger.filters.environments)),
-      SpecRow(h, "Levels", listOrAny(trigger.filters.levels)),
+      SpecRow(h, "Levels", listOrAny(trigger.filters.levels), { mono: false }),
       SpecRow(
         h,
         "Tags",
@@ -307,8 +300,10 @@ const SentryFilters = (h: H, trigger: SentryTrigger) => {
           ? "any"
           : tags.map(([key, values]) => `${key}: ${values.join(", ")}`).join("; "),
       ),
-      SpecRow(h, "Unhandled only", trigger.filters.unhandledOnly === true ? "yes" : "no"),
-      SpecRow(h, "Min events", String(trigger.filters.minEvents ?? 1)),
+      SpecRow(h, "Unhandled only", trigger.filters.unhandledOnly === true ? "yes" : "no", {
+        mono: false,
+      }),
+      SpecRow(h, "Min events", String(trigger.filters.minEvents ?? 1), { mono: false }),
       SpecRow(h, "Sentry URL", trigger.baseUrl ?? DEFAULT_SENTRY_BASE_URL),
       SpecRow(h, "Client secret", trigger.clientSecret),
       SpecRow(h, "Auth token", trigger.authToken),
@@ -323,10 +318,10 @@ const HookUrl = (h: H, url: string) =>
     .children(
       Badge(h, {
         variant: "outline",
-        class: "rounded-sm px-1.5 font-mono text-[11px] text-foreground",
+        class: "rounded-sm px-1.5 font-mono text-xs text-foreground",
       }).children("POST"),
       h.code
-        .class("min-w-0 flex-1 truncate font-mono text-[13px] text-foreground")
+        .class("min-w-0 flex-1 truncate font-mono text-sm text-foreground")
         .attrs({ title: url, "data-slot": "hook-url" })
         .children(url),
       Button(h, {
@@ -366,12 +361,12 @@ const TriggerDetails = (h: H, automation: Automation) => {
             CodeBlockContent(h, {
               text: curlExample(url, trigger.tokenSecret),
               wrap: true,
-              class: "text-[13px] leading-5",
+              class: "text-sm leading-5",
             }),
           ),
         trigger.tokenSecret !== undefined &&
           h.p
-            .class("flex gap-2 text-[13px] text-muted-foreground")
+            .class("flex gap-2 text-sm text-muted-foreground")
             .attr("data-slot", "token-note")
             .children(
               Icon(h, InfoIcon, { class: "mt-0.5 size-3.5 shrink-0 text-faint" }),
@@ -391,7 +386,7 @@ const TriggerDetails = (h: H, automation: Automation) => {
       return h.div.class("flex flex-col gap-4").children(
         HookUrl(h, url),
         h.p
-          .class("flex gap-2 text-[13px] text-muted-foreground")
+          .class("flex gap-2 text-sm text-muted-foreground")
           .attr("data-slot", "sentry-note")
           .children(
             Icon(h, InfoIcon, { class: "mt-0.5 size-3.5 shrink-0 text-faint" }),
@@ -403,12 +398,16 @@ const TriggerDetails = (h: H, automation: Automation) => {
       );
     case "schedule": {
       const zone = trigger.timezone ?? DEFAULT_SCHEDULE_TIMEZONE;
-      const next = scheduleFires(parseSchedule(trigger), DateTime.nowUnsafe(), 3)
-        .map((iso) => formatTimestampIn(iso, zone))
-        .join(", ");
+      const next = h.ul
+        .class("flex flex-col gap-1")
+        .children(
+          scheduleFires(parseSchedule(trigger), DateTime.nowUnsafe(), 3).map((iso) =>
+            h.li.key(iso).children(formatTimestampIn(iso, zone)),
+          ),
+        );
       return h.div.class("flex flex-col gap-4").children(
         h.p
-          .class("flex gap-2 text-[13px] text-muted-foreground")
+          .class("flex gap-2 text-sm text-muted-foreground")
           .attr("data-slot", "schedule-note")
           .children(
             Icon(h, InfoIcon, { class: "mt-0.5 size-3.5 shrink-0 text-faint" }),
@@ -422,7 +421,7 @@ const TriggerDetails = (h: H, automation: Automation) => {
           .children(
             SpecRow(h, "Cron expression", trigger.cron),
             SpecRow(h, "Timezone", zone),
-            SpecRow(h, "Next runs", next),
+            SpecRow(h, "Next runs", next, { mono: false }),
           ),
       );
     }
@@ -467,20 +466,20 @@ const Configuration = (h: H, automation: Automation) =>
         mono: automation.ref !== null,
       }),
       SpecRow(h, "Workflow folder", automation.autoDir),
-      SpecRow(h, "Concurrency", String(automation.concurrency)),
-      SpecRow(h, "Max attempts", String(automation.maxAttempts)),
-      SpecRow(h, "Dedupe", automation.dedupe),
-      SpecRow(h, "Notifications", notifySummary(automation.notify)),
-      SpecRow(h, "Enabled", automation.enabled ? "yes" : "no"),
+      SpecRow(h, "Concurrency", String(automation.concurrency), { mono: false }),
+      SpecRow(h, "Max attempts", String(automation.maxAttempts), { mono: false }),
+      SpecRow(h, "Dedupe", automation.dedupe, { mono: false }),
+      SpecRow(h, "Notifications", notifySummary(automation.notify), { mono: false }),
+      SpecRow(h, "Enabled", automation.enabled ? "yes" : "no", { mono: false }),
     ),
   ]);
 
 const Environment = (h: H, automation: Automation) =>
   SideCard(h, "environment-title", "Environment", [
     automation.env.length === 0
-      ? h.p.class("py-1 text-[13px] text-faint").children("No environment variables.")
+      ? h.p.class("py-1 text-sm text-faint").children("No environment variables.")
       : h.ul
-          .class("flex flex-col gap-1 font-mono text-[13px]")
+          .class("flex flex-col gap-1 font-mono text-sm")
           .attr("aria-label", "Environment variables")
           .children(
             automation.env.map((variable) =>
@@ -499,9 +498,9 @@ const Environment = (h: H, automation: Automation) =>
 const Secrets = (h: H, automation: Automation) =>
   SideCard(h, "secrets-title", "Secrets", [
     automation.secrets.length === 0
-      ? h.p.class("py-1 text-[13px] text-faint").children("No secrets bound.")
+      ? h.p.class("py-1 text-sm text-faint").children("No secrets bound.")
       : h.ul
-          .class("flex flex-col gap-1 font-mono text-[13px]")
+          .class("flex flex-col gap-1 font-mono text-sm")
           .attr("aria-label", "Bound secrets")
           .children(
             automation.secrets.map((binding) =>
@@ -525,7 +524,7 @@ const Secrets = (h: H, automation: Automation) =>
 
 const Times = (h: H, automation: Automation) =>
   h.dl
-    .class("flex flex-col gap-1 px-1 font-mono text-xs text-faint tabular-nums")
+    .class("flex flex-col gap-1 px-1 text-xs text-faint tabular-nums")
     .children(
       h.div
         .class("flex gap-2")

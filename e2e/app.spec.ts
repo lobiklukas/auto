@@ -20,8 +20,15 @@ test("boots without page errors, and every page passes axe", async ({ page }) =>
   await expect(page.getByRole("form", { name: "Create automation" })).toBeVisible();
   await expect(page).toHaveTitle("New automation · auto");
   await expectAccessible(page);
-  await page.getByRole("radio", { name: "Sentry issue webhooks" }).check();
-  await expect(page.getByRole("group", { name: "Sentry filters" })).toBeVisible();
+  // Every trigger's fields, with the folded parts open.
+  await page.getByRole("radio", { name: "Schedule" }).click();
+  await expect(page.getByRole("list", { name: "Next runs" })).toBeVisible();
+  await expectAccessible(page);
+  await page.getByRole("radio", { name: "Sentry" }).click();
+  await page.getByRole("button", { name: "Add filters" }).click();
+  await page.getByRole("button", { name: "Change the run settings" }).click();
+  await expect(page.getByLabel("Minimum events")).toBeVisible();
+  await expect(page.getByLabel("Max attempts")).toBeVisible();
   await expectAccessible(page);
 
   await nav.getByRole("link", { name: "Runs" }).click();

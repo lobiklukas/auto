@@ -64,30 +64,28 @@ describe("OverviewPage", () => {
     }),
   );
 
-  it.effect("lists the automations that failed last, are disabled or never ran", () =>
+  it.effect("lists only the enabled automations whose last run failed or was interrupted", () =>
     Effect.gen(function* () {
       const failed = runOf(nightly, 1, "failed");
       const s = yield* HtmlScene.make(OverviewPageNoDeps, {});
+      // `fresh` never ran and `paused` is off, whatever its last run did: neither is a problem.
       s.loaded("automations", [fresh, paused, nightly, deploy])
-        .loaded("runs", [failed, runOf(deploy, 2, "succeeded"), runOf(nightly, 3, "succeeded")])
+        .loaded("runs", [
+          failed,
+          runOf(deploy, 2, "interrupted"),
+          runOf(nightly, 3, "succeeded"),
+          runOf(paused, 4, "failed"),
+        ])
         .expect(HtmlLocator.role("list", { name: "Automations needing attention" }))
         .toExist()
         .expect(Locator.attr("data-attention"))
-        .toHaveCount(3)
-        .expect(Locator.attr("data-attention", "LastRunFailed"))
-        .toHaveText(/Nightly build\s*Last run failed · Jan 1 00:00:01\s*View run/)
+        .toHaveCount(2)
+        .expect(Locator.attr("data-attention", "failed"))
+        .toHaveText(/Nightly build\s*Last run failed · Jan 1, 00:00:01\s*View run/)
         .expect(HtmlLocator.role("link", { name: "View run of Nightly build" }))
         .toHaveAttribute("href", `/runs/${failed.id}`)
-        .expect(Locator.attr("data-attention", "Disabled"))
-        .toHaveText(/Paused sync\s*Disabled/)
-        .expect(Locator.attr("data-attention", "NoRuns"))
-        .toHaveText(/Fresh hook\s*No runs yet/)
-        .expect(
-          HtmlLocator.role("link", { name: "Fresh hook" }).pipe(
-            Locator.inside(HtmlLocator.role("list")),
-          ),
-        )
-        .toHaveAttribute("href", `/automations/${fresh.id}`)
+        .expect(Locator.attr("data-attention", "interrupted"))
+        .toHaveText(/Deploy\s*Last run interrupted/)
         .expect(Locator.text("All clear"))
         .toBeAbsent();
     }),
@@ -124,7 +122,7 @@ describe("OverviewPage", () => {
             HtmlLocator.role("row", { name: /Nightly build/ }),
           ),
         )
-        .toHaveText(/Failed\s*Nightly build\s*\/repos\/nightly.*75%\s*Dec 31 23:59:59/)
+        .toHaveText(/Failed\s*Nightly build\s*\/repos\/nightly.*75%\s*Dec 31, 23:59:59/)
         .expect(HtmlLocator.role("group", { name: "Last 4 runs" }))
         .toExist()
         .expect(HtmlLocator.role("group", { name: "No runs yet" }))

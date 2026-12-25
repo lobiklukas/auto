@@ -52,8 +52,8 @@ export type StatusLook = {
 };
 
 export const runStatusLook: Record<RunStatus, StatusLook> = {
-  queued: { label: "Queued", tone: "info", icon: CircleDashedIcon },
-  running: { label: "Running", tone: "warning", icon: null },
+  queued: { label: "Queued", tone: "neutral", icon: CircleDashedIcon },
+  running: { label: "Running", tone: "info", icon: null },
   succeeded: { label: "Succeeded", tone: "success", icon: CircleCheckIcon },
   failed: { label: "Failed", tone: "destructive", icon: CircleXIcon },
   cancelled: { label: "Cancelled", tone: "neutral", icon: CircleSlashIcon },
@@ -94,7 +94,7 @@ const label = <M>(h: Html.H<M>, look: StatusLook, status: string) =>
     .attrs({ "data-slot": "status", "data-status": status, "data-tone": look.tone })
     .class(
       cn(
-        "inline-flex h-6 shrink-0 items-center gap-1.5 whitespace-nowrap text-[13px] font-medium",
+        "inline-flex h-6 shrink-0 items-center gap-1.5 whitespace-nowrap text-sm font-medium",
         toneText[look.tone],
       ),
     )

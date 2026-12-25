@@ -1,7 +1,8 @@
 /**
- * One run: its automation and status, Cancel or Retry, the facts (delivery,
- * attempt, exit code, worker, times), its error, its trace, the live log
- * terminal and the event it was handed. The run is followed (`FollowRun`) until
+ * One run: its automation and status, Cancel or Retry, why it failed (its error
+ * and the last lines of stderr), the facts (duration, attempt, exit code,
+ * delivery, times, worker), its trace, the live log terminal and the event it
+ * was handed. The run is followed (`FollowRun`) until
  * it is finished and its last log chunk and span read.
  */
 import { Layer, Option, Schema } from "effect";
@@ -25,7 +26,7 @@ import { ListAutomations } from "../../automations/ListAutomations.ts";
 import { AppRoute } from "../../routes.ts";
 import { type FollowedRun, FollowRun } from "../../runs/FollowRun.ts";
 import { CancelRun, CopyText, RetryRun } from "./commands.ts";
-import { EventWell, LogTerminal, logText, ResultWell } from "./runLogs.ts";
+import { EventWell, lastErrorOutput, LogTerminal, logText, ResultWell } from "./runLogs.ts";
 import { TraceWell } from "./runTrace.ts";
 import { type Copyable, initModel, RunMessage, RunModel } from "./RunModel.ts";
 
@@ -84,17 +85,11 @@ const RunHeader = (h: H, run: Run, automationName: string) =>
     h.div.class("flex items-center gap-2").children(RunActions(h, run)),
   );
 
-const RunFacts = (h: H, run: Run, automationName: string) =>
-  h.dl.class(panelClass, factGridClass, "px-5 py-4 lg:grid-cols-5").children(
-    Fact(
-      h,
-      "Automation",
-      h.a
-        .attr("href", AppRoute.Automation.href({ params: { id: run.automationId } }))
-        .class("hover:underline")
-        .children(automationName),
-      { mono: false },
-    ),
+const RunFacts = (h: H, run: Run) =>
+  h.dl.class(panelClass, factGridClass, "px-5 py-4 lg:grid-cols-4").children(
+    Fact(h, "Duration", formatDuration(run.startedAt, run.finishedAt), { mono: false }),
+    Fact(h, "Attempt", `${run.attempt} of ${run.maxAttempts}`, { mono: false }),
+    Fact(h, "Exit code", run.exitCode === null ? "—" : String(run.exitCode), { mono: false }),
     Fact(
       h,
       "Delivery",
@@ -108,22 +103,37 @@ const RunFacts = (h: H, run: Run, automationName: string) =>
             .class("hover:underline")
             .children(shortId(run.deliveryId)),
     ),
-    Fact(h, "Attempt", `${run.attempt} of ${run.maxAttempts}`),
-    Fact(h, "Exit code", run.exitCode === null ? "—" : String(run.exitCode)),
+    Fact(h, "Queued", formatTimestamp(run.queuedAt), { mono: false }),
+    Fact(h, "Started", formatTimestamp(run.startedAt), { mono: false }),
+    Fact(h, "Finished", formatTimestamp(run.finishedAt), { mono: false }),
     Fact(h, "Worker", run.workerId ?? "—"),
-    Fact(h, "Queued", formatTimestamp(run.queuedAt)),
-    Fact(h, "Started", formatTimestamp(run.startedAt)),
-    Fact(h, "Finished", formatTimestamp(run.finishedAt)),
-    Fact(h, "Duration", formatDuration(run.startedAt, run.finishedAt)),
   );
 
-const RunErrorCallout = (h: H, error: string) =>
-  Alert(h, { variant: "destructive", class: "border-destructive/30 bg-destructive/[0.06]" })
+/** Why the run failed: its error, then what the workflow last wrote to stderr. */
+const RunErrorCallout = (h: H, error: string, output: string) =>
+  Alert(h, {
+    variant: "destructive",
+    class: "border-destructive/40 bg-destructive/[0.08] px-4 py-3.5",
+  })
     .attr("role", "note")
     .children(
-      Icon(h, CircleXIcon, { class: "size-3.5" }),
-      AlertTitle(h, { class: "text-[13px]" }).children("Run error"),
-      AlertDescription(h, { class: "font-mono text-[13px] text-destructive/90" }).children(error),
+      Icon(h, CircleXIcon, { class: "size-4" }),
+      AlertTitle(h, { class: "text-sm" }).children("Run error"),
+      AlertDescription(h, {
+        class: "font-mono text-[13px] leading-5 whitespace-pre-wrap text-foreground!",
+      }).children(error),
+      output !== "" &&
+        h.div
+          .class("col-start-2 mt-3 flex min-w-0 flex-col gap-1.5")
+          .children(
+            h.h2.class("text-sm font-medium text-foreground").children("Last error output"),
+            h.pre
+              .attr("aria-label", "last error output")
+              .class(
+                "rounded-md border border-border bg-background px-3 py-2.5 font-mono text-[13px] leading-5 whitespace-pre-wrap text-foreground [overflow-wrap:anywhere]",
+              )
+              .children(output),
+          ),
     );
 
 const RunBody = (h: H, model: RunModel, followed: FollowedRun, automationName: string) => {
@@ -131,8 +141,8 @@ const RunBody = (h: H, model: RunModel, followed: FollowedRun, automationName: s
   return [
     RunHeader(h, run, automationName),
     model.actionError !== null && ErrorAlert(h).children(model.actionError),
-    RunFacts(h, run, automationName),
-    run.error !== null && RunErrorCallout(h, run.error),
+    run.error !== null && RunErrorCallout(h, run.error, lastErrorOutput(followed.logs)),
+    RunFacts(h, run),
     followed.spans.length > 0 && TraceWell(h, followed.spans, model.openSpan),
     LogTerminal(h, followed, model.wrap),
     run.result !== null && ResultWell(h, run),

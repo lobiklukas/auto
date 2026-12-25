@@ -102,29 +102,31 @@ export type RunsTableOptions = {
 
 /**
  * Runs as a table. Each row's run id is the link to the run (`data-run-id`),
- * and the whole row is clickable through it.
+ * and the whole row is clickable through it. On a phone the id is only for
+ * screen readers and the time sits under the automation's name.
  */
 export const RunsTable = <M>(
   h: Html.H<M>,
   runs: ReadonlyArray<Run>,
   options: RunsTableOptions = {},
-) =>
-  Table(h, { class: "text-[13px]" })
+) => {
+  const named = options.automationName !== undefined;
+  const compact = options.compact === true;
+  // Where the id is hidden its cell takes no room; the link still covers the row.
+  const idCell = compact ? "w-0 p-0 2xl:w-auto 2xl:px-3 2xl:py-2.5" : "max-md:w-0 max-md:p-0";
+  const idText = compact ? "max-2xl:sr-only" : "max-md:sr-only";
+  const queuedCell = named ? "hidden text-right sm:table-cell" : "text-right";
+  return Table(h, { class: "text-sm" })
     .attr("aria-label", options.label ?? "Run history")
     .children(
       TableHeader(h).children(
         TableRow(h, { class: "hover:bg-transparent" }).children(
-          TableHead(h, { class: "w-32" }).children("Status"),
-          options.automationName !== undefined && TableHead(h).children("Automation"),
-          TableHead(h, {
-            class: options.compact === true ? "w-0 p-0 2xl:w-auto 2xl:px-3" : "",
-          }).children(
-            h.span.class(options.compact === true ? "max-2xl:sr-only" : "").children("Run"),
-          ),
-          options.compact !== true &&
-            TableHead(h, { class: "hidden md:table-cell" }).children("Attempt"),
+          TableHead(h, { class: "sm:w-32" }).children("Status"),
+          named && TableHead(h).children("Automation"),
+          TableHead(h, { class: idCell }).children(h.span.class(idText).children("Run")),
+          !compact && TableHead(h, { class: "hidden md:table-cell" }).children("Attempt"),
           TableHead(h, { class: "text-right" }).children("Duration"),
-          TableHead(h, { class: "hidden text-right sm:table-cell" }).children("Queued"),
+          TableHead(h, { class: queuedCell }).children("Queued"),
         ),
       ),
       TableBody(h).children(
@@ -134,39 +136,36 @@ export const RunsTable = <M>(
             .children(
               TableCell(h).children(RunStatusLabel(h, run.status)),
               options.automationName !== undefined &&
-                TableCell(h, { class: "max-w-56 truncate font-medium text-foreground" }).children(
-                  options.automationName(run.automationId),
+                TableCell(h, {
+                  class: "font-medium text-foreground max-sm:w-full max-sm:max-w-0 sm:max-w-56",
+                }).children(
+                  h.span.class("block truncate").children(options.automationName(run.automationId)),
+                  h.span
+                    .class("block text-xs font-normal text-faint tabular-nums sm:hidden")
+                    .children(formatShortTime(run.queuedAt)),
                 ),
-              TableCell(h, {
-                // In a compact table the id hides, but its link still covers the row.
-                class: options.compact === true ? "w-0 p-0 2xl:w-auto 2xl:px-3 2xl:py-2.5" : "",
-              }).children(
+              TableCell(h, { class: idCell }).children(
                 h.a
                   .attrs({
                     href: AppRoute.Run.href({ params: { id: run.id } }),
                     title: run.id,
                     "data-run-id": run.id,
                   })
+                  // The link covers the row, so the whole row opens the run and shows its focus.
                   .class(
-                    cn(
-                      "font-mono text-xs text-muted-foreground outline-none group-hover/run:text-foreground focus-visible:underline",
-                      options.compact === true && "max-2xl:sr-only",
-                      // The link covers the row, so the whole row opens the run.
-                      "after:absolute after:inset-0",
-                    ),
+                    "font-mono text-xs text-muted-foreground outline-none group-hover/run:text-foreground after:absolute after:inset-0 focus-visible:after:ring-2 focus-visible:after:ring-ring focus-visible:after:ring-inset",
                   )
-                  .children(shortId(run.id)),
+                  .children(h.span.class(idText).children(shortId(run.id))),
               ),
-              options.compact !== true &&
+              !compact &&
                 TableCell(h, {
-                  class:
-                    "hidden font-mono text-xs text-muted-foreground tabular-nums md:table-cell",
+                  class: "hidden text-sm text-muted-foreground tabular-nums md:table-cell",
                 }).children(`${run.attempt}/${run.maxAttempts}`),
               TableCell(h, {
-                class: "text-right font-mono text-xs text-muted-foreground tabular-nums",
+                class: "text-right text-sm text-muted-foreground tabular-nums",
               }).children(formatDuration(run.startedAt, run.finishedAt)),
               TableCell(h, {
-                class: "hidden text-right font-mono text-xs text-faint tabular-nums sm:table-cell",
+                class: cn(queuedCell, "text-sm text-muted-foreground tabular-nums"),
               })
                 .attr("title", formatTimestamp(run.queuedAt))
                 .children(formatShortTime(run.queuedAt)),
@@ -174,3 +173,4 @@ export const RunsTable = <M>(
         ),
       ),
     );
+};

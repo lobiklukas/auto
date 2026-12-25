@@ -1,11 +1,12 @@
 /**
  * Views both automation pages draw: the trigger and disabled badges, the
- * last run's glyph, the actions menu (copy the webhook URL, edit, deliveries,
+ * last run's status, a schedule's next run, the actions menu (copy the webhook URL, edit, deliveries,
  * delete), the delete confirmation and the "Run now" sheet. Each takes the
  * page's messages, so the table and the automation's page behave alike.
  */
+import { DateTime } from "effect";
 import type { Html } from "effect/ui/html";
-import { runStatusLook, StatusGlyph } from "@/components/status";
+import { runStatusLook, StatusGlyph, toneText } from "@/components/status";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -48,6 +49,7 @@ import { cn } from "@/lib/utils";
 import type { Automation } from "../../../domain/Automation.ts";
 import type { HookResponse } from "../../../domain/Delivery.ts";
 import type { Run } from "../../../domain/Run.ts";
+import { parseSchedule, scheduleFires } from "../../../domain/Schedule.ts";
 import { AppRoute } from "../../routes.ts";
 import { RunNowForm } from "./RunNowForm.ts";
 
@@ -81,23 +83,34 @@ export const TriggerBadge = <M>(h: Html.H<M>, automation: Automation) =>
     .attr("data-trigger", automation.trigger.kind)
     .children(Icon(h, triggerIcon(automation.trigger)), triggerLabel(automation));
 
+/** When an enabled schedule fires next, after `now`; null for the other triggers and a disabled one. */
+export const nextRunOf = ({ enabled, trigger }: Automation, now: DateTime.Utc): string | null =>
+  enabled && trigger.kind === "schedule"
+    ? (scheduleFires(parseSchedule(trigger), now, 1)[0] ?? null)
+    : null;
+
 export const DisabledBadge = <M>(h: Html.H<M>) =>
   Badge(h, { variant: "secondary", class: "rounded-md font-normal text-muted-foreground" })
     .attr("data-slot", "disabled-badge")
     .children("Disabled");
 
-/** The last run's status glyph, or a hollow dot when there is none; its words are for screen readers. */
-export const LastRunGlyph = <M>(h: Html.H<M>, last: Run | undefined) => {
+/** The last run's status, or a hollow dot when there is none; on a phone its words are for screen readers. */
+export const LastRunStatus = <M>(h: Html.H<M>, last: Run | undefined) => {
   const look = last === undefined ? null : runStatusLook[last.status];
   const label = look === null ? "No runs yet" : `Last run ${look.label.toLowerCase()}`;
   return h.span
-    .class("flex size-4 shrink-0 items-center justify-center")
+    .class(
+      "flex shrink-0 items-center gap-1.5 text-sm font-medium whitespace-nowrap",
+      look === null ? "text-faint" : toneText[look.tone],
+    )
     .attrs({ title: label, "data-last-status": last?.status ?? "none" })
     .children(
       look === null
-        ? h.span.attr("aria-hidden", "true").class("size-2 rounded-full border border-faint")
+        ? h.span
+            .attr("aria-hidden", "true")
+            .class("mx-[3px] size-2 rounded-full border border-faint")
         : StatusGlyph(h, look),
-      h.span.class("sr-only").children(label),
+      h.span.class("max-sm:sr-only").children(look === null ? "No runs yet" : look.label),
     );
 };
 
@@ -225,7 +238,7 @@ export const DeleteAutomationDialog = <M>(
               AlertDialogTitle(h, alertDialog, { class: "font-semibold" }).children(
                 `Delete ${target.name}?`,
               ),
-              AlertDialogDescription(h, alertDialog, { class: "text-[13px]" }).children(
+              AlertDialogDescription(h, alertDialog, { class: "text-sm" }).children(
                 "Its queued runs are cancelled and its webhook stops accepting requests. Runs already going finish.",
               ),
             ),
@@ -279,7 +292,7 @@ export const RunNowSheet = <M>(
               SheetTitle(h, sheet, { class: "text-sm font-semibold" }).children(
                 `Run ${automation.name} now`,
               ),
-              SheetDescription(h, sheet, { class: "text-[13px]" }).children(
+              SheetDescription(h, sheet, { class: "text-sm" }).children(
                 "Queues a manual run of the workflow with this event.",
               ),
             ),

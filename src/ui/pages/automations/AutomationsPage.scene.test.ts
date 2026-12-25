@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import { Effect } from "effect";
+import { DateTime, Effect } from "effect";
 import { Command, Router } from "effect/ui";
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
 import { Dialog, DialogEvents, MenuEvents } from "effect/ui/kit";
@@ -18,6 +18,7 @@ import {
   queuedRunToast,
 } from "./automationsCommands.ts";
 import { AutomationsPageNoDeps, matchingAutomations } from "./AutomationsPage.ts";
+import { nextRunOf } from "./automationViews.ts";
 import { RunNowForm, RunNowFormEvents } from "./RunNowForm.ts";
 
 const automation = testAutomation();
@@ -53,6 +54,22 @@ describe("matchingAutomations", () => {
   });
 });
 
+describe("nextRunOf", () => {
+  const now = DateTime.makeUnsafe("2026-01-01T12:00:00.000Z");
+  const nightly = testAutomation({
+    trigger: { kind: "schedule", cron: "0 3 * * *", timezone: "Europe/Berlin" },
+  });
+
+  it("is the schedule's next slot, in its own timezone", () => {
+    assert.strictEqual(nextRunOf(nightly, now), "2026-01-02T02:00:00.000Z");
+  });
+
+  it("is null for a disabled schedule and for the other triggers", () => {
+    assert.isNull(nextRunOf({ ...nightly, enabled: false }, now));
+    assert.isNull(nextRunOf(automation, now));
+  });
+});
+
 describe("AutomationsPage", () => {
   it.effect(
     "shows skeleton rows, then a row per automation with its status, trigger and runs",
@@ -78,10 +95,10 @@ describe("AutomationsPage", () => {
           .toHaveText("HTTP")
           .expect(Locator.attr("data-trigger", "sentry"))
           .toHaveText("Sentry")
-          .expect(Locator.text("Last run failed"))
-          .toExist()
-          .expect(Locator.text("No runs yet"))
-          .toExist()
+          .expect(Locator.attr("data-last-status", "failed"))
+          .toHaveText("Failed")
+          .expect(Locator.attr("data-last-status", "none"))
+          .toHaveText("No runs yet")
           .expect(Locator.attr("data-strip-status", "failed"))
           .toHaveAttribute("href", `/runs/${failed.id}`)
           .expect(Locator.text("Disabled"))

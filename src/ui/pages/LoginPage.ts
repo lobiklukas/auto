@@ -92,7 +92,7 @@ export const LoginPageNoDeps = Html.component({
         CardTitle(h).children(
           h.h1.class("text-xl font-semibold tracking-[-0.02em]").children("Log in to auto"),
         ),
-        CardDescription(h, { class: "text-[13px] text-pretty" }).children(
+        CardDescription(h, { class: "text-sm text-pretty" }).children(
           "Enter the server's admin token (",
           h.code.class("font-mono text-xs text-foreground").children("AUTO_ADMIN_TOKEN"),
           ").",
@@ -123,7 +123,7 @@ export const LoginPageNoDeps = Html.component({
                   "aria-describedby": invalid ? fieldDescriptionId(TOKEN_INPUT) : undefined,
                 }),
                 model.error !== null &&
-                  FieldError(h, { class: "text-[13px]" })
+                  FieldError(h, { class: "text-sm" })
                     .attr("id", fieldDescriptionId(TOKEN_INPUT))
                     .children(model.error),
               ),

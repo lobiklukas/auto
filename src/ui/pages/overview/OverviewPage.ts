@@ -44,20 +44,14 @@ import {
 } from "@/components/ui/table";
 import { formatShortTime, formatTimestamp } from "@/lib/format";
 import { Icon } from "@/lib/icon";
-import {
-  ArrowRightIcon,
-  CircleCheckIcon,
-  CirclePauseIcon,
-  CircleDashedIcon,
-  PlusIcon,
-  WorkflowIcon,
-} from "@/lib/icons";
+import { ArrowRightIcon, CircleCheckIcon, PlusIcon, WorkflowIcon } from "@/lib/icons";
 import { failureMessage } from "@/lib/results";
 import { cn } from "@/lib/utils";
 import type { Automation } from "../../../domain/Automation.ts";
 import type { Run } from "../../../domain/Run.ts";
 import { ListAutomations } from "../../automations/ListAutomations.ts";
 import { AppRoute } from "../../routes.ts";
+import { DisabledBadge } from "../automations/automationViews.ts";
 import { ListRecentRuns, RECENT_RUNS_LIMIT } from "../../runs/ListRuns.ts";
 import {
   type Attention,
@@ -79,7 +73,7 @@ const sectionTitleClass = "text-sm font-semibold";
 const sectionHeaderClass =
   "flex min-h-12 items-center justify-between gap-3 border-b border-border px-4 py-2.5";
 const textLinkClass =
-  "inline-flex items-center gap-1 rounded-sm text-[13px] text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring";
+  "inline-flex items-center gap-1 rounded-sm text-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring";
 
 // ── Stat strip ────────────────────────────────────────────────────────────
 
@@ -98,13 +92,13 @@ const StatCellView = (h: H, cell: StatCell) => {
   const body = [
     h.span
       .key("label")
-      .class("flex items-center gap-2 text-[13px] text-muted-foreground")
+      .class("flex items-center gap-2 text-sm text-muted-foreground")
       .children(cell.dot !== undefined && cell.dot !== null && StatusDot(h, cell.dot), cell.label),
     cell.value === null
       ? Skeleton(h, { class: "h-8 w-14" }).key("value")
       : h.span
           .key("value")
-          .class("font-mono text-2xl font-semibold tracking-[-0.02em] text-foreground tabular-nums")
+          .class("text-2xl font-semibold tracking-[-0.02em] text-foreground tabular-nums")
           .children(cell.value),
     cell.rate !== undefined &&
       h.span
@@ -175,25 +169,14 @@ const StatStrip = (h: H, stats: RunStats | null, window: RunWindow | null) => {
 
 // ── Needs attention ───────────────────────────────────────────────────────
 
-const attentionLook = (item: Attention): StatusLook => {
-  switch (item._tag) {
-    case "LastRunFailed":
-      return runStatusLook[item.run.status];
-    case "Disabled":
-      return { label: "Disabled", tone: "neutral", icon: CirclePauseIcon };
-    case "NoRuns":
-      return { label: "No runs", tone: "neutral", icon: CircleDashedIcon };
-  }
-};
-
-const AttentionRow = (h: H, item: Attention, window: RunWindow) => {
-  const { automation } = item;
+const AttentionRow = (h: H, item: Attention) => {
+  const { automation, run } = item;
   return h.li
     .key(automation.id)
-    .attr("data-attention", item._tag)
+    .attr("data-attention", run.status)
     .class("flex items-center gap-3 px-4 py-3")
     .children(
-      StatusGlyph(h, attentionLook(item)),
+      StatusGlyph(h, runStatusLook[run.status]),
       h.div.class("flex min-w-0 flex-1 flex-col gap-0.5").children(
         h.a
           .attr("href", AppRoute.Automation.href({ params: { id: automation.id } }))
@@ -201,18 +184,15 @@ const AttentionRow = (h: H, item: Attention, window: RunWindow) => {
             "truncate rounded-sm text-sm font-medium text-foreground outline-none hover:underline hover:underline-offset-4 focus-visible:ring-2 focus-visible:ring-ring",
           )
           .children(automation.name),
-        h.span
-          .class("font-mono text-xs text-muted-foreground tabular-nums")
-          .children(attentionReason(item, window)),
+        h.span.class("text-sm text-muted-foreground tabular-nums").children(attentionReason(item)),
       ),
-      item._tag === "LastRunFailed" &&
-        h.a
-          .attrs({
-            href: AppRoute.Run.href({ params: { id: item.run.id } }),
-            "aria-label": `View run of ${automation.name}`,
-          })
-          .class(buttonVariants({ variant: "outline", size: "sm" }))
-          .children("View run", Icon(h, ArrowRightIcon, { class: "size-3.5" })),
+      h.a
+        .attrs({
+          href: AppRoute.Run.href({ params: { id: run.id } }),
+          "aria-label": `View run of ${automation.name}`,
+        })
+        .class(buttonVariants({ variant: "outline", size: "sm" }))
+        .children("View run", Icon(h, ArrowRightIcon, { class: "size-3.5" })),
     );
 };
 
@@ -220,11 +200,10 @@ const NeedsAttention = (
   h: H,
   automations: AsyncResult.AsyncResult<ReadonlyArray<Automation>, { readonly message: string }>,
   runs: ReadonlyArray<Run> | null,
-  window: RunWindow | null,
 ) => {
   const items =
-    runs !== null && window !== null && AsyncResult.isSuccess(automations)
-      ? { list: needingAttention(automations.value, runs), window }
+    runs !== null && AsyncResult.isSuccess(automations)
+      ? needingAttention(automations.value, runs)
       : null;
   return h.section
     .attr("aria-labelledby", "needs-attention")
@@ -238,24 +217,20 @@ const NeedsAttention = (
             .children(
               h.h2.id("needs-attention").class(sectionTitleClass).children("Needs attention"),
               items !== null &&
-                items.list.length > 0 &&
-                h.span
-                  .class("font-mono text-xs text-faint tabular-nums")
-                  .children(String(items.list.length)),
+                items.length > 0 &&
+                h.span.class("text-xs text-faint tabular-nums").children(String(items.length)),
             ),
         ),
       items === null
         ? h.div.class("px-4").children(Loading(h, "Checking automations…"))
-        : items.list.length === 0
+        : items.length === 0
           ? Empty(h, { class: "py-10" }).children(
               EmptyHeader(h).children(
                 EmptyMedia(h, { variant: "icon" }).children(
                   Icon(h, CircleCheckIcon, { class: "text-success" }),
                 ),
                 EmptyTitle(h).children("All clear"),
-                EmptyDescription(h).children(
-                  "Every automation is enabled and its last run did not fail.",
-                ),
+                EmptyDescription(h).children("No enabled automation's last run failed."),
               ),
               EmptyContent(h).children(
                 h.a
@@ -267,7 +242,7 @@ const NeedsAttention = (
           : h.ul
               .attr("aria-label", "Automations needing attention")
               .class("divide-y divide-border")
-              .children(items.list.map((item) => AttentionRow(h, item, items.window))),
+              .children(items.map((item) => AttentionRow(h, item))),
     );
 };
 
@@ -320,21 +295,29 @@ const HealthRow = (h: H, automation: Automation, runs: ReadonlyArray<Run>) => {
         last === undefined
           ? h.span
               .attr("data-status", "none")
-              .class("inline-flex h-6 items-center gap-1.5 text-[13px] text-faint")
-              .children(Icon(h, CircleDashedIcon, { class: "size-3.5" }), "No runs")
+              .class("inline-flex h-6 items-center gap-1.5 text-sm text-faint")
+              .children(
+                h.span
+                  .attr("aria-hidden", "true")
+                  .class("mx-[3px] size-2 rounded-full border border-faint"),
+                "No runs",
+              )
           : RunStatusLabel(h, last.status),
       ),
       TableCell(h).children(
         h.div.class("flex max-w-44 min-w-0 flex-col gap-0.5 sm:max-w-72").children(
-          h.a
-            .attr("href", AppRoute.Automation.href({ params: { id: automation.id } }))
-            .class(
-              cn(
-                "truncate rounded-sm text-sm font-medium outline-none hover:underline hover:underline-offset-4 focus-visible:ring-2 focus-visible:ring-ring",
-                automation.enabled ? "text-foreground" : "text-faint",
-              ),
-            )
-            .children(automation.name),
+          h.div.class("flex min-w-0 items-center gap-2").children(
+            h.a
+              .attr("href", AppRoute.Automation.href({ params: { id: automation.id } }))
+              .class(
+                cn(
+                  "truncate rounded-sm text-sm font-medium outline-none hover:underline hover:underline-offset-4 focus-visible:ring-2 focus-visible:ring-ring",
+                  automation.enabled ? "text-foreground" : "text-faint",
+                ),
+              )
+              .children(automation.name),
+            !automation.enabled && DisabledBadge(h),
+          ),
           h.span
             .class("truncate font-mono text-xs text-muted-foreground")
             .attr("title", automation.repo)
@@ -343,10 +326,11 @@ const HealthRow = (h: H, automation: Automation, runs: ReadonlyArray<Run>) => {
       ),
       TableCell(h, { class: "hidden md:table-cell" }).children(RunStrip(h, own)),
       TableCell(h, {
-        class:
-          "hidden text-right font-mono text-xs text-muted-foreground tabular-nums sm:table-cell",
+        class: "hidden text-right text-sm text-muted-foreground tabular-nums sm:table-cell",
       }).children(rate === null ? "—" : `${rate}%`),
-      TableCell(h, { class: "text-right font-mono text-xs text-faint tabular-nums" })
+      TableCell(h, {
+        class: "hidden text-right text-sm text-muted-foreground tabular-nums sm:table-cell",
+      })
         .attr("title", last === undefined ? undefined : formatTimestamp(last.queuedAt))
         .children(last === undefined ? "—" : formatShortTime(last.queuedAt)),
     );
@@ -369,9 +353,7 @@ const AutomationsHealth = (
           .children(
             h.h2.id("automations-health").class(sectionTitleClass).children("Automations health"),
             AsyncResult.isSuccess(automations) &&
-              h.span
-                .class("font-mono text-xs text-faint tabular-nums")
-                .children(String(list.length)),
+              h.span.class("text-xs text-faint tabular-nums").children(String(list.length)),
           ),
         h.a
           .attr("href", AppRoute.Automations.href())
@@ -391,7 +373,7 @@ const AutomationsHealth = (
                 EmptyMedia(h, { variant: "icon" }).children(Icon(h, WorkflowIcon)),
                 EmptyTitle(h).children("No automations yet"),
                 EmptyDescription(h).children(
-                  "An automation turns a webhook into a run of the workflow in your repository's .auto folder.",
+                  "An automation runs the workflow in your repository's .auto folder when its trigger fires.",
                 ),
               ),
               EmptyContent(h).children(
@@ -401,7 +383,7 @@ const AutomationsHealth = (
                   .children(Icon(h, PlusIcon), "New automation"),
               ),
             )
-          : Table(h, { class: "text-[13px]" })
+          : Table(h, { class: "text-sm" })
               .attr("aria-label", "Automations health")
               .children(
                 TableHeader(h).children(
@@ -410,7 +392,7 @@ const AutomationsHealth = (
                     TableHead(h).children("Automation"),
                     TableHead(h, { class: "hidden md:table-cell" }).children("Recent runs"),
                     TableHead(h, { class: "hidden text-right sm:table-cell" }).children("Success"),
-                    TableHead(h, { class: "text-right" }).children("Last run"),
+                    TableHead(h, { class: "hidden text-right sm:table-cell" }).children("Last run"),
                   ),
                 ),
                 TableBody(h).children(list.map((automation) => HealthRow(h, automation, runs))),
@@ -459,10 +441,7 @@ export const OverviewPageNoDeps = Html.component({
       StatStrip(h, runs === null ? null : statsOf(runs), window),
       h.div
         .class("grid items-start gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]")
-        .children(
-          NeedsAttention(h, automations, runs, window),
-          RecentRuns(h, runs, automationName),
-        ),
+        .children(NeedsAttention(h, automations, runs), RecentRuns(h, runs, automationName)),
       AutomationsHealth(h, automations, runs ?? []),
     );
   },

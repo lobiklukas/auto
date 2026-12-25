@@ -94,7 +94,7 @@ export const SecretEditorNoDeps = Html.component({
       .class("flex flex-col gap-2 rounded-md border border-border-strong bg-raised p-3")
       .on("submit", SecretEditorMessage.SubmittedEdit())
       .children(
-        Label(h, { class: "text-[13px]" })
+        Label(h, { class: "text-sm" })
           .attr("for", inputId)
           .children(rotate ? "New value" : "New description"),
         h.div.class("flex flex-col gap-2 sm:flex-row sm:items-center").children(

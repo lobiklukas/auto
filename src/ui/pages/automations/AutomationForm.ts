@@ -1,15 +1,13 @@
 /**
  * The automation form: creates an automation, or edits one (every field is
- * sent, as the form shows the whole automation): its workflow and run policy,
- * env, secret bindings and trigger. It emits `Saved`, with the automation the
- * API stored, once the API took it.
+ * sent, as the form shows the whole automation): its trigger, workflow, secrets
+ * and variables, and run policy, with a live preview beside them. It emits
+ * `Saved`, with the automation the API stored, once the API took it.
  */
 import { Effect, Option, Result, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
-import { Command, Component } from "effect/ui";
+import { Command, Component, Renderer } from "effect/ui";
 import { Html } from "effect/ui/html";
-import { ErrorAlert } from "@/components/feedback";
-import { Button } from "@/components/ui/button";
 import { failureMessage } from "@/lib/results";
 import { AutoClient } from "../../../client/AutoClient.ts";
 import { Automation, AutomationInput } from "../../../domain/Automation.ts";
@@ -19,20 +17,27 @@ import { ListSecrets, SecretsTag } from "../../secrets/ListSecrets.ts";
 import {
   AutomationValidation,
   automationInputOf,
+  cronOf,
   type FormRows,
   formOf,
   type KeyValueList,
   type KeyValueRow,
+  nameFromRepo,
+  narrows,
   rowErrors,
+  type ScheduleSlot,
+  withFilter,
+  withLevel,
 } from "./automationFormState.ts";
 import {
   AutomationFormEvents,
   AutomationFormMessage,
   AutomationFormModel,
 } from "./AutomationFormModel.ts";
-import { EnvRows, RunSettings } from "./formFields.ts";
+import { RunFields, WorkflowFields } from "./formFields.ts";
+import { FormPreview } from "./formPreview.ts";
 import { NotifyFields } from "./notifyFields.ts";
-import { SecretBindings } from "./secretFields.ts";
+import { AccessFields, NewSecretSheet } from "./secretFields.ts";
 import { TriggerFields } from "./triggerFields.ts";
 
 /** Creates the automation (`id` null), or replaces every field of an existing one. */
@@ -61,6 +66,29 @@ export class SaveAutomation extends Command.Service<SaveAutomation>()(
   );
 }
 
+const FormElement = Html.ref("AutomationForm.form", "form");
+
+/**
+ * Focuses the first control the submit marked invalid, in the order the form
+ * shows them, and scrolls it to the middle, clear of the header and the submit
+ * bar. Without it a problem further up goes unseen.
+ */
+export const FocusFirstProblem = Command.make(
+  "auto/automationForm/FocusFirstProblem",
+  { args: {} },
+  () =>
+    Renderer.Refs.use((refs) => refs.lookup(FormElement)).pipe(
+      Effect.map(
+        Option.map((form) => {
+          const control = form.querySelector<HTMLElement>('[aria-invalid="true"]');
+          control?.focus({ preventScroll: true });
+          control?.scrollIntoView({ block: "center" });
+        }),
+      ),
+      Effect.asVoid,
+    ),
+);
+
 const toggled = <A>(values: ReadonlyArray<A>, value: A, selected: boolean): ReadonlyArray<A> =>
   selected
     ? values.includes(value)
@@ -85,13 +113,41 @@ export const AutomationFormNoDeps = Html.component({
   events: AutomationFormEvents,
   queries: { secrets: { query: ListSecrets, args: () => ({}) } },
 }).make({
-  init: ($) => ({ ...formOf($.props.automation), submitError: null }),
+  init: ($) => {
+    const { form, rows } = formOf($.props.automation);
+    return {
+      form,
+      rows,
+      submitError: null,
+      // A part that says something other than its default starts unfolded.
+      shown: [
+        ...(narrows(form.values, rows) ? (["filters"] as const) : []),
+        ...(rows.enabled ? [] : (["runs"] as const)),
+      ],
+      preview: "does" as const,
+      newSecretFor: null,
+    };
+  },
   update: {
-    UpdatedField: ($, { field, value }) =>
-      $.evolve({
-        form: (form) => AutomationValidation.change(form, field, value),
+    UpdatedField: ($, { field, value }) => {
+      const { values } = $.model.form;
+      const form = AutomationValidation.change($.model.form, field, value);
+      // A new automation is named after its repository until it is given another name.
+      const follows =
+        field === "repo" &&
+        $.props.automation === null &&
+        (values.name.trim() === "" || values.name === nameFromRepo(values.repo));
+      return $.evolve({
+        form: () =>
+          follows ? AutomationValidation.change(form, "name", nameFromRepo(value)) : form,
+        // A blank filter matches everything: it is left out.
+        rows: (rows) =>
+          field === "projects" || field === "environments"
+            ? withFilter(rows, field, value.trim() !== "")
+            : rows,
         submitError: null,
-      }),
+      });
+    },
     ToggledEnabled: ($, { enabled }) => $.evolve({ rows: (rows) => ({ ...rows, enabled }) }),
     UpdatedRow: ($, { list, id, column, value }) =>
       $.evolve({
@@ -140,23 +196,64 @@ export const AutomationFormNoDeps = Html.component({
       }),
     ToggledOn: ($, { event, selected }) =>
       $.evolve({ rows: (rows) => ({ ...rows, on: toggled(rows.on, event, selected) }) }),
-    ToggledListFilter: ($, { filter, set }) =>
-      $.evolve({
-        rows: (rows) => ({ ...rows, setFilters: toggled(rows.setFilters, filter, set) }),
-      }),
+    ClickedClearFilter: ($, { filter }) =>
+      $.evolve({ rows: (rows) => withFilter(rows, filter, false) }),
     ToggledLevel: ($, { level, selected }) =>
-      $.evolve({ rows: (rows) => ({ ...rows, levels: toggled(rows.levels, level, selected) }) }),
+      $.evolve({ rows: (rows) => withLevel(rows, level, selected) }),
     ToggledUnhandledOnly: ($, { selected }) =>
       $.evolve({ rows: (rows) => ({ ...rows, unhandledOnly: selected }) }),
+    PickedRhythm: ($, { rhythm }) => {
+      const { slot } = $.model.rows;
+      return $.evolve({
+        rows: (rows) => ({ ...rows, rhythm }),
+        // "Cron" starts from what the rhythm before it said.
+        form: (form) =>
+          rhythm === "custom"
+            ? form
+            : AutomationValidation.change(form, "cron", cronOf(rhythm, slot)),
+      });
+    },
+    UpdatedSlot: ($, { field, value }) => {
+      const { rhythm } = $.model.rows;
+      const slot: ScheduleSlot = { ...$.model.rows.slot, [field]: value };
+      return $.evolve({
+        rows: (rows) => ({ ...rows, slot }),
+        form: (form) =>
+          rhythm === "custom"
+            ? form
+            : AutomationValidation.change(form, "cron", cronOf(rhythm, slot)),
+      });
+    },
+    ClickedShowPart: ($, { part }) =>
+      $.evolve({ shown: (shown) => (shown.includes(part) ? shown : [...shown, part]) }),
+    SelectedPreview: ($, { tab }) => $.evolve({ preview: tab }),
+    RequestedNewSecret: ($, { target }) => $.evolve({ newSecretFor: target }),
+    RequestedCloseNewSecret: ($) => $.evolve({ newSecretFor: null }),
+    CreatedSecret: ($, { secret }) => {
+      const target = $.model.newSecretFor;
+      const closed = $.evolve({ newSecretFor: null });
+      if (target === null) return closed;
+      return target === "bindings"
+        ? closed.evolve({
+            rows: (rows) => ({
+              ...rows,
+              bindings: [...rows.bindings, { secret: secret.name, env: "" }],
+            }),
+          })
+        : closed.evolve({
+            form: (form) => AutomationValidation.change(form, target, secret.name),
+          });
+    },
     SubmittedAutomationForm: ($) => {
       const form = AutomationValidation.submit($.model.form);
       const submitted = $.evolve({ form: () => form, submitError: null });
+      const refused = submitted.run(FocusFirstProblem.make({}).pipe(Command.asNoop));
       return Option.match(AutomationValidation.validate(form).value, {
-        onNone: () => submitted,
+        onNone: () => refused,
         onSome: (values) =>
           // Each row's problem shows on its input; what the domain refuses shows under the form.
           rowErrors(values, $.model.rows).size > 0
-            ? submitted
+            ? refused
             : Result.match(automationInputOf(values, $.model.rows), {
                 onFailure: (problem) => $.evolve({ form: () => form, submitError: problem }),
                 onSuccess: (input) =>
@@ -169,9 +266,9 @@ export const AutomationFormNoDeps = Html.component({
     FailedSaveAutomation: ($, { reason }) => $.evolve({ submitError: reason }),
   },
   view: (h, model) => {
-    const editing = h.props.automation !== null;
-    const title = editing ? "Edit automation" : "Create automation";
+    const { automation } = h.props;
     const view = {
+      automation,
       model,
       fields: AutomationValidation.validate(model.form).fields,
       secrets: AsyncResult.getOrElse(h.queries.secrets, () => []),
@@ -180,40 +277,29 @@ export const AutomationFormNoDeps = Html.component({
         ? rowErrors(model.form.values, model.rows)
         : new Map<string, string>(),
     };
-    const saving = h.isRunning(SaveAutomation);
-    return h.form
-      .attr("aria-label", title)
-      .attr("novalidate", "")
-      .class("flex flex-col gap-6")
-      .on("submit", AutomationFormMessage.SubmittedAutomationForm())
-      .children(
-        RunSettings(h, view),
-        EnvRows(h, view),
-        SecretBindings(h, view),
-        TriggerFields(h, view),
-        NotifyFields(h, view),
-        // The submit bar stays in reach while the sections scroll under it.
-        h.div.class("sticky bottom-0 z-10 -mt-2 bg-background pt-2 pb-4 sm:pb-6").children(
+    return h.div.children(
+      h.form
+        .ref(FormElement)
+        .attr("aria-label", automation === null ? "Create automation" : "Edit automation")
+        .attr("novalidate", "")
+        .class(
+          "grid items-start gap-x-10 gap-y-6 xl:grid-cols-[minmax(0,1fr)_22rem] 2xl:grid-cols-[minmax(0,1fr)_25rem]",
+        )
+        .on("submit", AutomationFormMessage.SubmittedAutomationForm())
+        .children(
           h.div
-            .class(
-              "flex flex-wrap items-center justify-between gap-x-4 gap-y-3 rounded-lg border border-border bg-card px-5 py-3 sm:px-6",
-            )
+            .class("@container min-w-0")
             .children(
-              model.submitError === null
-                ? h.p
-                    .class("min-w-0 text-[13px] text-pretty text-muted-foreground max-sm:sr-only")
-                    .children(
-                      editing
-                        ? "Saving replaces every field. The webhook URL stays the same."
-                        : "Fields marked * are required. The webhook URL appears once it is created.",
-                    )
-                : ErrorAlert(h, "min-w-0 flex-1").children(model.submitError),
-              Button(h, { props: { type: "submit", disabled: saving } })
-                .class("ml-auto max-sm:w-full")
-                .children(saving ? "Saving…" : editing ? "Save automation" : "Create automation"),
+              TriggerFields(h, view),
+              WorkflowFields(h, view),
+              AccessFields(h, view),
+              RunFields(h, view, ...NotifyFields(h, view)),
             ),
+          FormPreview(h, view, h.isRunning(SaveAutomation)),
         ),
-      );
+      // Beside the form, not in it: it holds a form of its own.
+      NewSecretSheet(h, model.newSecretFor),
+    );
   },
 });
 

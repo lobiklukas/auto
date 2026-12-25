@@ -41,6 +41,7 @@ import { Toaster, ToastProvider } from "@/components/ui/sonner";
 import { Icon, type IconData } from "@/lib/icon";
 import {
   ActivityIcon,
+  CirclePauseIcon,
   InboxIcon,
   KeyIcon,
   LayoutDashboardIcon,
@@ -255,15 +256,22 @@ const AutomationsGroup = (
                 }).children(
                   h.span
                     .class("flex size-4 shrink-0 items-center justify-center")
-                    .children(StatusDot(h, last === undefined ? null : runStatusLook[last.status])),
+                    .children(
+                      automation.enabled
+                        ? StatusDot(h, last === undefined ? null : runStatusLook[last.status])
+                        : Icon(h, CirclePauseIcon, { class: "size-3.5 text-faint" }),
+                    ),
                   h.span
-                    .class(automation.enabled ? "" : "text-faint line-through decoration-faint/50")
-                    .children(automation.name),
+                    .class(automation.enabled ? "" : "text-faint")
+                    .children(
+                      automation.name,
+                      !automation.enabled && h.span.class("sr-only").children(" (disabled)"),
+                    ),
                 ),
                 running > 0 &&
                   // The tooltip wrapper breaks the badge's peer selector, so its top is set here.
                   SidebarMenuBadge(h, {
-                    class: "top-1 font-mono text-warning tabular-nums",
+                    class: "top-1 text-info tabular-nums",
                   }).children(String(running)),
               );
           }),
@@ -339,7 +347,7 @@ const Shell = (
                           item.label === "Runs" &&
                             runningCount > 0 &&
                             SidebarMenuBadge(h, {
-                              class: "top-1.5 font-mono text-warning tabular-nums",
+                              class: "top-1.5 text-info tabular-nums",
                             })
                               .attr("title", `${runningCount} running`)
                               .children(String(runningCount)),

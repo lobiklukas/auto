@@ -90,7 +90,7 @@ const viewportClass =
 // peeking 14px above, shrunk by 5% each and cut to the front one's height,
 // and every toast in a column while the pointer or focus is on the stack.
 const toastClass = cn(
-  "rounded-2xl bg-popover text-popover-foreground border-border absolute right-0 bottom-0 w-full rounded-lg border text-[13px] shadow-[0_4px_12px_rgba(0,0,0,0.1)] outline-none [overflow-wrap:anywhere] focus-visible:shadow-[0_4px_12px_rgba(0,0,0,0.1),0_0_0_2px_var(--ring)]",
+  "rounded-2xl bg-popover text-popover-foreground border-border absolute right-0 bottom-0 w-full rounded-lg border text-sm shadow-[0_4px_12px_rgba(0,0,0,0.1)] outline-none [overflow-wrap:anywhere] focus-visible:shadow-[0_4px_12px_rgba(0,0,0,0.1),0_0_0_2px_var(--ring)]",
   "[--gap:14px] [--height:var(--toast-frontmost-height,var(--toast-height))] [--offset-y:calc(-1*var(--toast-offset-y)-var(--toast-index)*var(--gap))]",
   "z-[calc(1000-var(--toast-index))] h-[var(--height)] data-[expanded]:h-[var(--toast-height)]",
   "[transform:translateY(calc(var(--toast-index)*-1*var(--gap)))_scale(calc(1-var(--toast-index)*0.05))] data-[expanded]:[transform:translateY(var(--offset-y))]",

@@ -4,7 +4,7 @@
  * with Run now and a menu (copy the webhook URL, edit, deliveries, delete).
  * The search filters by name or repository on the client.
  */
-import { Layer, Option, Schema } from "effect";
+import { DateTime, Layer, Option, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component, Head, Router, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
@@ -31,7 +31,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { formatShortTime, formatTimestamp } from "@/lib/format";
+import { formatShortMinute, formatShortTime, formatTimestamp } from "@/lib/format";
 import { Icon } from "@/lib/icon";
 import { PlayIcon, PlusIcon, SearchIcon, WorkflowIcon } from "@/lib/icons";
 import { failureMessage } from "@/lib/results";
@@ -56,7 +56,8 @@ import {
   AutomationActionsMenu,
   DeleteAutomationDialog,
   DisabledBadge,
-  LastRunGlyph,
+  LastRunStatus,
+  nextRunOf,
   RunNowSheet,
   TriggerBadge,
 } from "./automationViews.ts";
@@ -129,8 +130,8 @@ const headClass = "h-9 text-xs font-medium text-muted-foreground";
 const AutomationsHeader = (h: H) =>
   TableHeader(h).children(
     TableRow(h, { class: "hover:bg-transparent" }).children(
-      TableHead(h, { class: cn(headClass, "w-10 pl-4") }).children(
-        h.span.class("sr-only").children("Status"),
+      TableHead(h, { class: cn(headClass, "w-10 pl-4 sm:w-32") }).children(
+        h.span.class("max-sm:sr-only").children("Status"),
       ),
       TableHead(h, { class: headClass }).children("Name"),
       TableHead(h, { class: cn(headClass, "hidden md:table-cell") }).children("Trigger"),
@@ -150,6 +151,7 @@ const AutomationRow = (
 ) => {
   const last = runs[0];
   const { id, name } = automation;
+  const nextRun = nextRunOf(automation, DateTime.nowUnsafe());
   return TableRow(h, { class: "group/row" })
     .key(id)
     .attrs({
@@ -157,7 +159,7 @@ const AutomationRow = (
       "data-enabled": automation.enabled ? "true" : "false",
     })
     .children(
-      TableCell(h, { class: "w-10 py-3 pl-4" }).children(LastRunGlyph(h, last)),
+      TableCell(h, { class: "w-10 py-3 pl-4" }).children(LastRunStatus(h, last)),
       TableCell(h, { class: "w-full max-w-0 min-w-36 py-3 sm:w-[36%]" }).children(
         h.div.class("flex min-w-0 flex-col gap-0.5").children(
           h.div.class("flex min-w-0 items-center gap-2").children(
@@ -178,10 +180,19 @@ const AutomationRow = (
             .children(`${automation.repo} · ${automation.autoDir}`),
         ),
       ),
-      TableCell(h, { class: "hidden py-3 md:table-cell" }).children(TriggerBadge(h, automation)),
+      TableCell(h, { class: "hidden py-3 md:table-cell" }).children(
+        h.div.class("flex flex-col items-start gap-1").children(
+          TriggerBadge(h, automation),
+          nextRun !== null &&
+            h.span
+              .class("text-xs text-muted-foreground tabular-nums")
+              .attrs({ title: formatTimestamp(nextRun), "data-slot": "next-run" })
+              .children(`Next ${formatShortMinute(nextRun)}`),
+        ),
+      ),
       TableCell(h, { class: "hidden py-3 lg:table-cell" }).children(RunStrip(h, runs)),
       TableCell(h, {
-        class: "hidden py-3 font-mono text-xs text-muted-foreground tabular-nums sm:table-cell",
+        class: "hidden py-3 text-sm text-muted-foreground tabular-nums sm:table-cell",
       })
         .attr("title", last === undefined ? "No runs yet" : formatTimestamp(last.queuedAt))
         .children(last === undefined ? "—" : formatShortTime(last.queuedAt)),
@@ -261,9 +272,9 @@ const NoAutomations = (h: H) =>
       EmptyMedia(h, { variant: "icon" }).children(Icon(h, WorkflowIcon)),
       EmptyTitle(h).children("No automations yet"),
       EmptyDescription(h).children(
-        "An automation turns a webhook into a run of the workflow in a repository's ",
+        "An automation runs the workflow in a repository's ",
         h.code.class("font-mono text-xs text-foreground").children(".auto"),
-        " folder.",
+        " folder when its trigger fires.",
       ),
     ),
     EmptyContent(h).children(
@@ -335,7 +346,7 @@ const automationsView = (h: H, model: AutomationsModel, data: AutomationsData) =
     PageHeader(h, {
       title: "Automations",
       description:
-        "Each one turns a webhook into a run of the workflow in its repository's .auto folder.",
+        "Each one runs the workflow in its repository's .auto folder when its trigger fires.",
       actions: [
         h.a
           .class(buttonVariants())
@@ -348,7 +359,7 @@ const automationsView = (h: H, model: AutomationsModel, data: AutomationsData) =
         SearchBox(h, model),
         Option.isSome(loaded) &&
           h.p
-            .class("font-mono text-xs text-faint tabular-nums")
+            .class("text-xs text-faint tabular-nums")
             .attr("aria-live", "polite")
             .children(
               filtering

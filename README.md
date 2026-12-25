@@ -348,9 +348,9 @@ tags, title, culprit, level }`.
 An automation with a `schedule` trigger runs on a cron schedule. Its trigger is
 `{ kind: "schedule", cron: "0 3 * * *", timezone?: "Europe/Berlin" }`: `cron` is a 5-field
 (minute hour day month weekday) or 6-field (with seconds) cron expression, and `timezone` is an optional IANA
-timezone (default `UTC`). The UI's **New automation** form has a **Schedule (cron)** tile with both fields and a
-live **Next runs** preview of the next three fire times; an invalid expression or timezone shows the parser's
-message instead. `auto automations get` prints the trigger as `schedule (<cron>, <timezone>)`.
+timezone (default `UTC`). In the UI's **New automation** form, the **Schedule** trigger offers hourly, daily and
+weekly times or a cron expression, and the preview beside it lists the **Next runs** (the next three fire times);
+an invalid expression or timezone shows the parser's message instead. `auto automations get` prints the trigger as `schedule (<cron>, <timezone>)`.
 
 - **One slot per tick.** Every 15 seconds on the self-hosted server (and every minute from a Cloudflare Cron
   Trigger; or `POST /api/schedule/tick` by hand) the scheduler claims each automation's latest due slot at or

@@ -1,16 +1,20 @@
 import { describe, it } from "@effect/vitest";
 import { Effect } from "effect";
+import { Command } from "effect/ui";
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
 import {
   Checkbox as CheckboxPrimitive,
   CheckboxEvents,
   RadioGroup,
   RadioGroupEvents,
+  Tabs,
+  TabsEvents,
 } from "effect/ui/kit";
 import { Locator } from "effect/ui/testing";
 import type { AutomationInput } from "../../../domain/Automation.ts";
 import { testAutomation, testSecret } from "../../../domain/testing.ts";
-import { AutomationFormNoDeps, SaveAutomation } from "./AutomationForm.ts";
+import { NewSecretForm, NewSecretFormEvents } from "../secrets/NewSecretForm.ts";
+import { AutomationFormNoDeps, FocusFirstProblem, SaveAutomation } from "./AutomationForm.ts";
 import { AutomationFormEvents, AutomationFormMessage } from "./AutomationFormModel.ts";
 
 const secrets = [
@@ -21,6 +25,10 @@ const secrets = [
 
 const createButton = HtmlLocator.role("button", { name: "Create automation" });
 const label = HtmlLocator.label;
+const addSecret = label("Add a secret");
+const changeRuns = HtmlLocator.role("button", { name: "Change the run settings" });
+const inWords = Locator.attr("data-slot", "automation-in-words");
+const status = Locator.attr("data-slot", "form-status");
 const checkbox = (name: string | RegExp) => HtmlLocator.role("checkbox", { name });
 /**
  * A kit checkbox is a headless child: a Scene renders its button but does not
@@ -28,6 +36,8 @@ const checkbox = (name: string | RegExp) => HtmlLocator.role("checkbox", { name 
  * checkbox's id).
  */
 const toggled = (checked: boolean) => CheckboxEvents.Toggled({ checked });
+/** What a submit with problems runs instead of a save. */
+const focusedFirstProblem = FocusFirstProblem.make({}).pipe(Command.asNoop);
 /** What the API answers a save with. */
 const stored = testAutomation({ name: "Deploy docs" });
 
@@ -64,7 +74,8 @@ describe("AutomationForm", () => {
   it.effect("shows validation errors when the form is submitted empty or out of range", () =>
     Effect.gen(function* () {
       const s = yield* createScene;
-      s.type(label("Concurrency"), "0")
+      s.click(changeRuns)
+        .type(label("Concurrency"), "0")
         .click(createButton)
         .expect(Locator.text("Name is required"))
         .toExist()
@@ -76,6 +87,8 @@ describe("AutomationForm", () => {
         .toHaveAttribute("aria-invalid", "true")
         .expect(label("Name"))
         .toHaveAttribute("aria-describedby", "automation-name-description")
+        .expectExact(focusedFirstProblem)
+        .resolve(FocusFirstProblem, undefined)
         .expectNone();
     }),
   );
@@ -86,20 +99,21 @@ describe("AutomationForm", () => {
       s.type(label("Name"), "Deploy docs")
         .type(label("Repository"), "https://example.com/docs.git")
         .type(label("Branch or commit"), "main")
+        .click(changeRuns)
         .type(label("Concurrency"), "2")
         .change(label("Deduplicate"), "none")
         .click(HtmlLocator.role("button", { name: "Add variable" }))
         .type(HtmlLocator.role("textbox", { name: "Variable 1 key" }), "MODE")
         .type(HtmlLocator.role("textbox", { name: "Variable 1 value" }), "docs")
+        .change(addSecret, "GH_TOKEN")
         .expect(Locator.text("GitHub"))
         .toExist()
-        .expect(checkbox("GH_TOKEN"))
-        .toHaveAttribute("aria-checked", "false")
-        .childEmit(CheckboxPrimitive, "secret-GH_TOKEN", toggled(true))
-        .expect(checkbox("GH_TOKEN"))
-        .toBeChecked()
+        .expect(addSecret)
+        .toHaveValue("")
         .type(HtmlLocator.role("textbox", { name: "Env name for GH_TOKEN" }), "GITHUB_TOKEN")
-        .childEmit(CheckboxPrimitive, "secret-SENTRY_AUTH_TOKEN", toggled(true))
+        .change(addSecret, "SENTRY_AUTH_TOKEN")
+        .change(addSecret, "SENTRY_CLIENT_SECRET")
+        .click(HtmlLocator.role("button", { name: "Remove SENTRY_CLIENT_SECRET" }))
         .change(label("Token secret"), "GH_TOKEN")
         .expect(HtmlLocator.role("switch", { name: /^Enabled/ }))
         .toHaveAttribute("aria-checked", "true")
@@ -138,6 +152,7 @@ describe("AutomationForm", () => {
       const s = yield* webhookScene;
       s.type(label("Name"), "Deploy docs")
         .type(label("Repository"), "https://example.com/docs.git")
+        .click(changeRuns)
         .change(label("Webhook secret"), "SLACK_WEBHOOK")
         .expect(checkbox("Failed"))
         .toBeChecked()
@@ -171,6 +186,7 @@ describe("AutomationForm", () => {
       const s = yield* webhookScene;
       s.type(label("Name"), "Deploy docs")
         .type(label("Repository"), "https://example.com/docs.git")
+        .click(changeRuns)
         .change(label("Webhook secret"), "SLACK_WEBHOOK")
         .childEmit(CheckboxPrimitive, "notify-on-failed", toggled(false))
         .childEmit(CheckboxPrimitive, "notify-on-interrupted", toggled(false))
@@ -188,6 +204,9 @@ describe("AutomationForm", () => {
       });
       const s = yield* HtmlScene.make(AutomationFormNoDeps, { automation });
       s.loaded("secrets", webhookSecrets)
+        .expect(HtmlLocator.role("group", { name: "Runs" }))
+        .toHaveText(/SLACK_WEBHOOK is notified when a run is failed or interrupted\./)
+        .click(changeRuns)
         .expect(label("Webhook secret"))
         .toHaveValue("SLACK_WEBHOOK")
         .expect(checkbox("Failed"))
@@ -225,13 +244,15 @@ describe("AutomationForm", () => {
       const s = yield* createScene;
       s.type(label("Name"), "n")
         .type(label("Repository"), "r")
-        .childEmit(CheckboxPrimitive, "secret-GH_TOKEN", toggled(true))
+        .change(addSecret, "GH_TOKEN")
         .type(envName, "1BAD")
         .click(HtmlLocator.role("button", { name: "Add variable" }))
         .type(HtmlLocator.role("textbox", { name: "Variable 1 value" }), "orphan")
         .expect(envName)
         .toHaveAttribute("aria-invalid", false)
         .click(createButton)
+        .expectExact(focusedFirstProblem)
+        .resolve(FocusFirstProblem, undefined)
         .expectNone()
         .expect(envName)
         .toHaveAttribute("aria-invalid", "true")
@@ -287,38 +308,37 @@ describe("AutomationForm", () => {
       const s = yield* createScene;
       s.type(label("Name"), "Deploy docs")
         .type(label("Repository"), "https://example.com/docs.git")
-        .expect(HtmlLocator.role("radio", { name: "HTTP (any JSON body)" }))
+        .expect(HtmlLocator.role("radio", { name: "HTTP" }))
         .toHaveAttribute("aria-checked", "true")
-        .expect(HtmlLocator.role("radio", { name: "Sentry issue webhooks" }))
+        .expect(HtmlLocator.role("radio", { name: "Sentry" }))
         .toHaveAttribute("aria-checked", "false")
-        .childEmit(RadioGroup, RadioGroupEvents.Picked({ value: "sentry" }))
-        .expect(HtmlLocator.role("radio", { name: "Sentry issue webhooks" }))
+        .childEmit(RadioGroup, "trigger", RadioGroupEvents.Picked({ value: "sentry" }))
+        .expect(HtmlLocator.role("radio", { name: "Sentry" }))
         .toHaveAttribute("aria-checked", "true")
         .click(createButton)
         .expect(Locator.text("Choose the client secret"))
         .toExist()
         .expect(Locator.text("Choose the API token"))
         .toExist()
+        .expectExact(focusedFirstProblem)
+        .resolve(FocusFirstProblem, undefined)
         .expectNone()
         .change(label("Client secret"), "SENTRY_CLIENT_SECRET")
         .change(label("API token"), "SENTRY_AUTH_TOKEN")
         .type(label("Sentry URL"), "https://de.sentry.io")
-        .expect(checkbox("Regressions (issue unresolved)"))
+        .expect(checkbox("Regressions"))
         .toBeChecked(false)
         .childEmit(CheckboxPrimitive, "sentry-on-regression", toggled(true))
-        .expect(checkbox("Any project"))
-        .toBeChecked()
-        .childEmit(CheckboxPrimitive, "sentry-any-projects", toggled(false))
+        .expect(label("Projects"))
+        .toBeAbsent()
+        .click(HtmlLocator.role("button", { name: "Add filters" }))
         .type(label("Projects"), "pat-*, simo")
-        .childEmit(CheckboxPrimitive, "sentry-any-environments", toggled(false))
         .type(label("Environments"), "ci-v2")
-        .expect(checkbox("Any level"))
-        .toBeChecked()
-        .childEmit(CheckboxPrimitive, "sentry-any-levels", toggled(false))
         .expect(checkbox("error"))
-        .toBeChecked(false)
-        .childEmit(CheckboxPrimitive, "sentry-level-error", toggled(true))
-        .childEmit(CheckboxPrimitive, "sentry-level-fatal", toggled(true))
+        .toBeChecked()
+        .childEmit(CheckboxPrimitive, "sentry-level-debug", toggled(false))
+        .childEmit(CheckboxPrimitive, "sentry-level-info", toggled(false))
+        .childEmit(CheckboxPrimitive, "sentry-level-warning", toggled(false))
         .expect(checkbox("Unhandled errors only"))
         .toBeChecked(false)
         .childEmit(CheckboxPrimitive, "sentry-unhandled-only", toggled(true))
@@ -359,53 +379,49 @@ describe("AutomationForm", () => {
     }),
   );
 
-  it.effect("creates a schedule automation with a live next-runs preview", () =>
+  it.effect("creates a schedule from a rhythm, showing its next runs", () =>
     Effect.gen(function* () {
       const s = yield* createScene;
-      s.type(label("Name"), "Deploy docs")
-        .type(label("Repository"), "https://example.com/docs.git")
-        .expect(HtmlLocator.role("radio", { name: "Schedule (cron)" }))
-        .toHaveAttribute("aria-checked", "false")
-        .childEmit(RadioGroup, RadioGroupEvents.Picked({ value: "schedule" }))
-        .expect(HtmlLocator.role("radio", { name: "Schedule (cron)" }))
+      s.type(label("Repository"), "https://example.com/docs.git")
+        .type(label("Name"), "Deploy docs")
+        .childEmit(RadioGroup, "trigger", RadioGroupEvents.Picked({ value: "schedule" }))
+        .expect(HtmlLocator.role("radio", { name: "Schedule" }))
         .toHaveAttribute("aria-checked", "true")
         .expect(label("Token secret"))
         .toBeAbsent()
-        .expect(Locator.attr("data-slot", "schedule-preview-hint"))
-        .toExist()
-        .expect(Locator.attr("data-slot", "schedule-preview-error"))
-        .toBeAbsent()
-        .click(createButton)
-        .expect(Locator.text("Cron expression is required"))
-        .toExist()
-        .expectNone()
-        .type(label("Cron expression"), "bad")
-        .expect(Locator.attr("data-slot", "schedule-preview-error"))
-        .toHaveText(/^Invalid schedule: /)
-        .type(label("Cron expression"), "0 3 * * *")
+        // A new schedule starts as every night, in the reader's timezone.
+        .expect(label("Timezone"))
+        .toHaveValue("UTC")
         .expect(HtmlLocator.role("list", { name: "Next runs" }))
-        .toHaveText(/03:00:00 UTC/)
+        .toHaveText(/03:00/)
+        .childEmit(RadioGroup, "rhythm", RadioGroupEvents.Picked({ value: "week" }))
+        .change(label("Day"), "5")
+        .type(label("Time"), "")
+        .click(createButton)
+        .expect(Locator.text("Choose a time"))
+        .toExist()
+        .expectExact(focusedFirstProblem)
+        .resolve(FocusFirstProblem, undefined)
+        .type(label("Time"), "17:30")
+        .type(label("Timezone"), "Asia/Tokyo")
+        .expect(inWords)
+        .toHaveText(/^Every Friday at 17:30, Asia\/Tokyo runs .auto from https:/)
         .expect(
           Locator.inside(
-            Locator.attr("data-slot", "schedule-next-fires"),
+            HtmlLocator.role("list", { name: "Next runs" }),
             HtmlLocator.role("listitem"),
           ),
         )
         .toHaveCount(3)
-        .type(label("Timezone"), "Asia/Tokyo")
         .expect(HtmlLocator.role("list", { name: "Next runs" }))
-        .toHaveText(/03:00:00 Asia\/Tokyo/)
+        .toHaveText(/Fri, .*17:30/)
         .click(createButton)
         .expectExact(
           SaveAutomation.make({
             id: null,
             input: {
               ...base,
-              trigger: {
-                kind: "schedule",
-                cron: "0 3 * * *",
-                timezone: "Asia/Tokyo",
-              },
+              trigger: { kind: "schedule", cron: "30 17 * * 5", timezone: "Asia/Tokyo" },
             },
           }),
         )
@@ -417,21 +433,24 @@ describe("AutomationForm", () => {
     }),
   );
 
-  it.effect("fills in a schedule automation it edits and saves every field of it", () =>
+  it.effect("keeps a cron no rhythm can say, and says why another is invalid", () =>
     Effect.gen(function* () {
       const automation = testAutomation({
-        name: "Nightly schedule",
-        trigger: { kind: "schedule", cron: "0 3 * * *", timezone: "Europe/Berlin" },
+        name: "Weekdays",
+        trigger: { kind: "schedule", cron: "0 3 * * 1-5", timezone: "Europe/Berlin" },
       });
       const s = yield* HtmlScene.make(AutomationFormNoDeps, { automation });
       s.loaded("secrets", secrets)
-        .expect(HtmlLocator.role("radio", { name: "Schedule (cron)" }))
+        .expect(HtmlLocator.role("radio", { name: "Cron" }))
         .toHaveAttribute("aria-checked", "true")
         .expect(label("Cron expression"))
-        .toHaveValue("0 3 * * *")
+        .toHaveValue("0 3 * * 1-5")
         .expect(label("Timezone"))
         .toHaveValue("Europe/Berlin")
-        .type(label("Cron expression"), "15 4 * * 1")
+        .type(label("Cron expression"), "bad")
+        .expect(Locator.attr("data-slot", "schedule-preview-error"))
+        .toHaveText(/^Invalid schedule: /)
+        .type(label("Cron expression"), "15 4 * * 1-5")
         .click(HtmlLocator.role("button", { name: "Save automation" }))
         .expectExact(
           SaveAutomation.make({
@@ -441,11 +460,7 @@ describe("AutomationForm", () => {
               name: automation.name,
               repo: automation.repo,
               env: [{ key: "NODE_ENV", value: "production" }],
-              trigger: {
-                kind: "schedule",
-                cron: "15 4 * * 1",
-                timezone: "Europe/Berlin",
-              },
+              trigger: { kind: "schedule", cron: "15 4 * * 1-5", timezone: "Europe/Berlin" },
             },
           }),
         )
@@ -454,6 +469,76 @@ describe("AutomationForm", () => {
           AutomationFormMessage.SucceededSaveAutomation({ automation: stored }),
         )
         .emitted(AutomationFormEvents.Saved({ automation: stored }));
+    }),
+  );
+
+  it.effect("names a new automation after its repository until it is given a name", () =>
+    Effect.gen(function* () {
+      const s = yield* createScene;
+      s.expect(status)
+        .toHaveText("Still needs a repository and a name.")
+        .type(label("Repository"), "git@github.com:acme/api.git")
+        .expect(label("Name"))
+        .toHaveValue("api")
+        .expect(status)
+        .toHaveText("Ready to create.")
+        .type(label("Name"), "Deploy api")
+        .type(label("Repository"), "git@github.com:acme/web.git")
+        .expect(label("Name"))
+        .toHaveValue("Deploy api");
+    }),
+  );
+
+  it.effect("does not rename the automation it edits with its repository", () =>
+    Effect.gen(function* () {
+      const automation = testAutomation({ name: "nightly", repo: "/repos/nightly" });
+      const s = yield* HtmlScene.make(AutomationFormNoDeps, { automation });
+      s.loaded("secrets", secrets)
+        .type(label("Repository"), "/repos/other")
+        .expect(label("Name"))
+        .toHaveValue("nightly");
+    }),
+  );
+
+  it.effect("creates a secret in place and puts it where it was asked for", () =>
+    Effect.gen(function* () {
+      const created = testSecret({ id: "sec_00000000000000000000000009", name: "HOOK_TOKEN" });
+      const s = yield* createScene;
+      s.type(label("Repository"), "examples/hello-auto")
+        .change(label("Token secret"), "+")
+        .expect(label("Token secret"))
+        .toHaveValue("")
+        .childEmit(NewSecretForm, "tokenSecret", NewSecretFormEvents.Created({ secret: created }))
+        .expect(label("Token secret"))
+        .toHaveValue("HOOK_TOKEN")
+        .expect(label("Repository"))
+        .toHaveValue("examples/hello-auto")
+        .change(addSecret, "+")
+        .childEmit(NewSecretForm, "bindings", NewSecretFormEvents.Created({ secret: created }))
+        .expect(HtmlLocator.role("textbox", { name: "Env name for HOOK_TOKEN" }))
+        .toExist();
+    }),
+  );
+
+  it.effect("previews the automation.json and the command that applies it", () =>
+    Effect.gen(function* () {
+      const s = yield* createScene;
+      s.type(label("Repository"), "examples/hello-auto")
+        .type(label("Workflow folder"), ".auto/docs")
+        .childEmit(
+          Tabs,
+          "preview",
+          TabsEvents.Selected({ value: "spec", activationDirection: "right" }),
+        )
+        .expect(HtmlLocator.role("group", { name: "automation.json" }))
+        .toHaveText(/"autoDir": ".auto\/docs"/)
+        .childEmit(
+          Tabs,
+          "preview",
+          TabsEvents.Selected({ value: "cli", activationDirection: "right" }),
+        )
+        .expect(HtmlLocator.role("group", { name: "apply command" }))
+        .toHaveText(/auto automations apply -f .auto\/docs\/automation.json/);
     }),
   );
 
@@ -479,14 +564,15 @@ describe("AutomationForm", () => {
       s.loaded("secrets", secrets)
         .expect(label("Name"))
         .toHaveValue("Sentry fix")
-        .expect(checkbox("GH_TOKEN"))
-        .toBeChecked()
-        .expect(checkbox("Any environment"))
-        .toBeChecked(false)
+        .expect(HtmlLocator.role("textbox", { name: "Env name for GH_TOKEN" }))
+        .toExist()
+        // Stored as an empty list, which matches nothing: the form says so and keeps it.
         .expect(label("Environments"))
         .toHaveValue("")
-        .expect(checkbox("Any project"))
-        .toBeChecked()
+        .expect(HtmlLocator.role("button", { name: "Match any environment" }))
+        .toExist()
+        .expect(HtmlLocator.role("button", { name: "Match any project" }))
+        .toBeAbsent()
         .expect(HtmlLocator.role("textbox", { name: "Tag 1 values" }))
         .toHaveValue("main")
         .type(label("Name"), "Sentry autofix")

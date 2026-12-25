@@ -11,10 +11,17 @@ export type DeliveriesRoute = typeof DeliveriesRoute.Type;
 
 export const DeliveriesMessage = UiSchema.TaggedEnum({
   ChangedFilter: { automationId: Schema.NullOr(AutomationId) },
+  /** A row, or null for the link back to the list. */
+  PickedDelivery: { id: Schema.NullOr(DeliveryId) },
   ClickedRefresh: {},
   ClickedReplay: { id: DeliveryId },
   SucceededReplay: { delivery: Delivery },
   FailedReplay: { id: DeliveryId, reason: Schema.String },
+  /** The route's selection changed under the same filter; null: none. */
+  ChangedSelection: {
+    delivery: Schema.NullOr(DeliveryId),
+    previous: Schema.NullOr(DeliveryId),
+  },
 });
 export type DeliveriesMessage = typeof DeliveriesMessage.Type;
 
